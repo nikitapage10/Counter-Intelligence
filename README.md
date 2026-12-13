@@ -75,6 +75,18 @@ Every scene is a hybrid: a generated photo-real image (`web/assets/bg-*.jpg`) un
 effects (`web/js/backdrop.js`: ripples, lantern light, frost melt, atmosphere mist), with
 code-drawn and sprite characters on top. Sound effects are synthesised live (`web/js/sfx.js`).
 
+## Flip Cup Race
+Red lines up along one long side, Green along the other. Each player has a station in front of
+them: FLIP HERE at the table edge, a TAP IF FLIPPED backup button, and a PUT IT HERE spot. Flip,
+then slide the flipped cup onto your spot: after 2.5 seconds it counts and your next teammate's
+station lights up. 2-6 players per team.
+
+## Kinect setup (U, or Party tab → Kinect setup)
+A five-step wizard: fit the picture to the island, learn the empty table, line up the Kinect with
+four fingertip touches (plus an accuracy check), measure a hand and a cup to set the touch / cup
+heights, then a live test with swipe speeds. Without a Kinect it runs as mouse practice and saves
+nothing. If the Kinect stops sending, touches and cups are dropped instead of freezing.
+
 ## Mile High Pong
 Pick a college team for each end with the on-table arrows or SEARCH (all ~1,200 NCAA schools,
 on-table keyboard). Line cups up on the rack template; sinking a cup = lifting it out. Rule buttons

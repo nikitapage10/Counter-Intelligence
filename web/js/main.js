@@ -16,6 +16,7 @@ import { TableUI } from './tableui.js';
 import { MusicViz, STYLES, RANDOM_MODES } from './musicviz.js';
 import { Party, TRANSITIONS, BORDERS } from './party.js';
 import { Ambience } from './ambience.js';
+import { Calibrator } from './calibrate.js';
 import SnowScene from './scenes/snow.js';
 import PondScene from './scenes/pond.js';
 import VillageScene from './scenes/village.js';
@@ -133,7 +134,7 @@ class App {
     this.viz = new MusicViz(this);
     this.party = new Party(this);
     this.ambience = new Ambience(this);
-    import('./calibrate.js').then((m) => { this.calib = new m.Calibrator(this); }).catch(() => {});
+    this.calib = new Calibrator(this);
     this.applyLite();
     // A lost graphics context (driver hiccup) would freeze the photo layer: drop to the plain canvas.
     this.backdrop.canvas.addEventListener('webglcontextlost', (e) => {
@@ -226,7 +227,13 @@ class App {
     this.cups.update(dt, f, this.config);
     // On-table menu / keyboard: while it's in use it takes the touches, so the scene doesn't react.
     if (this.mode !== 'fit' && this.tableui.update(dt, f)) { f.touches = []; f.touch.fill(0); }
-    if (this.mode !== 'fit' && this.calib && this.calib.update(dt, f)) { f.touches = []; f.touch.fill(0); }
+    // Kinect setup wizard: while it's open it owns the whole table (scene paused underneath).
+    if (this.mode !== 'fit' && this.calib && this.calib.open) {
+      this.calib.update(dt, f);
+      this.calib.render(this.ctx);
+      this.ui.update();
+      return;
+    }
     if (this.mode !== 'fit') {
       this.party.update(dt, f);
       this.ambience.update(dt);
@@ -253,7 +260,6 @@ class App {
       p.renderTransition(ctx);
       p.renderWelcome(ctx);
       p.renderBench(ctx);
-      if (this.calib && this.calib.open) this.calib.render(ctx);
       this.tableui.render(ctx);
       if (this.debug) this.drawDebug(ctx);
       // a scene change asked for this frame: snapshot what's on screen now, then switch
@@ -428,6 +434,7 @@ class App {
   }
 
   onKey(e) {
+    if (this.calib && this.calib.open && this.calib.onKey(e)) return;
     if (this.ui.tuning && this.ui.onTuneKey(e)) return;
     const k = e.key;
     if (this.mode === 'fit') {
@@ -441,7 +448,6 @@ class App {
       else if (k === 'k' || k === 'K' || k === 'Escape') this.setMode('run');
       return;
     }
-    if (this.calib && this.calib.open && this.calib.onKey(e)) return;
     if (this.party.bench && this.party.bench.done) { this.party.closeBench(); return; }
     if (this.party.welcome && k.toLowerCase() !== 'w' && !e.ctrlKey) this.party.hideWelcome();
     if (k >= '1' && k <= '9') { const i = +k - 1; if (i < SCENES.length) this.setScene(i); return; }
@@ -466,7 +472,7 @@ class App {
       case 'g': this.cycleOption('border', BORDERS); break;
       case 'x': this.cycleOption('transition', TRANSITIONS); break;
       case 'v': this.party.startBench(); break;
-      case 'u': if (this.calib) this.calib.start(); else this.ui.toast('Kinect setup is loading…'); break;
+      case 'u': this.tableui.close(); this.calib.start(); break;
     }
   }
 

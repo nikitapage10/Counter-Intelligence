@@ -367,7 +367,8 @@ export default class StackCupScene {
     for (const t of this.trackers) t.update(dt, cups, field, W, H);
     this.layout();
     const b = this.btn;
-    const up = (x) => x.update(dt, field, W, H);
+    // a hand still resting where a button of the previous screen was must not press a new one
+    const up = (x) => x.update(dt, field, W, H) && this.stateT > 0.45;
     const click = (x, pitch = 1) => sfx.play('click', { x: x.x / W, pitch });
 
     if (this.state === 'menu') {
@@ -490,11 +491,9 @@ export default class StackCupScene {
       b.add[s].at(...P(-260, 120));
       b.stop[s].at(...P(280, 10));
       b.quit[s].at(...P(430, 140));
-      const Q = (lx, ly) => toCanvas(this.endX(s, 640), this.H / 2, this.endRot(s), lx, ly);
-      const solo = this.mode === 'solo';
-      b.again[s].at(...Q(solo ? -220 : -160, 215));
-      b.menu[s].at(...Q(solo ? 20 : 160, 220));
-      b.discard[s].at(...Q(250, 220));
+      b.again[s].at(...P(-270, 60));
+      b.menu[s].at(...P(240, 60));
+      b.discard[s].at(...P(420, 140));
     }
   }
 
@@ -505,12 +504,12 @@ export default class StackCupScene {
     const st = this.state;
     if (st === 'menu') this.drawMenu(ctx);
     else if (st === 'setup' || st === 'solosetup') this.drawSetup(ctx);
-    else {
+    else if (st === 'race' || st === 'countdown') {
       for (const s of [0, 1]) if (this.playing(s)) { this.drawLane(ctx, s); this.drawRing(ctx, s); }
       for (const s of [0, 1]) if (this.playing(s)) this.drawTeamHud(ctx, s);
-      if (st !== 'solodone') this.drawTimer(ctx);
+      this.drawTimer(ctx);
       if (st === 'countdown') this.drawCountdown(ctx);
-    }
+    } else for (const s of [0, 1]) if (this.playing(s)) this.drawRing(ctx, s);
     this.fx.render(ctx);
     this.confetti.render(ctx);
     if (st === 'result') this.drawResult(ctx);
@@ -685,8 +684,8 @@ export default class StackCupScene {
       ctx.stroke();
     }
     ctx.restore();
-    face(ctx, this.endX(s, (LANE.x0 + LANE.x1) / 2), H / 2 + (s === 0 ? -1 : 1) * (LANE.rowGap + 40), this.endRot(s), (c) =>
-      label(c, 'PASS LANE', 0, 0, { size: 26, weight: 900, color: `rgba(${team.rgb},0.9)`, alpha }));
+    if (this.state === 'setup' || this.state === 'solosetup') face(ctx, this.endX(s, LANE.x1 + 34), H / 2, this.endRot(s), (c) =>
+      label(c, 'PASS LANE', 0, 0, { size: 28, weight: 900, color: team.hex }));
   }
 
   drawRing(ctx, s) {
@@ -830,18 +829,19 @@ export default class StackCupScene {
     const tm = this.finish[w] ?? this.raceT;
     for (const s of [0, 1]) {
       const rot = this.endRot(s);
-      face(ctx, this.endX(s, 640), H / 2, rot, (c) => {
-        shade(c, 0, 0, 980, 600, 0.9);
+      face(ctx, this.endX(s, 680), H / 2, rot, (c) => {
         const pop = clamp(this.stateT * 4, 0, 1);
+        panel(c, -460, -230, 920, 400, { rgb: TEAM[w].rgb, alpha: 0.86, rim: 0.9, r: 40 });
         c.save();
         c.scale(0.5 + 0.5 * pop, 0.5 + 0.5 * pop);
-        label(c, 'STACKED!', 0, -130, { size: 120, color: '#fff', glow: TEAM[w].hex });
+        label(c, 'STACKED!', 0, -140, { size: 116, color: '#fff', glow: TEAM[w].hex });
         c.restore();
-        label(c, `${TEAM[w].name} WINS in ${fmtTime(tm)}`, 0, -30, { size: 50, color: TEAM[w].hex, glow: TEAM[w].hex });
-        label(c, `${TEAM[l].name} DRINKS!`, 0, 50, { size: 64, color: '#ffe7a3', glow: '#ff9f43' });
-        if (this.stateT < 8 && s === w) label(c, 'false alarm? hit −1 to keep racing', 0, 112, { size: 26, weight: 800, color: 'rgba(220,230,255,0.85)' });
+        label(c, `${TEAM[w].name} WINS in ${fmtTime(tm)}`, 0, -45, { size: 50, color: TEAM[w].hex, glow: TEAM[w].hex });
+        label(c, `${TEAM[l].name} DRINKS!`, 0, 35, { size: 66, color: '#ffe7a3', glow: '#ff9f43' });
+        if (this.stateT < 8 && s === w) label(c, 'false alarm? hit −1 to keep racing', 0, 115, { size: 26, weight: 800, color: 'rgba(220,230,255,0.9)' });
       });
       const B = this.btn;
+      if (s === w && this.stateT < 8) drawBtn(ctx, B.sub[s], '−1', { rgb: '255,140,140', rot, t, size: 0.55 });
       if (B.again[s].enabled) {
         drawBtn(ctx, B.again[s], ['RE-', 'MATCH'], { rgb: TEAM[s].rgb, rot, t, size: 0.27 });
         drawBtn(ctx, B.menu[s], 'MENU', { rgb: '170,180,200', rot, t, size: 0.28 });
@@ -852,8 +852,8 @@ export default class StackCupScene {
 
   drawSoloDone(ctx) {
     const s = this.soloSide, rot = this.endRot(s), t = this.time, r = this.result;
-    face(ctx, this.endX(s, 640), this.H / 2, rot, (c) => {
-      shade(c, 0, 0, 980, 560, 0.9);
+    face(ctx, this.endX(1 - s, 770), this.H / 2, rot, (c) => {
+      shade(c, 0, -20, 1000, 460, 0.85);
       const pop = clamp(this.stateT * 4, 0, 1);
       c.save();
       c.scale(0.5 + 0.5 * pop, 0.5 + 0.5 * pop);
@@ -868,6 +868,6 @@ export default class StackCupScene {
       drawBtn(ctx, B.menu[s], 'DONE', { rgb: '170,180,200', rot, t, size: 0.28 });
       if (r) drawBtn(ctx, B.discard[s], ['HOLD:', 'DELETE'], { rgb: '255,120,120', rot, t, size: 0.24, alpha: 0.85 });
     }
-    this.drawBoard(ctx, [[this.endX(1 - s, 470), this.H / 2, rot]], 6);
+    this.drawBoard(ctx, [[this.endX(1 - s, 300), this.H / 2, rot]], 5);
   }
 }

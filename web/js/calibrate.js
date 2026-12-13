@@ -11,8 +11,10 @@
 // simulated input from the mouse (drag = finger, right-click = cup). Practice results are shown
 // but never saved, so they can't overwrite a real calibration. The projector fit is always real.
 //
-// Wiring (main.js): see the report / README; the app calls update(dt, field), render(ctx) and onKey(e)
-// while `open` is true, and skips the scene + on-table menu.
+// Wiring (main.js): app.calib = new Calibrator(app); key U / the on-table "Kinect setup" button call
+// app.calib.start(). While `open`, frame() runs the input sources + cup tracker as usual, then
+// calib.update(dt, field) + calib.render(ctx) INSTEAD of the scene / backdrop / table UI, and onKey()
+// sees keys first (it lets F, T, D, M through).
 
 import { solveHomography, applyH, invertH, isConvexQuad } from './math/homography.js';
 import { sfx } from './sfx.js';
@@ -876,8 +878,7 @@ export class Calibrator {
       y: H * 0.2,
       title: 'Fit the picture to the island',
       lines: [
-        'On the laptop, drag the 4 numbered corner handles so the',
-        'white border sits exactly on the edges of the island.',
+        'On the laptop, drag the 4 numbered corner handles so the white border sits exactly on the edges of the island.',
         `Keys: Tab = next corner (now ${sel + 1}) · arrows = nudge (Shift = faster) · 0 = reset`,
       ],
       status: 'Already lined up? Tap Done.',
@@ -1023,19 +1024,19 @@ export class Calibrator {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       const lbl = p === 'cup' ? 'CUP HERE' : p === 'hand' ? 'HAND HERE' : p === 'cup-lift' ? 'REMOVE CUP' : '';
-      if (lbl) ctx.fillText(lbl, cx, cy);
+      if (lbl) ctx.fillText(lbl, cx, cy - r - 52);
       ctx.restore();
       this.drawSimCups(ctx);
     }
     let title = 'Hands vs cups', lines, status = '', statusColor;
     const buttons = this.navButtons();
-    const simNote = this.sim ? 'Practice: right-click the circle to place a pretend cup; drag in it to be a hand.' : null;
+    const simNote = this.sim ? 'Practice: right-click the circle to place a pretend cup; hold the mouse button down in it to be a hand.' : null;
     if (p === 'need-align') {
       lines = ['This step needs the Kinect lined up (steps 2 and 3).'];
       status = 'Do step 3 first.'; statusColor = '#ff9a7a';
       buttons.push({ label: 'Go to step 3', accent: true, press: () => this.enter(2), minW: 240 });
     } else if (p === 'cup') {
-      lines = ['Place an empty party cup (right way up) in the middle of the circle,', 'then take your hand away.'];
+      lines = ['Place an empty party cup (right way up) in the middle of the circle, then take your hand away.'];
       if (simNote) lines.push(simNote);
       status = s.stable > 0 ? 'Measuring the cup... keep your hands away.' : 'Waiting for a cup...';
     } else if (p === 'cup-lift') {
@@ -1043,7 +1044,7 @@ export class Calibrator {
       if (simNote) lines.push('Practice: right-click the pretend cup to remove it.');
       status = 'Waiting for the circle to be empty...';
     } else if (p === 'hand') {
-      lines = ['Lay your hand flat on the circle, the way you would touch the table,', 'and hold it still for 2 seconds.'];
+      lines = ['Lay your hand flat on the circle, the way you would touch the table, and hold it still for 2 seconds.'];
       if (simNote) lines.push('Practice: hold the mouse button down inside the circle.');
       status = s.handT > 0 ? 'Measuring your hand... hold still.' : 'Waiting for a hand...';
     } else if (p === 'result') {
