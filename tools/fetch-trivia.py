@@ -119,7 +119,7 @@ class Api:
 
 def clean(s):
     s = html.unescape(html.unescape(s or ''))  # some entries are double-encoded
-    s = s.replace(' ', ' ').replace('​', '')
+    s = s.replace('\u00a0', ' ').replace('\u200b', '').replace('\u00ad', '')  # nbsp, zero-width space, soft hyphen
     s = re.sub(r'\s+', ' ', s).strip()
     return s
 

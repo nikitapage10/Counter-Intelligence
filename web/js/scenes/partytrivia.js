@@ -105,7 +105,7 @@ class Bank {
     };
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const dec = document.createElement('textarea');
-    const clean = (s) => { dec.innerHTML = s; const v = dec.value; dec.innerHTML = v; return dec.value.replace(/\s+/g, ' ').trim(); };
+    const clean = (s) => { dec.innerHTML = s; const v = dec.value; dec.innerHTML = v; return dec.value.replace(/[\u00ad\u200b]/g, '').replace(/\s+/g, ' ').trim(); };
     try {
       await sleep(3000);
       const tok = await get('https://opentdb.com/api_token.php?command=request');
