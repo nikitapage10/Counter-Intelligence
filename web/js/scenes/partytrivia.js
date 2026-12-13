@@ -239,7 +239,7 @@ export default class PartyTriviaScene {
       at(b.minus, 1240, 800); at(b.plus, 1480, 800);
       at(b.start, 1730, 790);
       at(b.next, 1760, 795);
-      at(b.quit, 120, 805);
+      at(b.quit, 340, 590);
     }
   }
 
@@ -479,7 +479,7 @@ export default class PartyTriviaScene {
       if (text) {
         const tw = narrow ? w - 28 : w - 140, th = narrow ? h - 92 : h - 30;
         const tx = narrow ? 0 : 50, ty = narrow ? 30 : 0;
-        const f = this.fit(c, `pad${p.team}-${p.k}`, text, tw, th, narrow ? 34 : 46, 24);
+        const f = this.fit(c, `pad${p.team}-${p.k}`, text, tw, th, narrow ? 34 : 46, 26);
         c.translate(tx, ty);
         drawLines(c, f.lines, f.lh, { font: f.font, color: '#fff', glow: 'rgba(0,0,0,0.9)', blur: 10 });
       }
@@ -508,7 +508,7 @@ export default class PartyTriviaScene {
 
   // Result banner over a team's pads during the reveal.
   drawVerdicts(ctx) {
-    const k = clamp((this.stateT - 0.6) / 0.3, 0, 1);
+    const k = clamp((this.stateT - 1.4) / 0.3, 0, 1);
     if (!k) return;
     for (let t = 0; t < this.nTeams; t++) {
       const g = this.teamGeom(t), r = this.result[t], s = g.side;
@@ -521,9 +521,12 @@ export default class PartyTriviaScene {
         if (r.ok) {
           label(c, r.tag, 0, -16, { size: 52, color: '#9cffc4', glow: '#3ceb8c' });
           label(c, `+${r.pts} point${r.pts === 1 ? '' : 's'}`, 0, 34, { size: 30, color: '#fff' });
+        } else if (w < 400) {
+          label(c, 'DRINK!', 0, -14, { size: 60, color: '#ffe7a3', glow: '#ff9f43' });
+          label(c, r.pts < 0 ? `${r.pts} stolen` : r.tag, 0, 36, { size: 26, color: '#ffb3a8' });
         } else {
           label(c, 'DRINK!', 0, -14, { size: 60, color: '#ffe7a3', glow: '#ff9f43' });
-          label(c, r.pts < 0 ? `${r.tag} · ${r.pts} stolen` : r.tag, 0, 36, { size: 26, color: '#ffb3a8' });
+          label(c, `${r.pts < 0 ? `${r.pts} stolen` : r.tag} · it was ${LETTERS[this.correct]}`, 0, 36, { size: 26, color: '#ffb3a8' });
         }
       });
     }
@@ -577,13 +580,23 @@ export default class PartyTriviaScene {
     const order = [...Array(n).keys()].sort((a, b) => this.score[b] - this.score[a]);
     const max = Math.max(1, ...this.score.slice(0, n));
     for (const s of [0, 1]) {
-      const rowH = n > 2 ? 58 : 66;
-      this.side(ctx, s, W / 2, s ? 245 : H - 245, (c) => {
-        const hh = 90 + n * rowH;
-        panel(c, -560, -hh / 2, 1120, hh, { rgb: VIOLET, alpha: 0.86, rim: 0.7, r: 34 });
-        label(c, final ? 'FINAL SCORES' : `SCOREBOARD · after ${this.qNum} of ${this.nQuestions}`, 0, -hh / 2 + 40, { size: 34, color: '#c9b3ff', outline: 0 });
+      const rowH = n > 2 ? (final ? 52 : 58) : 66, extra = final ? 50 : 0;
+      this.side(ctx, s, W / 2, s ? (final ? 265 : 245) : H - (final ? 265 : 245), (c) => {
+        const hh = 90 + extra + n * rowH;
+        panel(c, -560, -hh / 2, 1120, hh, { rgb: final ? TEAMS[this.winners[0]].rgb : VIOLET, alpha: 0.88, rim: 0.9, r: 34 });
+        if (final) {
+          const w = this.winners, names = w.map((i) => TEAMS[i].name).join(' & ');
+          const losers = [...Array(n).keys()].filter((i) => !w.includes(i)).map((i) => TEAMS[i].name).join(' & ');
+          const pop = clamp(this.stateT * 3, 0, 1);
+          c.save();
+          c.translate(0, -hh / 2 + 44);
+          c.scale(0.6 + 0.4 * pop, 0.6 + 0.4 * pop);
+          label(c, w.length > 1 ? `${names}: A TIE!` : `${names} WINS!`, 0, 0, { size: 58, color: TEAMS[w[0]].hex, glow: TEAMS[w[0]].hex });
+          c.restore();
+          label(c, losers ? `${losers}: DRINK UP!` : 'everybody drinks!', 0, -hh / 2 + 98, { size: 30, color: '#ffe7a3', glow: '#ff9f43' });
+        } else label(c, `SCOREBOARD · after ${this.qNum} of ${this.nQuestions}`, 0, -hh / 2 + 40, { size: 34, color: '#c9b3ff', outline: 0 });
         order.forEach((tm, i) => {
-          const y = -hh / 2 + 100 + i * rowH, team = TEAMS[tm];
+          const y = -hh / 2 + 100 + extra + i * rowH, team = TEAMS[tm];
           const bw = 640 * (this.score[tm] / max) * clamp(this.stateT * 2, 0, 1);
           label(c, `${i + 1}`, -510, y, { size: 36, color: i === 0 ? '#ffd75a' : '#cfd6ff', outline: 0 });
           label(c, team.name, -470, y, { size: 36, color: team.hex, align: 'left', outline: 0 });
@@ -651,17 +664,7 @@ export default class PartyTriviaScene {
   }
 
   drawFinal(ctx) {
-    const { W, H } = this, t = this.time, w = this.winners;
-    const names = w.map((i) => TEAMS[i].name).join(' & ');
-    const losers = [...Array(this.nTeams).keys()].filter((i) => !w.includes(i)).map((i) => TEAMS[i].name).join(' & ');
-    for (const s of [0, 1]) {
-      this.side(ctx, s, W / 2, s ? H / 2 - 48 : H / 2 + 48, (c) => {
-        const pop = clamp(this.stateT * 3, 0, 1);
-        c.scale(0.6 + 0.4 * pop, 0.6 + 0.4 * pop);
-        label(c, w.length > 1 ? `${names} TIE!` : `${names} WINS!`, -560, -6, { size: 64, color: TEAMS[w[0]].hex, glow: TEAMS[w[0]].hex, align: 'left' });
-        if (losers) label(c, `${losers}: DRINK UP!`, 560, -6, { size: 34, color: '#ffe7a3', glow: '#ff9f43', align: 'right' });
-      });
-      if (this.btn.start[s].enabled) drawBtn(ctx, this.btn.start[s], ['PLAY', 'AGAIN'], { rgb: VIOLET, rot: s ? Math.PI : 0, t, size: 0.27 });
-    }
+    const t = this.time;
+    for (const s of [0, 1]) if (this.btn.start[s].enabled) drawBtn(ctx, this.btn.start[s], ['PLAY', 'AGAIN'], { rgb: VIOLET, rot: s ? Math.PI : 0, t, size: 0.27 });
   }
 }
