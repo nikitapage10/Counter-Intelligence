@@ -17,7 +17,9 @@ From the `web` folder run `python3 -m http.server 8080` and open http://localhos
 ## Keys
 `1 2 3` / arrows scenes · drag touch · right-click cup · `B` fake ball bounce · `R` reset ·
 `F` fullscreen · `K` fit to island · `T` tuning · `D` debug view · `M` mouse on/off · `H` help ·
-`L` music mode · `S` sound effects · `O` show/hide pretend cups (demo)
+`L` music mode · `S` sound effects · `O` show/hide pretend cups (demo) ·
+`A` autopilot · `P` calm mode · `W` welcome screen · `G` border · `X` transition · `V` speed check ·
+`U` Kinect setup
 
 The bottom bar has the same controls: ◀ scene menu ▶, Cup tool, Bounce, Cups overlay, Sound,
 ♪ Music (pick **Computer audio** — choose *Entire screen* and tick *Share system audio* —
@@ -27,6 +29,29 @@ Microphone, a music file, or a demo beat), reset, fullscreen, help.
 Hold the **Hold for menu** button in the middle of either long edge for a moment: a menu opens
 facing you with every scene and game (photo tiles), a Music tab, sound, music on/off and reset.
 Tapping outside it closes it. Pong opens an on-table keyboard to search teams and name shooters.
+
+## Party mode (runs by itself)
+Everything here is also on the on-table menu's **Party** tab.
+- **Welcome screen**: "HAPPY HOLIDAYS / from Nikita" spelled in twinkling lights, readable from both
+  sides; touch to start. The message and the signature can be edited on the table; it shows at start
+  unless you turn that off.
+- **Autopilot** (`A`): a new ambient scene every 2, 4 or 8 minutes, only when nobody has touched the
+  table for 20 s; it never interrupts a game, and an untouched game returns to scenes after 10 minutes.
+- **Transitions** (`X`): dissolve, frost wipe, blizzard, random, or a plain cut.
+- **Borders** (`G`): edge glow (takes the scene's colours), string lights (chase the beat in music
+  mode), frost, gold frame, neon.
+- **Cup buddies**: in scenes that don't use cups, a penguin or snowman keeps each cup company and
+  waves goodbye when it's picked up.
+- **Ambient sound**: a quiet bed per scene (wind, fire crackle, water, crowd, station, chimes,
+  crickets) while music mode is off.
+- **Speed check** (`V`): plays each scene for 4 s and shows its frame rate; scenes under 45 fps
+  switch to a lite mode (lower-resolution photo layer). During the party, a scene that drops below
+  32 fps for 6 s goes lite by itself.
+- **Fail-safes**: a scene that keeps throwing errors is skipped; the frame loop always keeps going;
+  if the Kinect stops sending, scenes keep playing. **Calm mode** (`P`) jumps to Northern Lights with
+  music off; press again to go back.
+- **Offline check**: `node tools/check-offline.js` (with the local server running) opens every
+  scene with the internet blocked and reports anything that tried to reach out.
 
 ## Music mode
 Reacts to the music: computer audio, microphone, a music file or a demo beat (the online preview
