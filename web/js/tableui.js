@@ -9,6 +9,7 @@ import { sfx } from './sfx.js';
 import { loadImage } from './fx.js';
 import { teams, popularTeams, drawLogo, brighten } from './teams.js';
 import { BORDERS, TRANSITIONS } from './party.js';
+import { rulesFor } from './rules.js';
 import { STYLES } from './musicviz.js';
 
 const HOLD = 0.7;
@@ -55,6 +56,21 @@ export class TableUI {
     return [{ x: this.W / 2, y: this.H - 46, facing: 'bottom' }, { x: this.W / 2, y: 46, facing: 'top' }];
   }
 
+  // "Rules" pills next to the menu pills, in games only. A tap opens the rules facing you.
+  rulesButtons() {
+    const S = this.app.scene.constructor;
+    if ((S.kind || 'ambient') !== 'game' || !rulesFor(S)) return [];
+    return [{ x: this.W / 2 + 196, y: this.H - 46, facing: 'bottom' }, { x: this.W / 2 - 196, y: 46, facing: 'top' }];
+  }
+
+  openRules(facing) {
+    const S = this.app.scene.constructor;
+    this.panel = { kind: 'rules', facing, title: `How to play ${S.title}`, rules: rulesFor(S) };
+    this.openT = 0;
+    this.cool = 0.4;
+    sfx.play('whoosh', { vol: 0.4 });
+  }
+
   // ---------------------------------------------------------------- input
   // Returns true when the UI used this frame's touches (the app then hides them from the scene).
   update(dt, field) {
@@ -74,6 +90,10 @@ export class TableUI {
         holding ||= on;
         if (this.hold[i] >= HOLD) { this.hold[i] = 0; this.openMenu(b.facing); }
       });
+      for (const b of this.rulesButtons()) {
+        if (fresh.some(([x, y]) => Math.abs(x - b.x) < 70 && Math.abs(y - b.y) < 38)) { this.openRules(b.facing); return true; }
+        holding ||= pts.some(([x, y]) => Math.abs(x - b.x) < 70 && Math.abs(y - b.y) < 38);
+      }
       return holding;
     }
 
@@ -161,11 +181,17 @@ export class TableUI {
         }
       }
       // footer chips
-      const y = PH / 2 - 104, fw = (R - L - 3 * 14) / 4;
+      const hasRules = (app.scene.constructor.kind || 'ambient') === 'game' && rulesFor(app.scene.constructor);
+      const nF = hasRules ? 5 : 4, y = PH / 2 - 104, fw = (R - L - (nF - 1) * 14) / nF;
       add({ type: 'chip', id: 'fsound', icon: c.sound !== false ? '🔊' : '🔇', label: c.sound !== false ? 'Sound on' : 'Muted', x: L, y, w: fw, h: 70, on: c.sound !== false, press: () => app.toggleSound() });
       add({ type: 'chip', id: 'fmusic', icon: '♪', label: c.musicMode ? 'Music on' : 'Music off', x: L + (fw + 14), y, w: fw, h: 70, on: !!c.musicMode, press: () => app.toggleMusic() });
       add({ type: 'chip', id: 'freset', icon: '↺', label: 'Reset scene', x: L + 2 * (fw + 14), y, w: fw, h: 70, press: () => { app.scene.reset && app.scene.reset(); this.close(); } });
-      add({ type: 'chip', id: 'fclose', icon: '✓', label: 'Done', x: L + 3 * (fw + 14), y, w: fw, h: 70, accent: true, press: () => this.close() });
+      if (hasRules) add({ type: 'chip', id: 'frules', icon: '?', label: 'Rules', x: L + 3 * (fw + 14), y, w: fw, h: 70, press: () => this.openRules(p.facing) });
+      add({ type: 'chip', id: 'fclose', icon: '✓', label: 'Done', x: L + (nF - 1) * (fw + 14), y, w: fw, h: 70, accent: true, press: () => this.close() });
+    }
+
+    if (p.kind === 'rules') {
+      add({ type: 'chip', id: 'rdone', icon: '✓', label: 'Got it', x: R - 260, y: PH / 2 - 104, w: 260, h: 70, accent: true, press: () => this.close() });
     }
 
     if (p.kind === 'search' || p.kind === 'text') {
@@ -289,7 +315,7 @@ export class TableUI {
     ctx.fillText(p.kind === 'menu' ? 'Counter Intelligence' : p.title, L, T + 74);
     ctx.fillStyle = 'rgba(200,214,240,0.55)';
     ctx.font = `500 21px ${FONT}`;
-    const sub = p.kind === 'text' ? 'Type, then tap Done' : p.kind === 'search' ? 'Type a school · 1,200 NCAA teams'
+    const sub = p.kind === 'rules' ? p.rules.goal : p.kind === 'text' ? 'Type, then tap Done' : p.kind === 'search' ? 'Type a school · 1,200 NCAA teams'
       : p.tab === 'music' ? 'Make every scene react to the music'
         : p.tab === 'party' ? 'Keep the night running by itself'
         : `Now playing: ${this.app.scene.constructor.title}`;
@@ -301,8 +327,45 @@ export class TableUI {
       ctx.fill();
     }
 
+    if (p.kind === 'rules') this.drawRules(ctx, p.rules.lines, L, T + 160, PW - 80);
     for (const b of this.buttons()) this.drawButton(ctx, b);
     ctx.restore();
+  }
+
+  // numbered rule lines, wrapped to the panel width, shrinking the font if there are many
+  drawRules(ctx, lines, L, top, width) {
+    let fs = 30, rows;
+    const wrap = (text) => {
+      const words = text.split(' '), out = [];
+      let line = '';
+      for (const w of words) {
+        const t = line ? line + ' ' + w : w;
+        if (ctx.measureText(t).width > width - 70 && line) { out.push(line); line = w; } else line = t;
+      }
+      out.push(line);
+      return out;
+    };
+    for (; fs >= 20; fs -= 2) {
+      ctx.font = `500 ${fs}px ${FONT}`;
+      rows = lines.map(wrap);
+      const h = rows.reduce((a, r) => a + r.length * fs * 1.3 + fs * 0.6, 0);
+      if (h < PH / 2 - 130 - top) break;
+    }
+    let y = top + fs;
+    ctx.textBaseline = 'alphabetic';
+    rows.forEach((r, i) => {
+      ctx.fillStyle = `rgba(${GOLD},1)`;
+      ctx.beginPath(); ctx.arc(L + 18, y - fs * 0.35, fs * 0.62, 0, 6.283); ctx.fill();
+      ctx.fillStyle = '#1a1406';
+      ctx.font = `800 ${Math.round(fs * 0.7)}px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(String(i + 1), L + 18, y - fs * 0.1);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#eef2fb';
+      ctx.font = `500 ${fs}px ${FONT}`;
+      r.forEach((line) => { ctx.fillText(line, L + 60, y); y += fs * 1.3; });
+      y += fs * 0.6;
+    });
   }
 
   drawButton(ctx, b) {
@@ -461,6 +524,30 @@ export class TableUI {
   }
 
   renderMenuButtons(ctx) {
+    for (const b of this.rulesButtons()) {
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      if (b.facing === 'top') ctx.rotate(Math.PI);
+      ctx.globalAlpha = 0.75;
+      ctx.fillStyle = 'rgba(10,14,24,0.78)';
+      rr(ctx, -66, -30, 132, 60, 30);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(${GOLD},0.55)`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = `rgba(${GOLD},1)`;
+      ctx.beginPath(); ctx.arc(-34, 0, 14, 0, 6.283); ctx.fill();
+      ctx.fillStyle = '#1a1406';
+      ctx.font = `800 19px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('?', -34, 1);
+      ctx.fillStyle = '#fff';
+      ctx.font = `700 21px ${FONT}`;
+      ctx.textAlign = 'left';
+      ctx.fillText('Rules', -12, 1);
+      ctx.restore();
+    }
     this.menuButtons().forEach((b, i) => {
       const k = this.hold[i] / HOLD;
       ctx.save();

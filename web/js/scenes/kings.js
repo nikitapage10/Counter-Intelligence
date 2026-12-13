@@ -1,4 +1,4 @@
-// KINGS CUP
+// KINGS
 // The classic drinking game on a photo-real green felt card table (hybrid backdrop, lantern-lit).
 // A ring of face-down cards surrounds the
 // King's Cup goblet. Touch the ring to draw: the card flies out, flips, and its rule appears
@@ -34,7 +34,7 @@ const ORDINAL = ['1st', '2nd', '3rd', '4th'];
 
 export default class KingsScene {
   static id = 'kings';
-  static title = 'Kings Cup';
+  static title = 'Kings';
   static kind = 'game';
   static backdrop = { image: 'bg-felt.jpg', fx: 'still', dim: 0.78, snow: 0.12, vignette: 0.4, veil: 0.3, atmos: [0.2, 0.13, 0.07], edgeFrost: 0.35 };
 
@@ -107,7 +107,7 @@ export default class KingsScene {
     if (card.rank === 'K') {
       this.kings++;
       if (this.kings >= 4) {
-        this.rule = ["Drink the King's Cup!", '4th King - bottoms up!'];
+        this.rule = ["Drink the middle cup!", '4th King - bottoms up!'];
         this.party = 3;
         this.flash = 1;
         this.splash(RC.x, RC.y, 2, 4);
@@ -116,7 +116,7 @@ export default class KingsScene {
         sfx.play('win', { vol: 0.7 });
         this.endGame();
       } else {
-        this.rule = ["King's Cup", `${ORDINAL[this.kings - 1]} King - pour some into the cup`];
+        this.rule = ["Kings", `${ORDINAL[this.kings - 1]} King - pour some into the middle cup`];
         this.fx.burst(RC.x, RC.y, { count: 60, color: '255,210,100', speed: 380, size: 22 });
         this.fx.ring(RC.x, RC.y, { color: '255,215,120', radius: 260 });
         this.splash(RC.x, RC.y, 1.4, 2.5);
@@ -235,7 +235,7 @@ export default class KingsScene {
       ctx.restore();
       textBothSides(ctx, 'NEW GAME', RC.x, RC.y, 214, { font: 'bold 56px system-ui, sans-serif', color: '#fff6c8', glow: 'rgba(255,200,80,0.95)' });
     } else {
-      textBothSides(ctx, "KING'S CUP", RC.x, RC.y, 210, { font: "bold 46px Georgia, 'Times New Roman', serif", color: '#ffd977', glow: 'rgba(255,190,60,0.7)' });
+      textBothSides(ctx, "KINGS", RC.x, RC.y, 210, { font: "bold 46px Georgia, 'Times New Roman', serif", color: '#ffd977', glow: 'rgba(255,190,60,0.7)' });
     }
 
     // cards left

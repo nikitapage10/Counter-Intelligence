@@ -25,6 +25,7 @@ const CALIB_KEYS = ['fit', 'empty', 'align', 'objects', 'test'];
 const TARGETS = [[0.1, 0.15], [0.9, 0.15], [0.9, 0.85], [0.1, 0.85], [0.5, 0.22]];
 const CIRCLE = { x: 0.5, y: 0.27, rMm: 110 };
 const HOLD_SEC = 1.2;
+const DETECT_STEP = 1; // depth pixels per detection cell (1 = full 512x424 resolution)
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const pct = (arr, p) => {
@@ -329,12 +330,12 @@ export class Calibrator {
     return this.s.det;
   }
 
-  // Touch-band blob in raw depth space (no mapping needed). Works at half resolution.
+  // Touch-band blob in raw depth space (no mapping needed).
   // The tip is the end of the blob pointing away from the arm (the higher cells around it).
   detectDepthTouch() {
     const k = this.app.kinect, f = k.frame, bg = k.background, w = k.width, h = k.height;
     if (!f || !bg || bg.length !== f.length) return null;
-    const gw = w >> 1, gh = h >> 1, n = gw * gh;
+    const S = DETECT_STEP, gw = Math.floor(w / S), gh = Math.floor(h / S), n = gw * gh;
     let b = this._buf;
     if (!b || b.n !== n) b = this._buf = { n, cls: new Uint8Array(n), mask: new Uint8Array(n), lab: new Int32Array(n), stack: new Int32Array(n) };
     const { cls, mask, lab, stack } = b;
@@ -345,7 +346,7 @@ export class Calibrator {
     const tMin = Math.max(5, noise * 1.5 + 2), tMax = Math.max(cfg.touchMaxMm, 50);
     for (let gy = 1; gy < gh - 1; gy++) {
       for (let gx = 1; gx < gw - 1; gx++) {
-        const p = gy * 2 * w + gx * 2, d = f[p], z = bg[p];
+        const p = gy * S * w + gx * S, d = f[p], z = bg[p];
         if (!d || !z) continue;
         const ht = z - d;
         if (ht >= tMin && ht <= tMax) cls[gy * gw + gx] = 1;
@@ -371,19 +372,19 @@ export class Calibrator {
         area++; sx += x; sy += y;
         for (const j of [i - 1, i + 1, i - gw, i + gw]) if (j >= 0 && j < n && mask[j] && !lab[j]) { lab[j] = label; stack[sp++] = j; }
       }
-      if (area >= 4 && (!best || area > best.area)) best = { label, area, cx: sx / area, cy: sy / area };
+      if (area >= 16 / (S * S) && (!best || area > best.area)) best = { label, area, cx: sx / area, cy: sy / area };
     }
     if (!best) return null;
     // Arm direction: centroid of raised cells near the blob.
-    const R = 45, x0 = Math.max(0, Math.floor(best.cx - R)), x1 = Math.min(gw - 1, Math.ceil(best.cx + R));
+    const R = 90 / S, x0 = Math.max(0, Math.floor(best.cx - R)), x1 = Math.min(gw - 1, Math.ceil(best.cx + R));
     const y0 = Math.max(0, Math.floor(best.cy - R)), y1 = Math.min(gh - 1, Math.ceil(best.cy + R));
     let ax = 0, ay = 0, an = 0;
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (cls[y * gw + x] === 2) { ax += x; ay += y; an++; }
     let tx = best.cx, ty = best.cy;
-    if (an >= 10) {
+    if (an >= 40 / (S * S)) {
       let dx = best.cx - ax / an, dy = best.cy - ay / an;
       const len = Math.hypot(dx, dy);
-      if (len > 1) {
+      if (len > 2 / S) {
         dx /= len; dy /= len;
         let maxS = -Infinity;
         const cells = [];
@@ -394,12 +395,12 @@ export class Calibrator {
           if (s > maxS) maxS = s;
         }
         let sx = 0, sy = 0, sn = 0;
-        for (const [x, y, s] of cells) if (s >= maxS - 4) { sx += x; sy += y; sn++; }
+        for (const [x, y, s] of cells) if (s >= maxS - 3 / S) { sx += x; sy += y; sn++; }
         if (sn) { tx = sx / sn; ty = sy / sn; }
       }
     }
     this.s.blobArea = best.area;
-    return [tx * 2 + 1, ty * 2 + 1];
+    return [tx * S + (S - 1) / 2, ty * S + (S - 1) / 2];
   }
 
   updateAlign(dt, field) {
