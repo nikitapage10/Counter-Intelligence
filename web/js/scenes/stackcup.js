@@ -829,12 +829,12 @@ export default class StackCupScene {
     const tm = this.finish[w] ?? this.raceT;
     for (const s of [0, 1]) {
       const rot = this.endRot(s);
-      face(ctx, this.endX(s, 680), H / 2, rot, (c) => {
+      face(ctx, this.endX(s, 630), H / 2, rot, (c) => {
         const pop = clamp(this.stateT * 4, 0, 1);
-        panel(c, -460, -230, 920, 400, { rgb: TEAM[w].rgb, alpha: 0.86, rim: 0.9, r: 40 });
+        panel(c, -440, -215, 880, 370, { rgb: TEAM[w].rgb, alpha: 0.86, rim: 0.9, r: 40 });
         c.save();
         c.scale(0.5 + 0.5 * pop, 0.5 + 0.5 * pop);
-        label(c, 'STACKED!', 0, -140, { size: 116, color: '#fff', glow: TEAM[w].hex });
+        label(c, 'STACKED!', 0, -135, { size: 108, color: '#fff', glow: TEAM[w].hex });
         c.restore();
         label(c, `${TEAM[w].name} WINS in ${fmtTime(tm)}`, 0, -45, { size: 50, color: TEAM[w].hex, glow: TEAM[w].hex });
         label(c, `${TEAM[l].name} DRINKS!`, 0, 35, { size: 66, color: '#ffe7a3', glow: '#ff9f43' });

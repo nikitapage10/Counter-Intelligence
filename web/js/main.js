@@ -31,6 +31,7 @@ import DiceScene from './scenes/dice.js';
 import HockeyScene from './scenes/hockey.js';
 import FlakesScene from './scenes/flakes.js';
 import FlipCupScene from './scenes/flipcup.js';
+import StackCupScene from './scenes/stackcup.js';
 import RaveScene from './scenes/rave.js';
 import RedRocksScene from './scenes/redrocks.js';
 import LaunchpadScene from './scenes/launchpad.js';
@@ -57,7 +58,7 @@ import WorkshopScene from './scenes/workshop.js';
 const SCENES = [
   SnowScene, PondScene, VillageScene, MountainScene, AuroraScene,
   PresentsScene, KingsScene, HigherLowerScene, PartyCardsScene, SpinnerScene, DiceScene,
-  PongScene, HockeyScene, FlakesScene, FlipCupScene, TriviaScene, UnionStationScene, RaveScene, RedRocksScene, LaunchpadScene,
+  PongScene, HockeyScene, FlakesScene, FlipCupScene, StackCupScene, TriviaScene, UnionStationScene, RaveScene, RedRocksScene, LaunchpadScene,
   GingerbreadScene, HearthScene, SnowGlobeScene, IceFishingScene, WorkshopScene,
   HotSpringsScene, FireworksScene, StargazeScene, ChampagneScene, DiscoScene,
   CoorsFieldScene, MileHighScene,
