@@ -3,7 +3,11 @@
 //   'cupRemoved' { id, x, y }   (cup lifted away - e.g. a sunk shot in pong)
 // x, y are table-normalized.
 
-const CUP_AREA_MM = Math.PI * 46 * 46; // footprint of a party cup seen from above
+// Cup size/height bands come from the config (set by the setup wizard, calibrate.js); the defaults
+// below are the original hard-coded values, so an un-calibrated setup behaves exactly as before.
+const DEF_CUP_DIAMETER_MM = 92; // footprint of a party cup seen from above
+const DEF_CUP_MIN_MM = 50;
+const DEF_CUP_MAX_MM = 200;
 
 // k-means over the blob's cells (farthest-point start, a few iterations).
 function splitBlob(field, blob, k) {
@@ -50,15 +54,19 @@ export class CupTracker {
     const mmX = config.tableLengthMm;
     const mmY = config.tableWidthMm;
     const cellArea = (mmX / field.cols) * (mmY / field.rows);
+    const cupD = config.cupDiameterMm || DEF_CUP_DIAMETER_MM;
+    const cupMin = config.cupMinMm || DEF_CUP_MIN_MM;
+    const cupMax = config.cupMaxMm || DEF_CUP_MAX_MM;
+    const cupArea = Math.PI * (cupD / 2) * (cupD / 2);
     const candidates = [];
     for (const o of field.objects) {
-      if (o.height < 50 || o.height > 200) continue;
+      if (o.height < cupMin || o.height > cupMax) continue;
       const areaMm = o.area * cellArea;
       const diameter = 2 * Math.sqrt(areaMm / Math.PI);
-      if (diameter < 45) continue;
+      if (diameter < cupD * (45 / 92)) continue;
       // Cups touching each other (a pong rack) merge into one blob: split it by expected cup size.
-      const k = Math.round(areaMm / CUP_AREA_MM);
-      if (diameter <= 150 && k < 2) candidates.push(o);
+      const k = Math.round(areaMm / cupArea);
+      if (diameter <= cupD * (150 / 92) && k < 2) candidates.push(o);
       else if (k >= 2 && k <= 24) candidates.push(...splitBlob(field, o, k));
     }
     const used = new Set();

@@ -29,6 +29,7 @@ export class KinectSource {
     this._capture = null;
     this.lut = null; // field cell -> depth pixel index
     this._newFrame = false;
+    this.lastFrameAt = 0; // performance.now() of the latest binary depth frame
     this.loadFromConfig();
     this.connect();
   }
@@ -39,6 +40,24 @@ export class KinectSource {
 
   get active() {
     return this.connected && this.kinect && this.frame !== null;
+  }
+
+  // No depth frame for over a second (Kinect stalled / USB hiccup). update() then stops writing
+  // the frozen frame into the field so touches and cups don't stick; it resumes on the next frame.
+  get stale() {
+    return !this.frame || performance.now() - this.lastFrameAt > 1000;
+  }
+
+  // 'ok' | 'stale' | 'no-kinect' | 'no-bridge' - for a small status indicator.
+  get status() {
+    if (!this.connected) return 'no-bridge';
+    if (!this.kinect) return 'no-kinect';
+    return this.stale ? 'stale' : 'ok';
+  }
+
+  // 0..1 while captureBackground() is running.
+  get captureProgress() {
+    return this._capture ? this._capture.frames / this._capture.target : 0;
   }
 
   connect() {
@@ -81,6 +100,7 @@ export class KinectSource {
       this.width = header.getUint16(2, true);
       this.height = header.getUint16(4, true);
       this.frame = new Uint16Array(buf, 8, this.width * this.height);
+      this.lastFrameAt = performance.now();
       this.kinect = true;
       this._newFrame = true;
       this.frameCount++;
@@ -139,6 +159,11 @@ export class KinectSource {
     }
   }
 
+  // Abandon a running captureBackground() (e.g. the Kinect stalled or the wizard was closed).
+  cancelCapture() {
+    this._capture = null;
+  }
+
   get capturing() {
     return !!this._capture;
   }
@@ -190,7 +215,7 @@ export class KinectSource {
   // ------------------------------------------------------------------ per frame
 
   update(dt, field) {
-    if (!this.active || !this.calibrated) return;
+    if (!this.active || !this.calibrated || this.stale) return;
     const cfg = this.app.config;
     if (!this.h || this.h.length !== field.cols * field.rows) this._resetState();
     const f = this.frame;

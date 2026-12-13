@@ -23,6 +23,15 @@ export const DEFAULTS = {
   hoverMaxMm: 300,
   objectMinMm: 20,
   objectStillSec: 1.5,
+  // Cup recognition (cups.js): blob mean height band and expected rim diameter. Set by the
+  // setup wizard (calibrate.js, U key) from a real cup; these defaults match the old fixed values.
+  cupMinMm: 50,
+  cupMaxMm: 200,
+  cupDiameterMm: 92,
+  // Depth noise of the empty table (98th percentile, mm), measured by the wizard. Informational.
+  depthNoiseMm: 0,
+  // Setup wizard results/status per step (timestamps, measurements). null = never run.
+  calib: null,
   // Mouse simulator.
   mouseBrushMm: 45,
   // Scenes.
@@ -36,6 +45,9 @@ export const TUNABLES = [
   { key: 'touchMaxMm', label: 'Touch: max height (mm)', step: 1, min: 10, max: 120 },
   { key: 'hoverMaxMm', label: 'Hover: max height (mm)', step: 10, min: 60, max: 800 },
   { key: 'objectMinMm', label: 'Object: min height (mm)', step: 1, min: 5, max: 100 },
+  { key: 'cupMinMm', label: 'Cup: min height (mm)', step: 5, min: 10, max: 200 },
+  { key: 'cupMaxMm', label: 'Cup: max height (mm)', step: 5, min: 40, max: 400 },
+  { key: 'cupDiameterMm', label: 'Cup: diameter (mm)', step: 2, min: 40, max: 160 },
   { key: 'objectStillSec', label: 'Object: still for (s)', step: 0.1, min: 0.3, max: 6 },
   { key: 'mouseBrushMm', label: 'Mouse brush radius (mm)', step: 5, min: 10, max: 200 },
   { key: 'snowRefillSec', label: 'Snow refill time (s)', step: 1, min: 2, max: 120 },
