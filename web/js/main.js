@@ -12,6 +12,7 @@ import { Backdrop } from './backdrop.js';
 import { loadImage, rand } from './fx.js';
 import { beat } from './scenes/audio-common.js';
 import { sfx } from './sfx.js';
+import { TableUI } from './tableui.js';
 import SnowScene from './scenes/snow.js';
 import PondScene from './scenes/pond.js';
 import VillageScene from './scenes/village.js';
@@ -45,6 +46,17 @@ class Events {
   on(name, fn) { (this.handlers[name] ||= []).push(fn); }
   emit(name, data) { (this.handlers[name] || []).forEach((fn) => fn(data)); }
 }
+
+// Beat-glow palettes (RGB). Soft, related colours rather than a full rainbow.
+const PALETTES = {
+  ice: [[120, 190, 255], [185, 225, 255], [95, 140, 245]],
+  aurora: [[80, 240, 170], [90, 200, 255], [165, 120, 255]],
+  sunset: [[255, 150, 90], [255, 105, 140], [255, 200, 120]],
+  party: [[255, 80, 170], [70, 200, 255], [255, 210, 80], [150, 100, 255]],
+  candle: [[255, 185, 110], [255, 215, 160], [240, 140, 80]],
+  white: [[225, 235, 255]],
+};
+const PALETTE_NAMES = { scene: 'Match scene', ice: 'Ice', aurora: 'Aurora', sunset: 'Sunset', party: 'Party', candle: 'Candlelight', white: 'Soft white', random: 'Random' };
 
 class App {
   async start() {
@@ -89,6 +101,7 @@ class App {
     sfx.enabled = this.config.sound !== false;
 
     this.ui = new UI(this);
+    this.tableui = new TableUI(this);
     window.addEventListener('keydown', (e) => this.onKey(e));
     this.last = performance.now();
     this.fps = 60;
@@ -97,6 +110,8 @@ class App {
   }
 
   saveConfig(immediate) { saveConfig(this.config, immediate); }
+
+  get sceneList() { return SCENES; }
 
   screenToTable(cx, cy) { return this.warp.screenToTable(cx, cy); }
 
@@ -127,6 +142,8 @@ class App {
     this.mouse.update(dt, f);
     f.finish();
     this.cups.update(dt, f, this.config);
+    // On-table menu / keyboard: while it's in use it takes the touches, so the scene doesn't react.
+    if (this.mode !== 'fit' && this.tableui.update(dt, f)) { f.touches = []; f.touch.fill(0); }
 
     const ctx = this.ctx;
     if (this.mode === 'fit') {
@@ -140,6 +157,7 @@ class App {
       this.scene.render(ctx);
       this.drawSimCups(ctx);
       if (this.music) this.drawMusic(ctx);
+      this.tableui.render(ctx);
       if (this.debug) this.drawDebug(ctx);
     }
     this.ui.update();
@@ -184,7 +202,7 @@ class App {
     beat.update();
     this._pulse = Math.max((this._pulse || 0) * Math.pow(0.02, dt), beat.onBeat ? 0.5 + beat.bass * 0.5 : 0);
     this.backdrop.pulse = this._pulse * 0.8;
-    this._hue = ((this._hue || 200) + dt * 12 + (beat.drop ? 120 : 0)) % 360;
+    this.updateGlowColour(dt);
     if (beat.onBeat) {
       this.backdrop.splash(rand(0.15, 0.85), rand(0.2, 0.8), 0.4 + beat.bass * 0.8, 1.6);
       for (const c of this.cups.cups) this.backdrop.splash(c.x, c.y, 0.5, 0.9);
@@ -192,16 +210,56 @@ class App {
     if (beat.drop) for (let k = 0; k < 5; k++) this.backdrop.splash(rand(0.1, 0.9), rand(0.15, 0.85), 2, 3);
   }
 
+  // Beat glow colours. A palette glides between a few related colours (one step every 4 beats);
+  // 'scene' follows the current backdrop's own atmosphere, 'random' picks a new palette every 32 beats or on a drop.
+  setMusicPalette(name) {
+    this.config.musicPalette = name;
+    this.saveConfig();
+    this._palRandom = null;
+    this.ui.toast(`Beat colours: ${PALETTE_NAMES[name] || name}`);
+  }
+
+  cycleMusicPalette() {
+    const keys = Object.keys(PALETTE_NAMES), i = keys.indexOf(this.config.musicPalette || 'scene');
+    this.setMusicPalette(keys[(i + 1) % keys.length]);
+  }
+
+  currentPalette() {
+    let name = this.config.musicPalette || 'scene';
+    if (name === 'random') {
+      if (!this._palRandom || (beat.onBeat && ++this._palBeats >= 32) || beat.drop) {
+        const pool = Object.keys(PALETTES).filter((k) => k !== this._palRandom);
+        this._palRandom = pool[Math.floor(Math.random() * pool.length)];
+        this._palBeats = 0;
+      }
+      name = this._palRandom;
+    }
+    if (name !== 'scene' && PALETTES[name]) return PALETTES[name];
+    // scene: the backdrop's atmosphere colour, lifted to full brightness, plus a paler and a deeper shade
+    const a = (this.backdrop.spec && this.backdrop.spec.atmos) || [0.55, 0.66, 0.8], m = Math.max(...a, 0.01);
+    const base = a.map((v) => (v / m) * 235);
+    return [base, base.map((v) => v * 0.6 + 100), base.map((v, i) => v * (i === 2 ? 1 : 0.75))];
+  }
+
+  updateGlowColour(dt) {
+    const pal = this.currentPalette();
+    if (beat.onBeat) this._palStep = (this._palStep || 0) + 1;
+    const target = pal[Math.floor((this._palStep || 0) / 4) % pal.length];
+    this._glow ||= target.slice();
+    const k = 1 - Math.exp(-dt * 1.8); // glide, never jump
+    for (let i = 0; i < 3; i++) this._glow[i] += (target[i] - this._glow[i]) * k;
+  }
+
   // Light pulsing in from the rim on every beat.
   drawMusic(ctx) {
     const p = this._pulse || 0;
-    if (p < 0.02) return;
-    const { W, H } = this, d = 160 + p * 120, col = `hsla(${this._hue | 0},90%,60%,`;
+    if (p < 0.02 || !this._glow) return;
+    const { W, H } = this, d = 160 + p * 120, col = `rgba(${this._glow.map((v) => v | 0).join(',')},`;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, 0, d, 0, 0, W, d], [0, H, 0, H - d, 0, H - d, W, d], [0, 0, d, 0, 0, 0, d, H], [W, 0, W - d, 0, W - d, 0, d, H]]) {
       const g = ctx.createLinearGradient(x0, y0, x1, y1);
-      g.addColorStop(0, col + (0.5 * p) + ')');
+      g.addColorStop(0, col + (0.36 * p) + ')');
       g.addColorStop(1, col + '0)');
       ctx.fillStyle = g;
       ctx.fillRect(rx, ry, rw, rh);
@@ -348,6 +406,8 @@ class UI {
       '<button data-src="file">🎵 Music file…</button>' +
       '<button data-src="demo">✨ Demo beat</button>' +
       '<button data-src="off">Off</button>' +
+      '<h4>Beat colours</h4><div class="pal">' +
+      Object.entries(PALETTE_NAMES).map(([k, v]) => `<button data-pal="${k}">${v}</button>`).join('') + '</div>' +
       '<p>Computer audio: choose <b>Entire screen</b> and tick <b>Share system audio</b>.</p>' +
       '<input type="file" accept="audio/*" hidden>';
     document.body.appendChild(this.musicMenu);
@@ -356,6 +416,7 @@ class UI {
     this.musicMenu.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
+      if (b.dataset.pal) { a.setMusicPalette(b.dataset.pal); this.syncBar(); return; }
       if (b.dataset.src === 'file') fileIn.click();
       else a.setMusicSource(b.dataset.src);
       this.musicMenu.classList.add('hidden');
@@ -414,6 +475,7 @@ class UI {
     if (mus) mus.classList.toggle('on', !!this.app.config.musicMode);
     const ov = this.bar.querySelector('[data-act="cups"]');
     if (ov) ov.classList.toggle('on', this.app.config.showSimCups !== false);
+    this.musicMenu.querySelectorAll('[data-pal]').forEach((b) => b.classList.toggle('on', b.dataset.pal === (this.app.config.musicPalette || 'scene')));
     const snd = this.bar.querySelector('[data-act="sound"]');
     if (snd) snd.classList.toggle('on', this.app.config.sound !== false);
   }

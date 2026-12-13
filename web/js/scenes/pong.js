@@ -110,6 +110,13 @@ export default class PongScene {
     this.refreshDom();
   }
 
+  // On-table keyboard search over every NCAA school, facing that player.
+  openSearch(side) {
+    const ui = this.app.tableui;
+    if (!ui) return;
+    ui.openTeamSearch(side === 0 ? 'left' : 'right', `Pick a team · ${side === 0 ? 'left' : 'right'} end`, (t) => this.setTeam(side, t));
+  }
+
   cycle(side, dir) {
     const list = popularTeams();
     if (!list.length) return;
@@ -181,7 +188,9 @@ export default class PongScene {
       b.state.cool -= dt;
       if (hit && !b.state.held && b.state.cool <= 0) {
         sfx.play('click', { x: b.x / this.W });
-        if (b.rule) this.call(b.side, b.rule.id); else this.cycle(b.side, b.dir);
+        if (b.rule) this.call(b.side, b.rule.id);
+        else if (b.search) this.openSearch(b.side);
+        else this.cycle(b.side, b.dir);
         b.state.cool = b.rule ? 1 : 0.5;
       }
       b.state.held = hit;
@@ -290,6 +299,7 @@ export default class PongScene {
       const prevY = side === 0 ? this.H / 2 - gap : this.H / 2 + gap;
       out.push({ key: side + 'n', side, dir: 1, x, y: nextY, r: 62 });
       out.push({ key: side + 'p', side, dir: -1, x, y: prevY, r: 62 });
+      out.push({ key: side + 's', side, search: true, x: side === 0 ? x + 150 : x - 150, y: this.H / 2, r: 58 });
     }
     return out;
   }
@@ -519,6 +529,7 @@ export default class PongScene {
   }
 
   drawButton(ctx, b) {
+    if (b.search) return this.drawSearchButton(ctx, b);
     const pressed = b.state && b.state.held;
     ctx.save();
     ctx.translate(b.x, b.y);
@@ -535,6 +546,26 @@ export default class PongScene {
     ctx.restore();
     // team name between the two arrows (drawn once per side, by its "next" button)
     if (b.dir === 1) this.facingText(ctx, this.name(b.side).toUpperCase(), b.side, b.x - (b.side === 0 ? 150 : -150), this.H / 2, '800 40px system-ui, sans-serif', '#fff', 0.9);
+  }
+
+  drawSearchButton(ctx, b) {
+    const pressed = b.state && b.state.held;
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.side === 0 ? Math.PI / 2 : -Math.PI / 2);
+    ctx.fillStyle = pressed ? `rgba(${this.rgb[b.side]},0.9)` : 'rgba(6,12,26,0.7)';
+    ctx.strokeStyle = `rgba(${this.rgb[b.side]},0.95)`;
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(0, 0, b.r, 0, 6.283); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.arc(-4, -10, 17, 0, 6.283); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(8, 2); ctx.lineTo(20, 14); ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.font = '800 15px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('SEARCH', 0, 38);
+    ctx.restore();
   }
 
   // Text that faces the player standing at that end of the table.
