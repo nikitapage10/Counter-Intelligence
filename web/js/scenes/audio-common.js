@@ -34,6 +34,8 @@ class Beat {
     this.bpm = SIM_BPM;
     this.phase = 0;
     this.count = 0;
+    this.spectrum = new Float32Array(32); // 0..1 per log-spaced band, 40 Hz..12 kHz (live or simulated)
+    this._bandPeak = new Float32Array(32).fill(0.2);
     this.source = 'simulated';
     this._last = 0;
     this._started = false;
@@ -46,6 +48,7 @@ class Beat {
     this._onsets = [];
     this._lastOnset = -9;
     this._quietSince = 0;
+    this._rawLevel = 0;
     this._now = 0;
   }
 
@@ -69,15 +72,34 @@ class Beat {
     let src;
     if (kind === 'mic') {
       if (!md || !md.getUserMedia) throw new Error('No microphone access in this browser');
-      const stream = await md.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      let stream;
+      try {
+        stream = await md.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      } catch (e) {
+        if (/policy|not allowed in this document|disallowed/i.test(e.message || '')) throw new Error('the online preview blocks the microphone. It works in the real app on your laptop: use Music file here');
+        if (e.name === 'NotAllowedError') throw new Error('microphone permission was denied');
+        if (e.name === 'NotFoundError') throw new Error('no microphone found');
+        throw e;
+      }
       this._stream = stream;
       src = ac.createMediaStreamSource(stream);
     } else if (kind === 'computer') {
       if (!md || !md.getDisplayMedia) throw new Error('This browser cannot capture computer audio');
       // Chrome only shares audio along with a screen/tab; we drop the video straight away.
-      const stream = await md.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include' });
+      let stream;
+      try {
+        stream = await md.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false }, systemAudio: 'include', selfBrowserSurface: 'exclude' });
+      } catch (e) {
+        if (/policy|not allowed in this document|disallowed/i.test(e.message || '')) throw new Error('the online preview blocks computer audio. It works in the real app on your laptop: use Music file here');
+        if (e.name === 'NotAllowedError') throw new Error('sharing was cancelled or blocked');
+        throw e;
+      }
       stream.getVideoTracks().forEach((t) => t.stop());
-      if (!stream.getAudioTracks().length) throw new Error('No audio shared: pick "Entire screen" and tick "Share system audio"');
+      if (!stream.getAudioTracks().length) {
+        const mac = /Mac/.test(navigator.platform);
+        throw new Error(mac ? 'no audio shared. On a Mac, share the Chrome TAB that is playing the music and tick "Share tab audio"' : 'no audio shared. Pick "Entire screen" and tick "Share system audio"');
+      }
+      stream.getAudioTracks()[0].addEventListener('ended', () => { if (this._kind === 'computer') this._detach(); });
       this._stream = stream;
       src = ac.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
     } else if (kind === 'file') {
@@ -105,6 +127,17 @@ class Beat {
       window.addEventListener('pointerdown', () => this._ac && this._ac.state !== 'running' && this._ac.resume().catch(() => {}));
       window.addEventListener('keydown', () => this._ac && this._ac.state !== 'running' && this._ac.resume().catch(() => {}));
     }
+  }
+
+  // One line for the Music menu: what we're hearing right now.
+  status() {
+    if (this.want === 'demo') return 'Demo beat (no audio input)';
+    if (!this._an) return this.want ? 'Not connected: using the demo beat' : 'Not listening yet';
+    if (this._ac.state !== 'running') return 'Audio paused: click anywhere to start';
+    const name = { mic: 'Microphone', computer: 'Computer audio', file: 'Music file' }[this._kind] || this._kind;
+    const meter = '▮'.repeat(Math.round(this._rawLevel * 10)).padEnd(10, '▯');
+    if (this.source !== 'simulated') return `${name}: hearing the beat, ${Math.round(this.bpm)} BPM  ${meter}`;
+    return this._rawLevel < 0.01 ? `${name}: connected but silent  ${meter}` : `${name}: listening, finding the beat…  ${meter}`;
   }
 
   _detach() {
@@ -135,6 +168,7 @@ class Beat {
     } else {
       this.source = 'simulated';
       this._simulate(dt);
+      if (!live) this._simSpectrum(dt);
     }
     return this;
   }
@@ -151,6 +185,7 @@ class Beat {
     const top = Math.min(bins.length, Math.ceil(8000 / hz));
     for (let i = 1; i < top; i++) all += bins[i];
     all /= top * 255;
+    this._rawLevel = Math.min(1, all * 4);
 
     const h = this._hist;
     h.push(bass);
@@ -168,12 +203,13 @@ class Beat {
     this._lpeak = Math.max((this._lpeak || 0.1) * Math.exp(-dt / 6), all, 0.06);
     const bassN = clamp(bass / this._peak, 0, 1);
     this.level += (clamp(all / this._lpeak, 0, 1) - this.level) * Math.min(1, dt * 8);
+    this._liveSpectrum(dt);
     this.bass = Math.max(bassN ** 2, this.bass * Math.exp(-dt * 7));
 
     const t = this._now;
     const rising = bass > (this._prevBass || 0);
     this._prevBass = bass;
-    if (bass > thresh && bass > 0.12 && rising && t - this._lastOnset > 0.28) {
+    if (bass > thresh && bass > Math.max(0.025, this._peak * 0.3) && rising && t - this._lastOnset > 0.28) {
       const gap = t - this._lastOnset;
       // a beat after >3 s of nothing is a drop
       if (gap > 3 && this.level > 0.5 && this._onsets.length > 0) this.drop = true;
@@ -182,6 +218,36 @@ class Beat {
       this._onsets.push(t);
       if (this._onsets.length > 24) this._onsets.shift();
       this._estimateBpm();
+    }
+  }
+
+  // 32 log-spaced bands with per-band auto gain; rise fast, fall slowly (like a real EQ display)
+  _liveSpectrum(dt) {
+    const bins = this._bins, hz = this._binHz, sp = this.spectrum, n = sp.length;
+    for (let i = 0; i < n; i++) {
+      const f0 = 40 * Math.pow(300, i / n), f1 = 40 * Math.pow(300, (i + 1) / n);
+      const a = Math.max(1, Math.floor(f0 / hz)), b = Math.max(a, Math.min(bins.length - 1, Math.floor(f1 / hz)));
+      let v = 0;
+      for (let k = a; k <= b; k++) v = Math.max(v, bins[k]);
+      v /= 255;
+      this._bandPeak[i] = Math.max(this._bandPeak[i] * Math.exp(-dt / 5), v, 0.08);
+      this._setBand(i, clamp(v / this._bandPeak[i], 0, 1) ** 1.5, dt);
+    }
+  }
+
+  _setBand(i, v, dt) {
+    const sp = this.spectrum;
+    sp[i] = v > sp[i] ? sp[i] + (v - sp[i]) * Math.min(1, dt * 30) : sp[i] * Math.exp(-dt * 5);
+  }
+
+  _simSpectrum(dt) {
+    const t = this._now, n = this.spectrum.length;
+    for (let i = 0; i < n; i++) {
+      const k = i / n;
+      const low = this.bass * Math.exp(-i / 3.5);
+      const mid = this.level * (0.35 + 0.3 * Math.sin(t * (1.3 + k * 4) + i * 1.7) * Math.sin(t * 0.7 + i));
+      const hat = (this.phase % 0.5) < 0.08 && k > 0.6 ? 0.5 * this.level : 0;
+      this._setBand(i, clamp(low + mid * (1 - k * 0.55) + hat + Math.random() * 0.06, 0, 1), dt);
     }
   }
 

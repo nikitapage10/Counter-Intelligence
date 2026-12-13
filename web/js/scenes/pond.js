@@ -3,7 +3,7 @@
 // Touch the ice and frost crystals bloom out from your hand; skaters swerve around hands
 // and drinks, and if you tap one directly it spins out (and gets back up).
 
-import { Snowfall, Sparkles, clamp, rand, makeNoise, glowSprite, loadImage } from '../fx.js';
+import { Snowfall, Sparkles, clamp, rand, makeNoise, glowSprite, loadImage, groove } from '../fx.js';
 import { sfx } from '../sfx.js';
 const SKATERS = ['skater-1.png', 'skater-2.png', 'skater-3.png'];
 
@@ -403,8 +403,9 @@ Skater.prototype.renderSprite = function (ctx) {
   ctx.fill();
   ctx.restore();
   ctx.rotate(this.heading + Math.PI / 2 + sway + (this.state === 'spin' ? this.spin : 0) + (fallen ? 1.4 : 0));
-  const sx = fallen ? 1.1 : 1 - Math.abs(Math.sin(this.phase)) * 0.05;
-  ctx.scale(sx, fallen ? 0.85 : 1);
+  const hop = groove.on && !fallen ? 1 + groove.bass * 0.16 : 1;
+  const sx = (fallen ? 1.1 : 1 - Math.abs(Math.sin(this.phase)) * 0.05) * hop;
+  ctx.scale(sx, (fallen ? 0.85 : 1) * hop);
   ctx.drawImage(this.img, -S / 2, -S / 2, S, S);
   ctx.restore();
 };

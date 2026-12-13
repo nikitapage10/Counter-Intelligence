@@ -60,6 +60,42 @@ export default class PongScene {
     this.banners = [];
     this.stats = [0, 1].map(() => ({ island: 0, rerack: 0 }));
     this.marks = []; // timed overlays: islands, re-rack guides, redemption
+    this.resetPlayerStats();
+    this.hitPops = [];   // team logo pops where a cup was hit
+    this.lastCup = [false, false];
+    this.lastSinker = null;
+  }
+
+  // ------------------------------------------------------------------ players
+  // Two shooters per team. The lit name pad is the shooter: a hit is credited to them and the turn
+  // passes to their partner. Tap your own pad before you shoot (misses can't be seen); hold it to rename.
+  get players() {
+    const p = this.app.config.pongPlayers;
+    return Array.isArray(p) && p.length === 2 ? p : [['PLAYER 1', 'PLAYER 2'], ['PLAYER 1', 'PLAYER 2']];
+  }
+
+  renamePlayer(side, i, name) {
+    const p = this.players.map((a) => a.slice());
+    p[side][i] = name.slice(0, 14);
+    this.app.config.pongPlayers = p;
+    this.app.saveConfig();
+  }
+
+  resetPlayerStats() {
+    this.shooter = [0, 0];
+    this.pstats = [0, 1].map(() => [0, 1].map(() => ({ hits: 0, run: 0, best: 0 })));
+  }
+
+  padButtons() {
+    const out = [];
+    for (const side of [0, 1]) {
+      for (const i of [0, 1]) {
+        // the player's own left/right: for the left end, "left" is the top edge
+        const y = this.H / 2 + (i === 0 ? -1 : 1) * (side === 0 ? 1 : -1) * 125;
+        out.push({ key: `${side}pad${i}`, side, pad: i, x: side === 0 ? 432 : this.W - 432, y, w: 230, h: 78, r: 70 });
+      }
+    }
+    return out;
   }
 
   destroy() {
@@ -135,19 +171,34 @@ export default class PongScene {
     if (name !== 'cupRemoved' || this.state !== 'play') return;
     const side = e.x < 0.5 ? 0 : 1, shooter = 1 - side;
     const x = e.x * this.W, y = e.y * this.H;
+    // credit the lit shooter, then pass the turn to their partner
+    const who = this.shooter[shooter], ps = this.pstats[shooter][who];
+    ps.hits++; ps.run++; ps.best = Math.max(ps.best, ps.run);
+    this.pstats[shooter][1 - who].run = 0;
+    for (const q of this.pstats[side]) q.run = 0;
+    const shooterName = this.players[shooter][who];
+    this.shooter[shooter] = 1 - who;
+    if (this.counts[side] <= 1) this.lastSinker = { side: shooter, name: shooterName };
+    // the cup-hit moment: team logo pops out of the cup, geyser of team colour, double ring
+    this.hitPops.push({ x, y, side: shooter, t: 0 });
+    this.fx.burst(x, y, { count: 40, color: '255,255,255', speed: 260, life: 0.8, size: 14 });
+    this.fx.ring(x, y, { color: this.rgb[shooter], radius: 520, life: 1.4, width: 8 });
+    sfx.play('pop', { x: e.x, pitch: 0.8 });
+    sfx.play('cheer', { x: e.x, vol: 0.35 });
     this.fx.burst(x, y, { count: 70, color: this.rgb[shooter], speed: 520, life: 1.3, size: 26 });
     this.fx.ring(x, y, { color: this.rgb[shooter], radius: 300, life: 1, width: 16 });
     this.app.backdrop.splash(e.x, e.y, 2, 2.2);
     sfx.play('splash', { x: e.x });
     this.streak = this.streak.side === shooter ? { side: shooter, n: this.streak.n + 1 } : { side: shooter, n: 1 };
     const n = this.streak.n;
+    this.stats[shooter].best = Math.max(this.stats[shooter].best || 0, n);
     this.streakPop = 0;
     if (n === 2) sfx.play('whoosh', { x: e.x, pitch: 0.8 });
     if (n >= 3) sfx.play('fire', { x: e.x });
     if (n < 2) {
       const text = ['SPLASH!', 'SUNK IT!', 'DRINK!', 'CASH!'][Math.floor(Math.random() * 4)];
       // shown on the half that was hit, facing the shooter at the far end
-      this.banners = [{ text, side: shooter, x: side === 0 ? this.W * 0.3 : this.W * 0.7, y: this.H / 2, t: 0 }];
+      this.banners = [{ text, sub: shooterName, side: shooter, x: side === 0 ? this.W * 0.3 : this.W * 0.7, y: this.H / 2, t: 0 }];
     } else this.banners = [];
   }
 
@@ -196,6 +247,51 @@ export default class PongScene {
       b.state.held = hit;
     }
     this.marks = this.marks.filter((m) => (m.t += dt) < m.life);
+    this.hitPops = this.hitPops.filter((h) => (h.t += dt) < 1.4);
+    this.updatePads(dt, field);
+    this.updateLastCup(dt);
+  }
+
+  updatePads(dt, field) {
+    this.pads = this.state === 'play' ? this.padButtons() : [];
+    for (const b of this.pads) {
+      const hit = field.touches.some((t) => Math.abs(t.x * this.W - b.x) < b.h / 2 + 15 && Math.abs(t.y * this.H - b.y) < b.w / 2 + 10);
+      const st = this.btnState[b.key] ||= { held: false, cool: 0, hold: 0 };
+      st.cool -= dt;
+      st.hold = hit ? st.hold + dt : 0;
+      if (hit && !st.held && st.cool <= 0) {
+        this.shooter[b.side] = b.pad;
+        sfx.play('tick', { x: b.x / this.W });
+        st.cool = 0.4;
+      }
+      if (st.hold > 1.1 && this.app.tableui) {
+        st.hold = -99; // once per hold
+        this.app.tableui.openTextInput(b.side === 0 ? 'left' : 'right', 'Shooter name', this.players[b.side][b.pad], (name) => this.renamePlayer(b.side, b.pad, name.toUpperCase()));
+      }
+      st.held = hit;
+      b.state = st;
+    }
+  }
+
+  // Last cup on a side: spotlight it, a heartbeat, and a banner for the shooters.
+  updateLastCup(dt) {
+    for (const side of [0, 1]) {
+      const on = this.state === 'play' && this.counts[side] === 1 && this.peak[side] > 1;
+      if (on && !this.lastCup[side]) {
+        this.banners = [{ text: 'LAST CUP', sub: 'NO PRESSURE', side: 1 - side, x: side === 0 ? this.W * 0.3 : this.W * 0.7, y: this.H / 2, t: 0 }];
+        sfx.play('horn', { vol: 0.5, pitch: 0.7 });
+        this.beatT = 0;
+      }
+      this.lastCup[side] = on;
+    }
+    if (this.lastCup[0] || this.lastCup[1]) {
+      this.beatT = (this.beatT || 0) + dt;
+      if (this.beatT > 0.95) {
+        this.beatT = 0;
+        sfx.play('boom', { vol: 0.22, pitch: 0.45 });
+        setTimeout(() => sfx.play('boom', { vol: 0.16, pitch: 0.42 }), 180);
+      }
+    }
   }
 
   ruleButtons() {
@@ -264,7 +360,8 @@ export default class PongScene {
 
   startGame() {
     // a rematch starts clean; calls made while racking up carry into the game
-    if (this.state === 'won') this.stats = [0, 1].map(() => ({ island: 0, rerack: 0 }));
+    if (this.state === 'won') { this.stats = [0, 1].map(() => ({ island: 0, rerack: 0 })); this.resetPlayerStats(); this.lastSinker = null; }
+    this.shooter = [0, 0];
     this.state = 'play';
     this.slotState = null;
     this.peak = [...this.counts];
@@ -272,6 +369,7 @@ export default class PongScene {
     this.stable = 0;
     this.app.backdrop.tweak({ tint: [1, 1, 1] });
     sfx.play('horn', { vol: 0.6 });
+    this.playAt = this.time;
     this.banners.push({ text: 'GAME ON', side: -1, x: this.W / 2, y: this.H / 2, t: 0, big: true });
   }
 
@@ -347,15 +445,19 @@ export default class PongScene {
       ctx.restore();
     }
 
+    this.drawLastCup(ctx);
     this.drawRacks(ctx);
-    if (!celebrating) this.drawScores(ctx);
+    if (this.state === 'won' && !celebrating) this.drawStats(ctx);
+    else if (!celebrating) this.drawScores(ctx);
+    this.drawPads(ctx);
+    this.drawHitPops(ctx);
     this.drawStreak(ctx);
     this.drawMarks(ctx);
     for (const b of this.buttons) (b.rule ? this.drawRuleButton(ctx, b) : this.drawButton(ctx, b));
     this.fx.render(ctx);
     this.drawBanners(ctx);
     if (celebrating) this.drawWin(ctx);
-    else if (this.state === 'won' && this.team[this.winner]) drawLogo(ctx, this.team[this.winner], W / 2, H / 2, 200);
+
   }
 
   // Rack template: every slot shows while racking up; a slot fills when a cup lines up on it and
@@ -441,6 +543,123 @@ export default class PongScene {
     textBothSides(ctx, 'MILE HIGH RULES · 5,280 FT', W / 2, H / 2, 345, { font: '600 22px system-ui, sans-serif', color: 'rgba(200,220,255,0.7)' });
   }
 
+  drawPads(ctx) {
+    for (const b of this.pads || []) {
+      const on = this.shooter[b.side] === b.pad, rgb = this.rgb[b.side], name = this.players[b.side][b.pad];
+      const k = b.state && b.state.hold > 0.25 ? Math.min(1, (b.state.hold - 0.25) / 0.85) : 0;
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(b.side === 0 ? Math.PI / 2 : -Math.PI / 2);
+      if (on) {
+        ctx.drawImage(glowSprite(rgb, 96), -b.w * 0.75, -b.h * 1.2, b.w * 1.5, b.h * 2.4);
+      }
+      ctx.fillStyle = on ? `rgba(${rgb},0.9)` : 'rgba(6,12,26,0.72)';
+      ctx.strokeStyle = `rgba(${rgb},${on ? 1 : 0.6})`;
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.roundRect(-b.w / 2, -b.h / 2, b.w, b.h, b.h / 2); ctx.fill(); ctx.stroke();
+      if (k > 0) {
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.roundRect(-b.w / 2 - 6, -b.h / 2 - 6, (b.w + 12) * k, b.h + 12, b.h / 2 + 6); ctx.stroke();
+      }
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = on ? '#0b0f1c' : '#fff';
+      let fs = 30;
+      ctx.font = `800 ${fs}px system-ui, sans-serif`;
+      while (fs > 18 && ctx.measureText(name).width > b.w - 30) ctx.font = `800 ${--fs}px system-ui, sans-serif`;
+      ctx.fillText(name, 0, on ? -8 : 0);
+      if (on) { ctx.font = '700 15px system-ui, sans-serif'; ctx.fillText('SHOOTING · ' + this.pstats[b.side][b.pad].hits + ' CUPS', 0, 20); }
+      ctx.restore();
+    }
+    if (this.state === 'play' && this.time - (this.playAt || 0) < 12 && !this.banners.length) {
+      for (const side of [0, 1]) this.facingText(ctx, 'TAP YOUR NAME BEFORE YOU SHOOT · HOLD TO RENAME', side, side === 0 ? 545 : this.W - 545, this.H / 2, '700 18px system-ui, sans-serif', 'rgba(230,240,255,0.85)');
+    }
+  }
+
+  drawHitPops(ctx) {
+    for (const h of this.hitPops) {
+      const k = h.t / 1.4, team = this.team[h.side];
+      ctx.save();
+      // geyser: a column of light shooting "up" out of the cup
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = (1 - k) * 0.9;
+      const s = 90 + k * 260;
+      ctx.drawImage(glowSprite(this.rgb[h.side], 128), h.x - s, h.y - s, s * 2, s * 2);
+      ctx.globalCompositeOperation = 'source-over';
+      if (team) {
+        ctx.globalAlpha = Math.min(1, (1 - k) * 2);
+        ctx.translate(h.x, h.y);
+        ctx.rotate(h.side === 0 ? Math.PI / 2 : -Math.PI / 2);
+        drawLogo(ctx, team, 0, 0, 70 + Math.sin(Math.min(1, k * 3) * Math.PI / 2) * 120);
+      }
+      ctx.restore();
+    }
+  }
+
+  drawLastCup(ctx) {
+    for (const side of [0, 1]) {
+      if (!this.lastCup[side]) continue;
+      const c = this.app.cups.cups.find((q) => (q.x < 0.5 ? 0 : 1) === side);
+      if (!c) continue;
+      const x = c.x * this.W, y = c.y * this.H, beat = Math.max(0, 1 - (this.beatT || 0) * 4);
+      // darken this half except a spotlight on the cup
+      ctx.save();
+      const g = ctx.createRadialGradient(x, y, 60, x, y, 520);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(1, 'rgba(0,0,0,0.55)');
+      ctx.fillStyle = g;
+      ctx.fillRect(side === 0 ? 0 : this.W / 2, 0, this.W / 2, this.H);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = `rgba(255,90,90,${0.5 + beat * 0.5})`;
+      ctx.lineWidth = 6 + beat * 6;
+      ctx.beginPath(); ctx.arc(x, y, 70 + beat * 18, 0, 6.283); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // After the win celebration: per-team stat cards (facing each end) and the MVP across the middle.
+  drawStats(ctx) {
+    const { W, H } = this;
+    let mvp = null;
+    for (const side of [0, 1]) {
+      this.pstats[side].forEach((st, i) => { if (!mvp || st.hits > mvp.hits) mvp = { side, i, hits: st.hits, best: st.best }; });
+      const x = side === 0 ? W / 2 - 100 : W / 2 + 100;
+      ctx.save();
+      ctx.translate(x, H / 2);
+      ctx.rotate(side === 0 ? Math.PI / 2 : -Math.PI / 2);
+      ctx.fillStyle = 'rgba(4,8,18,0.72)';
+      ctx.strokeStyle = `rgba(${this.rgb[side]},0.8)`;
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.roundRect(-240, -80, 480, 160, 24); ctx.fill(); ctx.stroke();
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = this.colour(side);
+      ctx.font = '800 22px system-ui, sans-serif';
+      ctx.fillText(`${(this.team[side] ? this.team[side].abbr : this.name(side)).toUpperCase()} · ${side === this.winner ? 'WINNERS' : 'DRINK UP'}`, -215, -52);
+      this.pstats[side].forEach((st, i) => {
+        ctx.fillStyle = '#fff';
+        const tag = this.lastSinker && this.lastSinker.side === side && this.lastSinker.name === this.players[side][i] ? '  🏆' : '';
+        ctx.font = '800 28px system-ui, sans-serif';
+        ctx.fillText(this.players[side][i] + tag, -215, -14 + i * 38);
+        ctx.textAlign = 'right';
+        ctx.font = '700 26px system-ui, sans-serif';
+        ctx.fillStyle = 'rgba(220,232,255,0.9)';
+        ctx.fillText(`${st.hits} cup${st.hits === 1 ? '' : 's'}`, 215, -14 + i * 38);
+        ctx.textAlign = 'left';
+      });
+      ctx.fillStyle = 'rgba(200,214,240,0.7)';
+      ctx.font = '600 18px system-ui, sans-serif';
+      ctx.fillText(`Best streak ${this.stats[side].best || 0} · Islands ${this.stats[side].island} · Re-racks ${this.stats[side].rerack}`, -215, 58);
+      ctx.restore();
+    }
+    if (mvp && mvp.hits > 0) {
+      const sink = this.lastSinker ? ` · LAST CUP: ${this.lastSinker.name}` : '';
+      textBothSides(ctx, `MVP ${this.players[mvp.side][mvp.i]} (${this.team[mvp.side] ? this.team[mvp.side].abbr : ''}) · ${mvp.hits} CUPS${sink}`, W / 2, H / 2, 300, { font: '800 28px system-ui, sans-serif', color: '#ffd54a' });
+    }
+    textBothSides(ctx, 'RE-RACK FOR A REMATCH', W / 2, H / 2, 345, { font: '700 24px system-ui, sans-serif', color: 'rgba(230,240,255,0.85)' });
+  }
+
   drawStreak(ctx) {
     const { side, n } = this.streak;
     if (side < 0 || n < 2 || this.state !== 'play') return;
@@ -460,7 +679,7 @@ export default class PongScene {
     if (fire && Math.random() < 0.5) this.fx.burst(side === 0 ? rand(0, 60) : W - rand(0, 60), rand(0, H), { count: 2, color: '255,150,50', speed: 140, life: 0.8, size: 22 });
     // label sits between the shooter's rack and the centre, facing the shooter
     const pop = 1 + Math.max(0, 0.35 - this.streakPop) * 1.5;
-    this.facingText(ctx, fire ? 'ON FIRE' : 'HEATING UP', side, side === 0 ? 400 : W - 400, H / 2, `900 ${Math.round((fire ? 72 : 56) * pop)}px system-ui, sans-serif`, fire ? '#ffb24a' : '#ffd77a');
+    this.facingText(ctx, fire ? 'ON FIRE' : 'HEATING UP', side, side === 0 ? 610 : W - 610, H / 2, `900 ${Math.round((fire ? 72 : 56) * pop)}px system-ui, sans-serif`, fire ? '#ffb24a' : '#ffd77a');
   }
 
   drawRuleButton(ctx, b) {
@@ -594,6 +813,7 @@ export default class PongScene {
         textBothSides(ctx, b.text, b.x, b.y, 110 + k * 20, { font: `900 ${Math.round(90 * s)}px system-ui, sans-serif`, color: '#fff', glow: 'rgba(150,200,255,0.9)' });
       } else {
         this.facingText(ctx, b.text, b.side, b.x, b.y, `900 ${Math.round(84 * s)}px system-ui, sans-serif`, this.colour(b.side));
+        if (b.sub) this.facingText(ctx, b.sub, b.side, b.x + (b.side === 0 ? -78 : 78), b.y, '800 34px system-ui, sans-serif', '#fff', 0.95);
       }
       ctx.restore();
     }

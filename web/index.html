@@ -53,6 +53,8 @@
   #musicmenu { right: 16px; bottom: 80px; width: 290px; display: flex; flex-direction: column; gap: 6px; }
   #musicmenu.hidden { display: none; }
   #musicmenu .pal { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  #musicmenu .pal.tri { grid-template-columns: 1fr 1fr 1fr; }
+  #musicmenu { max-height: calc(100vh - 100px); overflow-y: auto; }
   #musicmenu .pal button { font-size: 13px; padding: 6px 8px; }
   #musicmenu button.on { background: rgba(255,213,74,.85); color: #111; }
   #musicmenu h4 { margin: 0 0 4px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #9fb3d1; }

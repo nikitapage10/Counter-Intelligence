@@ -2,6 +2,9 @@
 
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+// Music mode groove, updated by the app every frame (on=false when music mode is off).
+// Scenes and shared helpers read it so characters bob, lights chase and curtains sway with the beat.
+export const groove = { on: false, bass: 0, phase: 0, count: 0, level: 0 };
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const smoothstep = (a, b, v) => {
   const t = clamp((v - a) / (b - a), 0, 1);

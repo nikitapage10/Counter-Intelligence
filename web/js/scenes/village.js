@@ -8,7 +8,7 @@
 // lifting a cup (or a bounce) sets off fireworks over the town.
 
 import { sfx } from '../sfx.js';
-import { Sparkles, clamp, rand, glowSprite } from '../fx.js';
+import { Sparkles, clamp, rand, glowSprite, groove } from '../fx.js';
 import { Path, Presser, Fireworks, photoLights, drawCharacter, sprites, hueVariants } from './winter-common.js';
 
 const COATS = ['#d32f2f', '#1976d2', '#388e3c', '#fbc02d', '#7b1fa2', '#f57c00', '#0097a7', '#c2185b', '#5d4037', '#eceff1'];
@@ -369,6 +369,8 @@ export default class VillageScene {
 
   _lightColor(i, ph) {
     const sc = SCHEMES[this.scheme], t = this.time, n = sc.cols.length;
+    // music mode: lights chase one step per beat, and flash on the beat
+    if (groove.on) return [sc.cols[(i + groove.count) % n], 0.45 + 0.55 * Math.max(groove.bass, (i + groove.count) % 4 === 0 ? 0.8 : 0)];
     switch (sc.mode) {
       case 'chase': return [sc.cols[(i + Math.floor(t * 4)) % n], 0.75 + 0.25 * Math.sin(t * 8 + i)];
       case 'pulse': return [sc.cols[i % n], 0.55 + 0.45 * Math.sin(t * 2.2 + ph * 0.3)];

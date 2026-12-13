@@ -2,7 +2,7 @@
 // seeded random numbers, smooth polyline paths, debounced touch "presses", fireworks, and
 // helpers for the hybrid photo backdrops (light extraction, the 'still' effect's slow drift).
 
-import { glowSprite, rand, loadImage } from '../fx.js';
+import { glowSprite, rand, loadImage, groove } from '../fx.js';
 
 // The bright, warm light sources of a backdrop photo (windows, lamps, string lights) extracted
 // once into a transparent layer, so a scene can make them glow on top of a darkened backdrop.
@@ -267,7 +267,10 @@ export function drawCharacter(ctx, img, x, y, size, heading, { bob = 0, lean = 0
   if (!iw || (img.ready === false)) return false;
   const k = size / Math.max(iw, ih);
   const w = iw * k, h = ih * k;
-  const s = 1 + bob * 0.04;
+  // music mode: everyone hops on the beat (a quick scale-up as if jumping toward the camera)
+  const hop = groove.on ? groove.bass * 0.16 : 0;
+  const s = 1 + bob * 0.04 + hop;
+  lift += hop * 2;
   ctx.save();
   ctx.globalAlpha *= alpha;
   // soft shadow, offset towards the bottom-right (light from the top-left); further when airborne

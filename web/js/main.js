@@ -9,10 +9,11 @@ import { KinectSource } from './input/kinect.js';
 import { CupTracker } from './input/cups.js';
 import { Warp } from './warp.js';
 import { Backdrop } from './backdrop.js';
-import { loadImage, rand } from './fx.js';
+import { loadImage, rand, groove } from './fx.js';
 import { beat } from './scenes/audio-common.js';
 import { sfx } from './sfx.js';
 import { TableUI } from './tableui.js';
+import { MusicViz, STYLES, RANDOM_MODES } from './musicviz.js';
 import SnowScene from './scenes/snow.js';
 import PondScene from './scenes/pond.js';
 import VillageScene from './scenes/village.js';
@@ -102,6 +103,7 @@ class App {
 
     this.ui = new UI(this);
     this.tableui = new TableUI(this);
+    this.viz = new MusicViz(this);
     window.addEventListener('keydown', (e) => this.onKey(e));
     this.last = performance.now();
     this.fps = 60;
@@ -189,7 +191,7 @@ class App {
     const names = { computer: 'computer audio', mic: 'the microphone', file: file && file.name, demo: 'the demo beat' };
     beat.listen(kind, file).then(
       () => this.ui.toast(`Music mode: reacting to ${names[kind]}`),
-      (err) => { this.ui.toast(`Couldn't listen: ${err.message || err}. Using the demo beat.`); beat.listen('demo'); });
+      (err) => { this.ui.toast(`Couldn't listen: ${err.message || err}. Using the demo beat for now.`, 7000); beat.listen('demo'); });
   }
 
   toggleMusic() {
@@ -198,8 +200,15 @@ class App {
 
   updateMusic(dt) {
     this.music = this.config.musicMode ? beat : null;
-    if (!this.music) { this.backdrop.pulse = 0; return; }
+    groove.on = !!this.music;
+    if (this.music) Object.assign(groove, { bass: beat.bass, phase: beat.phase, count: beat.count, level: beat.level });
+    if (!this.music) {
+      this.backdrop.pulse = 0;
+      if (this.viz._sx) { this.viz._sx = ''; for (const c of [this.canvas, this.backdrop.canvas]) c.style.translate = ''; }
+      return;
+    }
     beat.update();
+    this.viz.update(dt, beat);
     this._pulse = Math.max((this._pulse || 0) * Math.pow(0.02, dt), beat.onBeat ? 0.5 + beat.bass * 0.5 : 0);
     this.backdrop.pulse = this._pulse * 0.8;
     this.updateGlowColour(dt);
@@ -225,6 +234,12 @@ class App {
   }
 
   currentPalette() {
+    if (this._palFrame === this.last && this._palCache) return this._palCache;
+    this._palFrame = this.last;
+    return (this._palCache = this._currentPalette());
+  }
+
+  _currentPalette() {
     let name = this.config.musicPalette || 'scene';
     if (name === 'random') {
       if (!this._palRandom || (beat.onBeat && ++this._palBeats >= 32) || beat.drop) {
@@ -250,21 +265,15 @@ class App {
     for (let i = 0; i < 3; i++) this._glow[i] += (target[i] - this._glow[i]) * k;
   }
 
-  // Light pulsing in from the rim on every beat.
+  // Music styles (lasers, EQ, ...) over the scene; see musicviz.js.
   drawMusic(ctx) {
-    const p = this._pulse || 0;
-    if (p < 0.02 || !this._glow) return;
-    const { W, H } = this, d = 160 + p * 120, col = `rgba(${this._glow.map((v) => v | 0).join(',')},`;
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, 0, d, 0, 0, W, d], [0, H, 0, H - d, 0, H - d, W, d], [0, 0, d, 0, 0, 0, d, H], [W, 0, W - d, 0, W - d, 0, d, H]]) {
-      const g = ctx.createLinearGradient(x0, y0, x1, y1);
-      g.addColorStop(0, col + (0.36 * p) + ')');
-      g.addColorStop(1, col + '0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(rx, ry, rw, rh);
-    }
-    ctx.restore();
+    if (!this._glow) return;
+    this.viz.render(ctx, beat, this.currentPalette(), this._glow, this._pulse || 0);
+  }
+
+  setMusicOption(key, value) {
+    this.config[key] = value;
+    this.saveConfig();
   }
 
   // In the mouse simulator, show the pretend cups as real red cups (on the table they're real).
@@ -406,9 +415,15 @@ class UI {
       '<button data-src="file">🎵 Music file…</button>' +
       '<button data-src="demo">✨ Demo beat</button>' +
       '<button data-src="off">Off</button>' +
+      '<h4>Styles (stack as many as you like)</h4><div class="pal sty">' +
+      Object.entries(STYLES).map(([k, v]) => `<button data-sty="${k}">${v}</button>`).join('') + '</div>' +
+      '<div class="pal">' + Object.entries(RANDOM_MODES).map(([k, v]) => `<button data-rnd="${k}">${v}</button>`).join('') + '</div>' +
+      '<h4>Intensity</h4><div class="pal tri">' + ['low', 'med', 'high'].map((k) => `<button data-int="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('') + '</div>' +
+      '<button data-auto="1">Next scene on drops</button>' +
       '<h4>Beat colours</h4><div class="pal">' +
       Object.entries(PALETTE_NAMES).map(([k, v]) => `<button data-pal="${k}">${v}</button>`).join('') + '</div>' +
-      '<p>Computer audio: choose <b>Entire screen</b> and tick <b>Share system audio</b>.</p>' +
+      '<p class="mstat"></p>' +
+      '<p>Computer audio: Windows: choose <b>Entire screen</b> and tick <b>Share system audio</b>. Mac: share the Chrome <b>tab</b> playing the music and tick <b>Share tab audio</b>.</p>' +
       '<input type="file" accept="audio/*" hidden>';
     document.body.appendChild(this.musicMenu);
     const fileIn = this.musicMenu.querySelector('input');
@@ -417,6 +432,10 @@ class UI {
       const b = e.target.closest('button');
       if (!b) return;
       if (b.dataset.pal) { a.setMusicPalette(b.dataset.pal); this.syncBar(); return; }
+      if (b.dataset.sty) { a.viz.toggle(b.dataset.sty); this.syncBar(); return; }
+      if (b.dataset.rnd) { a.setMusicOption('musicRandom', b.dataset.rnd); this.syncBar(); return; }
+      if (b.dataset.int) { a.setMusicOption('musicIntensity', b.dataset.int); this.syncBar(); return; }
+      if (b.dataset.auto) { a.setMusicOption('musicAutoSwitch', !a.config.musicAutoSwitch); this.syncBar(); return; }
       if (b.dataset.src === 'file') fileIn.click();
       else a.setMusicSource(b.dataset.src);
       this.musicMenu.classList.add('hidden');
@@ -475,6 +494,11 @@ class UI {
     if (mus) mus.classList.toggle('on', !!this.app.config.musicMode);
     const ov = this.bar.querySelector('[data-act="cups"]');
     if (ov) ov.classList.toggle('on', this.app.config.showSimCups !== false);
+    const c = this.app.config, rnd = c.musicRandom || 'off';
+    this.musicMenu.querySelectorAll('[data-sty]').forEach((b) => b.classList.toggle('on', rnd === 'off' && (c.musicStyles || ['glow']).includes(b.dataset.sty)));
+    this.musicMenu.querySelectorAll('[data-rnd]').forEach((b) => b.classList.toggle('on', b.dataset.rnd === rnd));
+    this.musicMenu.querySelectorAll('[data-int]').forEach((b) => b.classList.toggle('on', b.dataset.int === (c.musicIntensity || 'med')));
+    this.musicMenu.querySelector('[data-auto]').classList.toggle('on', !!c.musicAutoSwitch);
     this.musicMenu.querySelectorAll('[data-pal]').forEach((b) => b.classList.toggle('on', b.dataset.pal === (this.app.config.musicPalette || 'scene')));
     const snd = this.bar.querySelector('[data-act="sound"]');
     if (snd) snd.classList.toggle('on', this.app.config.sound !== false);
@@ -527,6 +551,8 @@ class UI {
     const now = performance.now();
     if (now - this._statusTime < 500) return;
     this._statusTime = now;
+    const ms = this.musicMenu && !this.musicMenu.classList.contains('hidden') && this.musicMenu.querySelector('.mstat');
+    if (ms) ms.textContent = this.app.config.musicMode ? beat.status() : 'Music mode is off';
     const a = this.app, k = a.kinect;
     let kin;
     if (!k.connected) kin = 'no bridge (preview mode)';

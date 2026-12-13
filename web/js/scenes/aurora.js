@@ -8,7 +8,7 @@
 // Bounce: aurora flare + a burst of shooting stars. Cup lifted: a firework of stars.
 
 import { sfx } from '../sfx.js';
-import { Sparkles, clamp, rand, lerp, glowSprite } from '../fx.js';
+import { Sparkles, clamp, rand, lerp, glowSprite, groove } from '../fx.js';
 
 const AS = 6; // aurora buffer downscale factor
 const LINK_TIME = 3; // s: stars placed within this time join the same constellation
@@ -203,6 +203,7 @@ export default class AuroraScene {
         let c = r.y + r.amp * Math.sin(u * r.f1 * 6.28 + t * r.s1 * 6.28 + r.ph) +
           r.amp * 0.4 * Math.sin(u * r.f2 * 6.28 + t * r.s2 * 6.28 + r.ph * 2);
         let b = 0.65 + 0.35 * Math.sin(u * 4.1 + t * 0.35 + ri * 2);
+        if (groove.on) { c += groove.bass * 0.04 * Math.sin(u * 9 + t * 3 + ri); b += groove.bass * 0.5; }
         // hands: ripple the curtain and brighten it nearby
         for (const h of hands) {
           const dx = (x - h.x) / 28;
