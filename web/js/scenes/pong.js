@@ -596,7 +596,7 @@ export default class PongScene {
       <button data-a="teams">Teams</button><button data-a="rack">Rack cups</button>
       <div class="panel hidden" style="right:0;top:52px;width:min(420px,92vw);max-height:70vh;display:flex;flex-direction:column;gap:8px">
         <div style="display:flex;gap:6px"><button data-side="0">Left end</button><button data-side="1">Right end</button></div>
-        <input type="search" placeholder="Search 365 schools…" style="font:inherit;padding:8px 10px;border-radius:8px;border:1px solid #3a4a70;background:#0b1428;color:#fff">
+        <input type="search" placeholder="Search all schools…" style="font:inherit;padding:8px 10px;border-radius:8px;border:1px solid #3a4a70;background:#0b1428;color:#fff">
         <div class="list" style="overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:4px"></div>
       </div>`;
     const style = 'color:#e8f1ff;background:rgba(8,16,34,.85);border:1px solid rgba(150,200,255,.3);border-radius:9px;min-height:40px;padding:0 12px;cursor:pointer;font:inherit';

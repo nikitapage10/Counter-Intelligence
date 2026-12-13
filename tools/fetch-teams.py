@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download all NCAA Division I teams (names, colours, logos) from ESPN's public team list and pack
+"""Download all NCAA Division I teams (plus a few extra schools, see EXTRAS) (names, colours, logos) from ESPN's public team list and pack
 the logos into one sprite sheet so the app works offline.
 Writes web/data/teams.json and web/assets/team-logos.webp. Re-run to refresh."""
 import io, json, os, urllib.request
@@ -9,11 +9,18 @@ from PIL import Image
 ROOT = os.path.join(os.path.dirname(__file__), '..', 'web')
 URL = 'https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/teams?limit=1000'
 CELL, COLS = 160, 20
+# Non-D1 schools to include: ESPN team id (from its college-football list) -> colour fixes.
+EXTRAS = {
+    '2237': {'abbreviation': 'FLC', 'color': '003087', 'alternateColor': 'ffc72c'},  # Fort Lewis Skyhawks (Durango, CO; D2)
+}
 
 def get(url):
     return urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'}), timeout=60).read()
 
 teams = [t['team'] for t in json.loads(get(URL))['sports'][0]['leagues'][0]['teams']]
+for tid, fix in EXTRAS.items():
+    t = json.loads(get(f'https://site.api.espn.com/apis/site/v2/sports/football/college-football/teams/{tid}'))['team']
+    teams.append({**t, **fix})
 teams.sort(key=lambda t: t['displayName'])
 
 def logo(t):

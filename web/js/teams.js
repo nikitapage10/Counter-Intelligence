@@ -22,7 +22,7 @@ export const teamByName = (name) => teams().find((t) => t.name === name) || null
 
 // Popular picks first (Colorado schools up top), used for on-table cycling.
 export const POPULAR = [
-  'Colorado Buffaloes', 'Colorado State Rams', 'Denver Pioneers', 'Air Force Falcons', 'Northern Colorado Bears',
+  'Colorado Buffaloes', 'Colorado State Rams', 'Denver Pioneers', 'Air Force Falcons', 'Northern Colorado Bears', 'Fort Lewis Skyhawks',
   'Wyoming Cowboys', 'Alabama Crimson Tide', 'Georgia Bulldogs', 'Michigan Wolverines', 'Ohio State Buckeyes',
   'Texas Longhorns', 'Notre Dame Fighting Irish', 'USC Trojans', 'Oregon Ducks', 'LSU Tigers', 'Florida Gators',
   'Clemson Tigers', 'Penn State Nittany Lions', 'Oklahoma Sooners', 'Tennessee Volunteers', 'Auburn Tigers',
