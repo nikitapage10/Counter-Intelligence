@@ -513,8 +513,13 @@ class UI {
     this.bar = document.getElementById('bar');
     // Scenes live in a grouped pop-up menu so the bar stays one tidy row.
     const groups = { ambient: 'Scenes', game: 'Games' };
-    const menu = Object.entries(groups).map(([kind, label]) => `<div class="grp"><h4>${label}</h4>` +
-      SCENES.map((S, i) => ((S.kind || 'ambient') === kind ? `<button data-scene="${i}">${S.title}</button>` : '')).join('') + '</div>').join('');
+    const tile = (S, i) => {
+      const img = S.backdrop && S.backdrop.image ? ` style="background-image:url('assets/${S.backdrop.image}')"` : '';
+      return `<button class="tile" data-scene="${i}"${img}><span>${S.title}</span></button>`;
+    };
+    const menu = '<div class="head"><b>Choose a scene</b><button class="x" data-close aria-label="Close">✕</button></div>' +
+      Object.entries(groups).map(([kind, label]) => `<h4>${label}</h4><div class="grid">` +
+        SCENES.map((S, i) => ((S.kind || 'ambient') === kind ? tile(S, i) : '')).join('') + '</div>').join('');
     this.menu = document.createElement('div');
     this.menu.id = 'scenemenu';
     this.menu.className = 'panel ui hidden';
@@ -560,8 +565,9 @@ class UI {
       for (const m of [this.menu, this.musicMenu]) if (!m.contains(e.target) && !this.bar.contains(e.target)) m.classList.add('hidden');
     }, true);
     this.menu.addEventListener('click', (e) => {
-      const b = e.target.closest('button');
+      const b = e.target.closest('[data-scene]');
       if (b) { a.setScene(+b.dataset.scene); this.menu.classList.add('hidden'); }
+      if (e.target.closest('[data-close]')) this.menu.classList.add('hidden');
     });
     const scenes = '<button data-act="prev" aria-label="Previous scene">◀</button><button data-act="menu" class="cur"></button><button data-act="next" aria-label="Next scene">▶</button>';
     this.bar.innerHTML = scenes + '<span class="sep"></span>' +
@@ -580,7 +586,12 @@ class UI {
       const act = b.dataset.act;
       if (act === 'cup') { a.mouse.cupTool = !a.mouse.cupTool; this.toast(a.mouse.cupTool ? 'Cup tool: tap to place / remove cups' : 'Cup tool off: drag to draw'); }
       if (act === 'bounce') a.events.emit('bounce', { x: Math.random() * 0.6 + 0.2, y: Math.random() * 0.6 + 0.2 });
-      if (act === 'menu') { this.menu.classList.toggle('hidden'); this.musicMenu.classList.add('hidden'); }
+      if (act === 'menu') {
+        this.menu.classList.toggle('hidden');
+        this.musicMenu.classList.add('hidden');
+        const cur = this.menu.querySelector('.tile.on');
+        if (cur && !this.menu.classList.contains('hidden')) cur.scrollIntoView({ block: 'center' });
+      }
       if (act === 'prev') a.setScene(a.sceneIndex - 1);
       if (act === 'next') a.setScene(a.sceneIndex + 1);
       if (act === 'music') { this.musicMenu.classList.toggle('hidden'); this.menu.classList.add('hidden'); }

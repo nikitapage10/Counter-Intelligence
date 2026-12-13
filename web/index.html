@@ -43,13 +43,34 @@
   #bar button.on { background: #ffd54a; color: #111; border-color: #ffd54a; }
   #bar button:focus-visible { outline: 2px solid #ffd54a; outline-offset: 2px; }
   #bar .cur { min-width: 170px; font-weight: 600; }
-  #scenemenu { left: 50%; bottom: 80px; transform: translateX(-50%); width: min(760px, 94vw); display: flex; gap: 18px; }
+  #scenemenu { left: 50%; bottom: 80px; transform: translateX(-50%); width: min(820px, 94vw); max-height: calc(100vh - 110px);
+    overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: rgb(10, 16, 30); padding: 0 18px 18px; }
   #scenemenu.hidden { display: none; }
-  #scenemenu .grp { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; }
-  #scenemenu h4 { width: 100%; margin: 0 0 2px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #9fb3d1; }
-  #scenemenu button { font: 14px system-ui, sans-serif; color: #e8f1ff; background: rgba(255,255,255,.08); border: 1px solid rgba(150,200,255,.2);
-    border-radius: 9px; padding: 0 12px; min-height: 40px; cursor: pointer; }
-  #scenemenu button.on { background: #ffd54a; color: #111; border-color: #ffd54a; }
+  #scenemenu .head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between;
+    background: rgb(10, 16, 30); padding: 14px 0 8px; }
+  #scenemenu .head b { font: 700 18px system-ui, sans-serif; color: #fff; }
+  #scenemenu .x { width: 40px; height: 40px; border-radius: 20px; font-size: 20px; padding: 0; background: rgba(255,255,255,.1); }
+  #scenemenu h4 { position: sticky; top: 58px; z-index: 1; margin: 10px 0 8px; padding: 4px 0; background: rgb(10, 16, 30);
+    font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: #ffd54a; }
+  #scenemenu .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  #scenemenu button { font: 14px system-ui, sans-serif; color: #e8f1ff; border: 1px solid rgba(150,200,255,.2); border-radius: 10px; cursor: pointer; }
+  #scenemenu .tile { position: relative; height: 92px; padding: 0; overflow: hidden; text-align: left;
+    background: #18233a center / cover no-repeat; }
+  #scenemenu .tile::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0) 30%, rgba(0,0,0,.85)); }
+  #scenemenu .tile span { position: absolute; left: 10px; right: 8px; bottom: 8px; z-index: 1; font-weight: 700; font-size: 14px;
+    line-height: 1.15; text-shadow: 0 1px 3px #000; }
+  #scenemenu .tile.on { border: 3px solid #ffd54a; box-shadow: 0 0 0 2px rgba(255,213,74,.35); }
+  #scenemenu .tile.on span::before { content: 'NOW · '; color: #ffd54a; font-size: 11px; }
+  @media (max-width: 700px) {
+    #scenemenu { inset: 0; left: 0; bottom: 0; transform: none; width: auto; max-height: none; border-radius: 0; border: 0;
+      padding: 0 14px calc(24px + env(safe-area-inset-bottom)); z-index: 40; }
+    #scenemenu .head { padding-top: calc(14px + env(safe-area-inset-top)); }
+    #scenemenu h4 { top: calc(58px + env(safe-area-inset-top)); }
+    #scenemenu .grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+    #scenemenu .tile { height: 104px; }
+    #scenemenu .tile span { font-size: 16px; }
+    #musicmenu { left: 8px; right: 8px; width: auto; bottom: calc(84px + env(safe-area-inset-bottom)); background: rgb(10, 16, 30); }
+  }
   #musicmenu { right: 16px; bottom: 80px; width: 290px; display: flex; flex-direction: column; gap: 6px; }
   #musicmenu.hidden { display: none; }
   #musicmenu .pal { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
