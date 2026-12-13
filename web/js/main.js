@@ -44,12 +44,18 @@ import SlamScene from './scenes/slam.js';
 import HotPotatoScene from './scenes/hotpotato.js';
 import CoorsFieldScene from './scenes/coorsfield.js';
 import MileHighScene from './scenes/milehigh.js';
+import GingerbreadScene from './scenes/gingerbread.js';
+import HearthScene from './scenes/hearth.js';
+import SnowGlobeScene from './scenes/snowglobe.js';
+import IceFishingScene from './scenes/icefishing.js';
+import WorkshopScene from './scenes/workshop.js';
 
 // ---- Scene registry: add new scenes here (number keys 1-9 pick the first nine).
 const SCENES = [
   SnowScene, PondScene, VillageScene, MountainScene, AuroraScene,
   PresentsScene, KingsScene, HigherLowerScene, PartyCardsScene, SpinnerScene, DiceScene,
   PongScene, HockeyScene, FlakesScene, FlipCupScene, TriviaScene, UnionStationScene, RaveScene, RedRocksScene, LaunchpadScene,
+  GingerbreadScene, HearthScene, SnowGlobeScene, IceFishingScene, WorkshopScene,
   HotSpringsScene, FireworksScene, StargazeScene, ChampagneScene, DiscoScene,
   CoorsFieldScene, MileHighScene,
   CurlingScene, SlamScene, HotPotatoScene,
