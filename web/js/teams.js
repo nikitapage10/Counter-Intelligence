@@ -16,7 +16,7 @@ export function loadTeams() {
   return loading;
 }
 
-export const teams = () => (data ? data.teams : []);
+export const teams = () => (data ? data.teams : []); // A-Z by name
 export const teamById = (id) => teams().find((t) => t.id === id) || null;
 export const teamByName = (name) => teams().find((t) => t.name === name) || null;
 
@@ -34,8 +34,9 @@ export const POPULAR = [
   'Baylor Bears', 'TCU Horned Frogs', 'Iowa State Cyclones', 'Kansas State Wildcats',
 ];
 
+// A-Z, for the on-table arrows.
 export function popularTeams() {
-  return POPULAR.map(teamByName).filter(Boolean);
+  return POPULAR.map(teamByName).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // Draw a team logo centred at (x, y) with size s (px). Returns false if not available yet.

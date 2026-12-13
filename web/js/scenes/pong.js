@@ -627,8 +627,9 @@ export default class PongScene {
       b.style.outline = s === this.pickSide ? '2px solid #ffd54a' : 'none';
     });
     const q = d.querySelector('input').value.trim().toLowerCase();
-    const list = q ? teams().filter((t) => (t.name + ' ' + t.abbr).toLowerCase().includes(q)) : popularTeams();
-    d.querySelector('.list').innerHTML = list.slice(0, 80).map((t) =>
+    // every school, A-Z (search narrows it)
+    const list = teams().filter((t) => !q || (t.name + ' ' + t.abbr).toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
+    d.querySelector('.list').innerHTML = list.map((t) =>
       `<button data-id="${t.id}" style="display:flex;align-items:center;gap:8px;text-align:left;color:#e8f1ff;background:${this.team[this.pickSide] === t ? 'rgba(255,213,74,.25)' : 'rgba(255,255,255,.05)'};border:1px solid rgba(150,200,255,.15);border-radius:8px;padding:4px 6px;cursor:pointer;font:13px system-ui">
         <span style="flex:none;width:34px;height:34px;${logoCss(t, 34)}"></span><span>${t.name}</span></button>`).join('');
   }
