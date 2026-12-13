@@ -1,0 +1,405 @@
+// KINGS CUP
+// The classic drinking game on a green felt table. A ring of face-down cards surrounds the
+// King's Cup goblet. Touch the ring to draw: the card flies out, flips, and its rule appears
+// (readable from both sides). Each King fills the cup a little more - the 4th King drinks it.
+// When the game ends, touch the ring again for a NEW GAME.
+
+import { Sparkles, Snowfall, glowSprite, textBothSides, clamp, lerp, rand } from '../fx.js';
+import { CARD_W, CARD_H, newDeck, drawCard, flipPose, makeFelt, fitBothSides, TouchButtons, roundRectPath, easeInOutCubic, easeOutCubic } from './cards-common.js';
+
+const RC = { x: 500, y: 491 };   // ring centre (goblet)
+const RING_R = 370, RING_SCALE = 0.42;
+const SPOT = { x: 1405, y: 491, scale: 1.1 };   // where the drawn card lands
+const DISCARD = { x: 1795, y: 491, scale: 0.5 };
+const COUNT_X = 1150;
+const FLY = 0.6, FLIP = 0.5;
+
+const RULES = {
+  A: ['Waterfall', 'Everyone drinks - no stopping till the person before you does'],
+  2: ['You', 'Pick someone to drink'],
+  3: ['Me', 'You drink!'],
+  4: ['Floor', 'Last to touch the floor drinks'],
+  5: ['Guys', 'All the guys drink'],
+  6: ['Girls', 'All the girls drink'],
+  7: ['Heaven', 'Last to point up drinks'],
+  8: ['Mate', 'Pick a drinking buddy - they drink when you do'],
+  9: ['Rhyme', 'Say a word - go round rhyming. First to fail drinks'],
+  10: ['Categories', 'Pick a category - go round. First to blank drinks'],
+  J: ['Never Have I Ever', 'Go round - anyone who has, drinks'],
+  Q: ['Questions', 'Ask questions only - first to answer drinks'],
+};
+const ORDINAL = ['1st', '2nd', '3rd', '4th'];
+
+export default class KingsScene {
+  static id = 'kings';
+  static title = 'Kings Cup';
+  static kind = 'game';
+
+  constructor(app) {
+    this.app = app;
+    this.W = app.W;
+    this.H = app.H;
+    this.felt = makeFelt(this.W, this.H);
+    this.fx = new Sparkles();
+    this.fall = new Snowfall(this.W, this.H, 50);
+    this.buttons = new TouchButtons(this.W, this.H);
+    this.time = 0;
+    this.reset();
+  }
+
+  reset() {
+    const deck = newDeck();
+    this.slots = deck.map((card, i) => {
+      const a = -Math.PI / 2 + (i / deck.length) * Math.PI * 2;
+      const r = RING_R + rand(-6, 6);
+      return { card, a, x: RC.x + Math.cos(a) * r, y: RC.y + Math.sin(a) * r, rot: a + Math.PI / 2 + rand(-0.07, 0.07), pop: 0, taken: false };
+    });
+    this.remaining = deck.length;
+    this.kings = 0;
+    this.fill = 0;
+    this.current = null;
+    this.rule = null;
+    this.ruleT = 0;
+    this.discards = [];
+    this.anim = null;
+    this.over = false;
+    this.overT = 0;
+    this.party = 0;
+    this.flash = 0;
+    this.buttons.reset();
+  }
+
+  // ------------------------------------------------------------------------------ game flow
+
+  startDraw(at) {
+    const left = this.slots.filter((s) => !s.taken);
+    if (!left.length) return;
+    let slot;
+    if (at && Math.hypot(at.x - RC.x, at.y - RC.y) > RING_R - 110) {
+      slot = left.reduce((b, s) => (Math.hypot(s.x - at.x, s.y - at.y) < Math.hypot(b.x - at.x, b.y - at.y) ? s : b));
+    } else {
+      slot = left[Math.floor(Math.random() * left.length)];
+    }
+    slot.taken = true;
+    this.remaining--;
+    if (this.current) {
+      this.discards.push({ card: this.current, rot: rand(-0.35, 0.35), t: 0, dx: rand(-14, 14), dy: rand(-14, 14) });
+      if (this.discards.length > 6) this.discards.shift();
+    }
+    this.current = null;
+    // shortest-way rotation from the ring angle to (nearly) upright
+    let r0 = slot.rot % (Math.PI * 2);
+    if (r0 > Math.PI) r0 -= Math.PI * 2;
+    this.anim = { card: slot.card, x0: slot.x, y0: slot.y, r0, r1: rand(-0.05, 0.05), t: 0 };
+    this.fx.burst(slot.x, slot.y, { count: 16, color: '255,225,150', speed: 220, size: 14, life: 0.6 });
+  }
+
+  reveal(card, rot) {
+    this.current = card;
+    this.currentRot = rot;
+    this.ruleT = 0;
+    const { x, y } = SPOT;
+    if (card.rank === 'K') {
+      this.kings++;
+      if (this.kings >= 4) {
+        this.rule = ["Drink the King's Cup!", '4th King - bottoms up!'];
+        this.party = 3;
+        this.flash = 1;
+        this.endGame();
+      } else {
+        this.rule = ["King's Cup", `${ORDINAL[this.kings - 1]} King - pour some into the cup`];
+        this.fx.burst(RC.x, RC.y, { count: 60, color: '255,210,100', speed: 380, size: 22 });
+        this.fx.ring(RC.x, RC.y, { color: '255,215,120', radius: 260 });
+      }
+    } else {
+      this.rule = RULES[card.rank];
+    }
+    this.fx.burst(x, y, { count: 40, color: '255,240,200', speed: 320, size: 18, life: 0.9 });
+    this.fx.ring(x, y, { color: '255,230,170', radius: 240, life: 0.7, width: 8 });
+    if (!this.over && this.remaining === 0) this.endGame();
+  }
+
+  endGame() {
+    this.over = true;
+    this.overT = 0;
+  }
+
+  update(dt, field) {
+    this.time += dt;
+    this.fx.update(dt);
+    this.fall.update(dt, this.time);
+    this.fill += (this.kings / 4 - this.fill) * Math.min(1, dt * 1.5);
+    this.ruleT += dt;
+    this.flash = Math.max(0, this.flash - dt * 0.8);
+    if (this.over) this.overT += dt;
+    for (const d of this.discards) d.t += dt;
+
+    const inRing = (x, y) => Math.hypot(x - RC.x, y - RC.y) < RING_R + 95;
+    const id = this.over ? 'new' : 'draw';
+    const ready = !this.anim && (!this.over || this.overT > 1.6);
+    const pressed = this.buttons.update(dt, field, [{ id, hit: inRing }], ready);
+    if (pressed === 'draw') this.startDraw(this.buttons.pressPoint('draw'));
+    else if (pressed === 'new') {
+      this.reset();
+      this.fx.ring(RC.x, RC.y, { radius: 460, color: '255,220,140', width: 14 });
+      this.fx.burst(RC.x, RC.y, { count: 80, color: '200,255,210', speed: 500, size: 22 });
+    }
+
+    if (this.anim) {
+      this.anim.t += dt;
+      if (this.anim.t >= FLY + FLIP) {
+        const a = this.anim;
+        this.anim = null;
+        this.reveal(a.card, a.r1);
+      }
+    }
+
+    // celebration bursts after the 4th King
+    if (this.party > 0) {
+      this.party -= dt;
+      if (Math.random() < dt * 9) {
+        const x = rand(80, this.W - 80), y = rand(80, this.H - 80);
+        const col = ['255,210,90', '255,90,90', '120,255,150', '255,255,255'][Math.floor(rand(0, 4))];
+        this.fx.burst(x, y, { count: 40, color: col, speed: 360, size: 20, life: 1.1 });
+      }
+    }
+
+    // ring cards near a hand pop outwards a little
+    const hands = field.touches.concat(field.hovers).map((b) => ({ x: b.x * this.W, y: b.y * this.H }));
+    let near = null, nd = 120;
+    if (!this.over) {
+      for (const h of hands) {
+        for (const s of this.slots) {
+          if (s.taken) continue;
+          const d = Math.hypot(s.x - h.x, s.y - h.y);
+          if (d < nd) { nd = d; near = s; }
+        }
+      }
+    }
+    for (const s of this.slots) s.pop += ((s === near ? 1 : 0) - s.pop) * Math.min(1, dt * 10);
+  }
+
+  onEvent(name, e) {
+    if (name === 'bounce') this.fx.ring(RC.x, RC.y, { radius: 300, color: '255,220,140' });
+  }
+
+  // --------------------------------------------------------------------------------- render
+
+  render(ctx) {
+    ctx.drawImage(this.felt, 0, 0);
+    const t = this.time;
+
+    // the ring of face-down cards
+    for (const s of this.slots) {
+      if (s.taken) continue;
+      const out = s.pop * 18;
+      drawCard(ctx, null, s.x + Math.cos(s.a) * out, s.y + Math.sin(s.a) * out, { scale: RING_SCALE, rot: s.rot, faceUp: false, lift: s.pop * 0.5 });
+    }
+
+    this.drawGoblet(ctx);
+    this.drawCrowns(ctx);
+
+    // label inside the ring
+    if (this.over) {
+      const p = 0.5 + 0.5 * Math.sin(t * 4);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255,220,120,${0.35 + p * 0.5})`;
+      ctx.lineWidth = 6 + p * 4;
+      ctx.beginPath();
+      ctx.arc(RC.x, RC.y, RING_R + 95 + p * 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      textBothSides(ctx, 'NEW GAME', RC.x, RC.y, 214, { font: 'bold 56px system-ui, sans-serif', color: '#fff6c8', glow: 'rgba(255,200,80,0.95)' });
+    } else {
+      textBothSides(ctx, "KING'S CUP", RC.x, RC.y, 210, { font: "bold 46px Georgia, 'Times New Roman', serif", color: '#ffd977', glow: 'rgba(255,190,60,0.7)' });
+    }
+
+    // cards left
+    textBothSides(ctx, String(this.remaining), COUNT_X, this.H / 2, 52, { font: 'bold 84px system-ui, sans-serif', color: '#ffffff', glow: 'rgba(0,0,0,0.6)' });
+    textBothSides(ctx, 'cards left', COUNT_X, this.H / 2, 118, { font: '32px system-ui, sans-serif', color: '#cfe8d4' });
+
+    // discard pile
+    for (const d of this.discards) {
+      const k = easeOutCubic(d.t / 0.45);
+      drawCard(ctx, d.card, lerp(SPOT.x, DISCARD.x + d.dx, k), lerp(SPOT.y, DISCARD.y + d.dy, k), { scale: lerp(SPOT.scale, DISCARD.scale, k), rot: lerp(0, d.rot, k) });
+    }
+
+    // the drawn card (empty slot before the first draw)
+    if (this.anim) {
+      const a = this.anim;
+      const p = easeInOutCubic(a.t / FLY);
+      const f = flipPose((a.t - FLY) / FLIP);
+      const arc = Math.sin(Math.PI * clamp(a.t / FLY, 0, 1));
+      drawCard(ctx, a.card, lerp(a.x0, SPOT.x, p), lerp(a.y0, SPOT.y, p) - arc * 40, {
+        scale: lerp(RING_SCALE, SPOT.scale, p), rot: lerp(a.r0, a.r1, p), sx: f.sx, faceUp: f.faceUp, lift: Math.max(arc * 0.7, f.lift),
+      });
+    } else if (this.current) {
+      const pulse = this.current.rank === 'K' ? 0.6 + 0.4 * Math.sin(t * 5) : Math.max(0, 1 - this.ruleT * 1.5);
+      drawCard(ctx, this.current, SPOT.x, SPOT.y, { scale: SPOT.scale, rot: this.currentRot, glow: this.current.rank === 'K' ? '#ffd257' : '#fff3c4', glowAlpha: pulse });
+    }
+    if (!this.current && !this.anim && !this.discards.length) {
+      ctx.save();
+      ctx.setLineDash([18, 14]);
+      ctx.strokeStyle = `rgba(255,220,130,${0.45 + 0.25 * Math.sin(t * 3)})`;
+      ctx.lineWidth = 4;
+      const w = CARD_W * SPOT.scale, h = CARD_H * SPOT.scale;
+      roundRectPath(ctx, SPOT.x - w / 2, SPOT.y - h / 2, w, h, 22);
+      ctx.stroke();
+      ctx.restore();
+      fitBothSides(ctx, 'Touch a card to draw', SPOT.x, SPOT.y, 258, 720, 66, { color: '#fff', glow: 'rgba(255,220,120,0.7)' });
+      fitBothSides(ctx, 'Drink responsibly - water counts too!', SPOT.x, SPOT.y, 338, 700, 38, { color: '#cfe8d4' });
+    }
+
+    // the rule
+    if (this.rule && !this.anim) {
+      ctx.save();
+      ctx.globalAlpha = clamp(this.ruleT * 4, 0, 1);
+      const big = this.over && this.kings >= 4;
+      const col = big ? '#ffd257' : '#ffffff';
+      fitBothSides(ctx, this.rule[0], SPOT.x, SPOT.y, 262, 720, big ? 84 : 92, { color: col, glow: big ? 'rgba(255,180,40,0.95)' : 'rgba(255,220,140,0.8)' });
+      fitBothSides(ctx, this.rule[1], SPOT.x, SPOT.y, 346, 640, 40, { weight: '600', color: '#e3f5e6' });
+      ctx.restore();
+    }
+
+    this.fx.render(ctx);
+    this.fall.render(ctx, 0.5);
+
+    if (this.flash > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = this.flash * 0.35;
+      ctx.fillStyle = '#ffcf5a';
+      ctx.fillRect(0, 0, this.W, this.H);
+      ctx.restore();
+    }
+  }
+
+  // Top-down goblet: foot, jewelled gold rim, and a liquid pool that grows with every King.
+  drawGoblet(ctx) {
+    const { x, y } = RC, t = this.time;
+    ctx.save();
+    if (this.kings >= 4 || this.fill > 0.01) {
+      const g = 0.4 + this.fill * 0.6 + (this.kings >= 4 ? 0.25 * Math.sin(t * 6) : 0);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = clamp(g, 0, 1) * 0.6;
+      ctx.drawImage(glowSprite('255,190,80'), x - 260, y - 260, 520, 520);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+    }
+    // shadow + foot
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.arc(x + 14, y + 16, 156, 0, Math.PI * 2);
+    ctx.fill();
+    const foot = ctx.createRadialGradient(x - 50, y - 50, 20, x, y, 152);
+    foot.addColorStop(0, '#d9a441');
+    foot.addColorStop(1, '#6e4a12');
+    ctx.fillStyle = foot;
+    ctx.beginPath();
+    ctx.arc(x, y, 150, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,230,160,0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, 142, 0, Math.PI * 2);
+    ctx.stroke();
+    // bowl rim
+    const rim = ctx.createRadialGradient(x - 60, y - 60, 10, x, y, 132);
+    rim.addColorStop(0, '#fff2b8');
+    rim.addColorStop(0.5, '#e6b445');
+    rim.addColorStop(1, '#8a5c14');
+    ctx.fillStyle = rim;
+    ctx.beginPath();
+    ctx.arc(x, y, 130, 0, Math.PI * 2);
+    ctx.fill();
+    // interior
+    const inner = ctx.createRadialGradient(x + 20, y + 20, 10, x, y, 110);
+    inner.addColorStop(0, '#3a1216');
+    inner.addColorStop(1, '#100306');
+    ctx.fillStyle = inner;
+    ctx.beginPath();
+    ctx.arc(x, y, 108, 0, Math.PI * 2);
+    ctx.fill();
+    // liquid
+    const lr = 18 + 88 * clamp(this.fill, 0, 1);
+    const liq = ctx.createRadialGradient(x - lr * 0.3, y - lr * 0.3, 2, x, y, lr);
+    liq.addColorStop(0, '#ff6a5a');
+    liq.addColorStop(0.6, '#b3122a');
+    liq.addColorStop(1, '#5e0612');
+    ctx.fillStyle = liq;
+    ctx.beginPath();
+    ctx.arc(x, y, lr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,200,190,0.35)';
+    ctx.lineWidth = 2;
+    for (let k = 0; k < 3; k++) {
+      const rr = ((t * 22 + k * (lr / 3)) % lr);
+      ctx.globalAlpha = 1 - rr / lr;
+      ctx.beginPath();
+      ctx.arc(x, y, rr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // gems on the rim
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const gx = x + Math.cos(a) * 119, gy = y + Math.sin(a) * 119;
+      ctx.fillStyle = i % 2 ? '#1faa59' : '#d81b3c';
+      ctx.beginPath();
+      ctx.arc(gx, gy, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.beginPath();
+      ctx.arc(gx - 2.5, gy - 2.5, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // specular highlight
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(x, y, 126, Math.PI * 1.1, Math.PI * 1.45);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Four crowns around the goblet: lit for each King drawn (two face each side of the table).
+  drawCrowns(ctx) {
+    const spots = [[-180, 118, 0], [180, -118, Math.PI], [180, 118, 0], [-180, -118, Math.PI]];
+    spots.forEach(([dx, dy, rot], i) => {
+      const lit = i < this.kings;
+      ctx.save();
+      ctx.translate(RC.x + dx, RC.y + dy);
+      ctx.rotate(rot);
+      if (lit) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.7;
+        ctx.drawImage(glowSprite('255,200,80'), -55, -55, 110, 110);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
+      }
+      ctx.beginPath();
+      ctx.moveTo(-28, 16);
+      ctx.lineTo(-32, -16);
+      ctx.lineTo(-15, -2);
+      ctx.lineTo(0, -24);
+      ctx.lineTo(15, -2);
+      ctx.lineTo(32, -16);
+      ctx.lineTo(28, 16);
+      ctx.closePath();
+      ctx.fillStyle = lit ? '#ffd257' : 'rgba(255,255,255,0.06)';
+      ctx.fill();
+      ctx.strokeStyle = lit ? '#fff3c4' : 'rgba(255,220,140,0.45)';
+      ctx.lineWidth = 3;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      if (lit) {
+        ctx.fillStyle = '#d81b3c';
+        ctx.beginPath();
+        ctx.arc(0, 6, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    });
+  }
+}

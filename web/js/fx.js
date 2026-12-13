@@ -182,3 +182,34 @@ export class Snowfall {
     ctx.restore();
   }
 }
+
+// --------------------------------------------------------------------------- Text & images
+
+// People stand on BOTH long sides of the island, so important text is drawn twice:
+// once upright near the bottom edge and once upside-down near the top edge.
+// (cx, cy) is the centre; `gap` is how far each copy sits from the centre line.
+export function textBothSides(ctx, text, cx, cy, gap, { font = 'bold 64px system-ui, sans-serif', color = '#fff', glow = null, align = 'center' } = {}) {
+  ctx.save();
+  ctx.font = font;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  if (glow) { ctx.shadowColor = glow; ctx.shadowBlur = 24; }
+  ctx.fillText(text, cx, cy + gap);
+  ctx.translate(cx, cy - gap);
+  ctx.rotate(Math.PI);
+  ctx.fillText(text, 0, 0);
+  ctx.restore();
+}
+
+// Load an image from web/assets/. Returns an <img>; check img.ready before drawing.
+const imageCache = new Map();
+export function loadImage(name) {
+  if (imageCache.has(name)) return imageCache.get(name);
+  const img = new Image();
+  img.ready = false;
+  img.onload = () => { img.ready = true; };
+  img.src = new URL(`../assets/${name}`, import.meta.url).href;
+  imageCache.set(name, img);
+  return img;
+}

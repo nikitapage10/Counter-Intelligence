@@ -10,9 +10,25 @@ import { CupTracker } from './input/cups.js';
 import { Warp } from './warp.js';
 import SnowScene from './scenes/snow.js';
 import PondScene from './scenes/pond.js';
+import VillageScene from './scenes/village.js';
+import MountainScene from './scenes/mountain.js';
+import AuroraScene from './scenes/aurora.js';
+import PresentsScene from './scenes/presents.js';
+import KingsScene from './scenes/kings.js';
+import HigherLowerScene from './scenes/higherlower.js';
+import PartyCardsScene from './scenes/partycards.js';
+import SpinnerScene from './scenes/spinner.js';
+import DiceScene from './scenes/dice.js';
+import HockeyScene from './scenes/hockey.js';
+import FlakesScene from './scenes/flakes.js';
+import FlipCupScene from './scenes/flipcup.js';
 
-// ---- Scene registry: add new scenes here (number keys follow this order).
-const SCENES = [SnowScene, PondScene];
+// ---- Scene registry: add new scenes here (number keys 1-9 pick the first nine).
+const SCENES = [
+  SnowScene, PondScene, VillageScene, MountainScene, AuroraScene,
+  PresentsScene, KingsScene, HigherLowerScene, PartyCardsScene, SpinnerScene, DiceScene,
+  HockeyScene, FlakesScene, FlipCupScene,
+];
 
 class Events {
   constructor() { this.handlers = {}; }
@@ -44,6 +60,13 @@ class App {
     this.kinect = new KinectSource(this);
     this.cups = new CupTracker(this.events);
 
+    // Developer testing: ?test=scenes/myscene.js loads that module as the only scene.
+    const test = new URLSearchParams(location.search).get('test');
+    if (test) {
+      const mod = await import(`./${test}`);
+      SCENES.length = 0;
+      SCENES.push(mod.default);
+    }
     this.sceneIndex = Math.max(0, SCENES.findIndex((S) => S.id === this.config.scene));
     this.scene = new SCENES[this.sceneIndex](this);
     ['cupAdded', 'cupRemoved', 'bounce'].forEach((name) =>
