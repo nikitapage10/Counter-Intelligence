@@ -4,10 +4,11 @@
 // through faces, then settle. The total and the rule are announced to both sides:
 //   doubles -> hand out the total in sips, 7 -> everyone drinks, 11 -> make a rule,
 //   snake eyes -> you drink 2, total <= 4 -> you drink, otherwise pass the dice.
+// Hybrid look: the felt tray sits on a photo-real dark wood bar top under a warm smoky veil.
 
-import { Sparkles, Snowfall, glowSprite, clamp, rand } from '../fx.js';
-import { drawPine } from './pond.js';
-import { PressTarget, rectHit, bothSides, roundRect, makeWinterBackdrop, Motes, easeOutBack, ICE, GOLD } from './party-common.js';
+import { sfx } from '../sfx.js';
+import { Sparkles, glowSprite, clamp, rand } from '../fx.js';
+import { PressTarget, rectHit, bothSides, roundRect, shade, Motes, easeOutBack, ICE, GOLD } from './party-common.js';
 
 const TRAY = { w: 1000, h: 440 };
 const DIE = 150; // die edge in px when resting on the table
@@ -34,6 +35,7 @@ export default class DiceScene {
   static id = 'dice';
   static title = 'Drinking Dice';
   static kind = 'game';
+  static backdrop = { image: 'bg-bar.jpg', fx: 'still', dim: 0.75, snow: 0.18, vignette: 0.45, veil: 0.3, atmos: [0.22, 0.13, 0.06], edgeFrost: 0.4 };
 
   constructor(app) {
     this.app = app;
@@ -45,7 +47,6 @@ export default class DiceScene {
     this.ty = this.cy - TRAY.h / 2;
     this.bg = this._makeBg();
     this.fx = new Sparkles();
-    this.fall = new Snowfall(this.W, this.H, 60);
     this.motes = new Motes(this.W, this.H, 40);
     this.sprIce = glowSprite(ICE);
     this.sprGold = glowSprite(GOLD);
@@ -90,6 +91,8 @@ export default class DiceScene {
       d.flick = 0;
     });
     this.fx.burst(this.dice[0].x, this.cy, { count: 40, color: ICE, speed: 380, size: 22 });
+    this.app.backdrop?.splash(this.dice[0].x / this.W, 0.5, 0.7, 1.2);
+    sfx.play('dice', { x: this.dice[0].x / this.W });
   }
 
   update(dt, field) {
@@ -105,7 +108,6 @@ export default class DiceScene {
     for (const d of this.dice) d.flick = Math.max(0, d.flick - dt * 6);
     if (this.state === 'result') this.resultT += dt;
     this.fx.update(dt);
-    this.fall.update(dt, this.time);
     this.motes.update(dt);
   }
 
@@ -124,6 +126,7 @@ export default class DiceScene {
           d.vr += rand(-6, 6);
           d.face = 1 + Math.floor(Math.random() * 6);
           d.flick = 1;
+          sfx.play('dice', { x: d.x / this.W, vol: Math.min(0.8, Math.abs(d.vz) / 600), pitch: rand(0.9, 1.2) });
           this.fx.burst(d.x, d.y, { count: 6, color: '255,255,255', speed: 150, size: 12, life: 0.4 });
         } else d.vz = 0;
       }
@@ -170,7 +173,11 @@ export default class DiceScene {
   }
 
   _thud(d) {
-    if (Math.hypot(d.vx, d.vy) > 300) this.fx.burst(d.x, d.y, { count: 5, color: GOLD, speed: 160, size: 12, life: 0.35 });
+    if (Math.hypot(d.vx, d.vy) > 300) {
+      this.fx.burst(d.x, d.y, { count: 5, color: GOLD, speed: 160, size: 12, life: 0.35 });
+      this.app.backdrop?.splash(d.x / this.W, d.y / this.H, 0.3, 0.5);
+      sfx.play('clink', { x: d.x / this.W, vol: 0.35, pitch: rand(0.7, 0.9) });
+    }
   }
 
   _finish() {
@@ -180,6 +187,10 @@ export default class DiceScene {
     const [a, b] = this.dice.map((d) => d.face);
     this.result = { a, b, total: a + b, ...ruleFor(a, b) };
     for (const d of this.dice) this.fx.ring(d.x, d.y, { color: this.result.color, radius: 150, life: 0.6, width: 8 });
+    this.app.backdrop?.splash(0.5, 0.5, this.result.big ? 1.8 : 0.8, this.result.big ? 4 : 2);
+    sfx.play(this.result.big ? 'win' : 'chime', { vol: this.result.big ? 0.8 : 0.6 });
+    if (this.result.text.startsWith('Snake')) sfx.play('buzz', { vol: 0.5 });
+    else if (this.result.big) sfx.play('cheer', { vol: 0.6 });
     if (this.result.big) {
       this.fx.burst(this.cx, this.cy, { count: 120, color: this.result.color, speed: 650, size: 28, life: 1.4 });
       this.fx.burst(this.cx, this.cy, { count: 60, color: '255,255,255', speed: 450, size: 20 });
@@ -196,9 +207,12 @@ export default class DiceScene {
   // ------------------------------------------------------------------------------ rendering
 
   _makeBg() {
-    const c = makeWinterBackdrop(this.W, this.H, { hue: 'green', flakes: 18 });
+    // transparent layer over the photo: dark pools for the tray and the text above/below it
+    const c = document.createElement('canvas');
+    c.width = this.W;
+    c.height = this.H;
     const g = c.getContext('2d');
-    for (const [x, y, r] of [[170, 200, 85], [300, 760, 70], [1750, 230, 80], [1620, 780, 72], [120, 520, 50], [1820, 560, 55]]) drawPine(g, x, y, r);
+    shade(g, this.cx, this.cy, TRAY.w + 700, this.H * 1.25, 0.7);
     // tray: wooden rail + deep green felt
     const { tx, ty } = this;
     g.save();
@@ -211,6 +225,27 @@ export default class DiceScene {
     wood.addColorStop(1, '#6b3d18');
     g.fillStyle = wood;
     g.fill();
+    g.restore();
+    // wood grain + polished bevel on the rail
+    g.save();
+    roundRect(g, tx - 34, ty - 34, TRAY.w + 68, TRAY.h + 68, 50);
+    g.clip();
+    for (let k = 0; k < 160; k++) {
+      const y = ty - 34 + Math.random() * (TRAY.h + 68);
+      g.strokeStyle = `rgba(${Math.random() < 0.5 ? '30,12,2' : '190,120,60'},${rand(0.08, 0.22)})`;
+      g.lineWidth = rand(1, 3);
+      g.beginPath();
+      g.moveTo(tx - 40, y);
+      g.bezierCurveTo(tx + TRAY.w * 0.3, y + rand(-8, 8), tx + TRAY.w * 0.7, y + rand(-8, 8), tx + TRAY.w + 40, y + rand(-4, 4));
+      g.stroke();
+    }
+    const bev = g.createLinearGradient(0, ty - 34, 0, ty + TRAY.h + 34);
+    bev.addColorStop(0, 'rgba(255,220,170,0.35)');
+    bev.addColorStop(0.12, 'rgba(255,220,170,0)');
+    bev.addColorStop(0.88, 'rgba(0,0,0,0)');
+    bev.addColorStop(1, 'rgba(0,0,0,0.4)');
+    g.fillStyle = bev;
+    g.fillRect(tx - 34, ty - 34, TRAY.w + 68, TRAY.h + 68);
     g.restore();
     g.strokeStyle = `rgba(${GOLD},0.9)`;
     g.lineWidth = 4;
@@ -246,62 +281,86 @@ export default class DiceScene {
     return c;
   }
 
+  // A translucent red casino die seen from above: soft contact shadow (sharper as it lands),
+  // bevelled rim catching the bar lamps, a glassy top with depth, recessed pips with inner shadow.
   renderDie(ctx, d) {
     const s = DIE * (1 + d.z / 600);
     const h = s / 2, r = s * 0.2;
-    // shadow on the felt, offset more the higher the die is
+    const lift = Math.min(1, d.z / 200);
+    // contact shadow: blurred, offset more (and fainter) the higher the die is
     ctx.save();
-    ctx.translate(d.x + 10 + d.z * 0.35, d.y + 14 + d.z * 0.5);
+    ctx.translate(d.x + 8 + d.z * 0.35, d.y + 12 + d.z * 0.5);
     ctx.rotate(d.rot);
-    ctx.fillStyle = `rgba(0,0,0,${0.45 - Math.min(0.25, d.z / 600)})`;
-    roundRect(ctx, -h, -h, s, s, r);
-    ctx.fill();
+    ctx.globalAlpha = 0.75 - lift * 0.35;
+    const sc = (s * (1.25 + lift * 0.4)) / 128;
+    ctx.scale(sc, sc);
+    ctx.drawImage(dieShadow(), -64, -64);
     ctx.restore();
 
     ctx.save();
     ctx.translate(d.x, d.y);
     ctx.rotate(d.rot);
-    // body: side bevel (darker) then the top face
+    // light comes from the upper left of the table; counter-rotate it so it stays fixed
+    const lx = Math.cos(-d.rot - 2.36), ly = Math.sin(-d.rot - 2.36);
+    // body / side bevel
     roundRect(ctx, -h, -h, s, s, r);
-    const side = ctx.createLinearGradient(-h, -h, h, h);
-    side.addColorStop(0, '#ff5a5a');
-    side.addColorStop(1, '#5a0008');
+    const side = ctx.createLinearGradient(lx * h, ly * h, -lx * h, -ly * h);
+    side.addColorStop(0, '#ff8a80');
+    side.addColorStop(0.35, '#c4101d');
+    side.addColorStop(1, '#3a0006');
     ctx.fillStyle = side;
     ctx.fill();
-    const inset = s * 0.07;
-    roundRect(ctx, -h + inset, -h + inset, s - inset * 2, s - inset * 2, r * 0.75);
-    const top = ctx.createRadialGradient(-h * 0.35, -h * 0.4, s * 0.05, 0, 0, s * 0.75);
-    top.addColorStop(0, '#ff6b6b');
-    top.addColorStop(0.55, '#d01a24');
-    top.addColorStop(1, '#8a0612');
+    // top face: deep translucent red with an inner glow where light passes through
+    const inset = s * 0.075;
+    roundRect(ctx, -h + inset, -h + inset, s - inset * 2, s - inset * 2, r * 0.7);
+    const top = ctx.createRadialGradient(-lx * h * 0.45, -ly * h * 0.45, s * 0.02, 0, 0, s * 0.8);
+    top.addColorStop(0, '#ff5a5a');
+    top.addColorStop(0.45, '#d4111f');
+    top.addColorStop(1, '#7a0410');
     ctx.fillStyle = top;
     ctx.fill();
-    // glossy highlight
     ctx.save();
     ctx.clip();
-    ctx.globalAlpha = 0.35;
-    const gl = ctx.createLinearGradient(-h, -h, 0, 0);
-    gl.addColorStop(0, '#ffffff');
-    gl.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = gl;
-    ctx.beginPath();
-    ctx.ellipse(-h * 0.3, -h * 0.45, s * 0.42, s * 0.2, -0.6, 0, Math.PI * 2);
+    // light refracted through the body pools on the far side
+    const rg = ctx.createRadialGradient(-lx * h * 0.55, -ly * h * 0.55, 0, -lx * h * 0.55, -ly * h * 0.55, s * 0.5);
+    rg.addColorStop(0, 'rgba(255,170,150,0.45)');
+    rg.addColorStop(1, 'rgba(255,170,150,0)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(-h, -h, s, s);
+    // glossy window reflection (two soft panes) near the light side
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = '#fff';
+    ctx.translate(lx * h * 0.42, ly * h * 0.42);
+    ctx.rotate(Math.atan2(ly, lx) + Math.PI / 2);
+    roundRect(ctx, -s * 0.22, -s * 0.06, s * 0.2, s * 0.09, s * 0.03);
+    ctx.fill();
+    roundRect(ctx, s * 0.02, -s * 0.06, s * 0.2, s * 0.09, s * 0.03);
     ctx.fill();
     ctx.restore();
-    // pips: inset (dark rim lower-right, white fill)
+    // rim highlight on the lit edges
+    roundRect(ctx, -h + 1.5, -h + 1.5, s - 3, s - 3, r);
+    const rim = ctx.createLinearGradient(lx * h, ly * h, -lx * h, -ly * h);
+    rim.addColorStop(0, 'rgba(255,240,230,0.95)');
+    rim.addColorStop(0.4, 'rgba(255,200,190,0.1)');
+    rim.addColorStop(1, 'rgba(0,0,0,0.4)');
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    // pips: drilled and painted - dark inner shadow on the lit side, white paint, soft gloss
     const pr = s * 0.085, off = s * 0.26;
     for (const [px, py] of PIPS[d.face]) {
       const x = px * off, y = py * off;
-      ctx.fillStyle = 'rgba(60,0,0,0.6)';
+      ctx.fillStyle = 'rgba(50,0,4,0.75)';
       ctx.beginPath();
-      ctx.arc(x - 1.5, y - 1.5, pr * 1.08, 0, Math.PI * 2);
+      ctx.arc(x, y, pr * 1.12, 0, Math.PI * 2);
       ctx.fill();
-      const pg = ctx.createRadialGradient(x + pr * 0.3, y + pr * 0.3, pr * 0.1, x, y, pr);
+      const pg = ctx.createRadialGradient(x - lx * pr * 0.5, y - ly * pr * 0.5, pr * 0.1, x, y, pr * 1.05);
       pg.addColorStop(0, '#ffffff');
-      pg.addColorStop(1, '#d9dde6');
+      pg.addColorStop(0.7, '#e9ecf2');
+      pg.addColorStop(1, '#a9adb8');
       ctx.fillStyle = pg;
       ctx.beginPath();
-      ctx.arc(x, y, pr, 0, Math.PI * 2);
+      ctx.arc(x - lx * pr * 0.18, y - ly * pr * 0.18, pr * 0.92, 0, Math.PI * 2);
       ctx.fill();
     }
     // flicker flash when a face changes
@@ -317,7 +376,7 @@ export default class DiceScene {
 
   render(ctx) {
     ctx.drawImage(this.bg, 0, 0);
-    this.motes.render(ctx, this.sprIce, this.sprGold, 0.7);
+    this.motes.render(ctx, this.sprIce, this.sprGold, 0.5);
     const { cx, cy } = this;
     const res = this.state === 'result' ? this.result : null;
 
@@ -346,7 +405,6 @@ export default class DiceScene {
     const sorted = this.dice.slice().sort((a, b) => a.z - b.z);
     for (const d of sorted) this.renderDie(ctx, d);
     this.fx.render(ctx);
-    this.fall.render(ctx, 0.4);
 
     // Announcements, readable from both sides (above and below the tray).
     if (res) {
@@ -407,4 +465,18 @@ export default class DiceScene {
       });
     }
   }
+}
+
+// Soft square contact shadow for the dice (pre-blurred once).
+let shadowSprite = null;
+function dieShadow() {
+  if (shadowSprite) return shadowSprite;
+  shadowSprite = document.createElement('canvas');
+  shadowSprite.width = shadowSprite.height = 128;
+  const g = shadowSprite.getContext('2d');
+  g.filter = 'blur(9px)';
+  g.fillStyle = 'rgba(0,0,0,0.9)';
+  roundRect(g, 26, 26, 76, 76, 16);
+  g.fill();
+  return shadowSprite;
 }

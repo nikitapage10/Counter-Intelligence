@@ -16,6 +16,8 @@ export default class RaveScene {
   static id = 'rave';
   static title = 'Laser Rave';
   static kind = 'ambient';
+  // Hybrid: wet neon warehouse floor under GPU ripples; lasers, haze and pulses drawn on top.
+  static backdrop = { image: 'bg-warehouse.jpg', fx: 'ripple', dim: 0.6, snow: 0, refract: 0.8, vignette: 0.5, veil: 0.45, atmos: [0.04, 0.03, 0.08] };
 
   constructor(app) {
     this.app = app;
@@ -102,6 +104,8 @@ export default class RaveScene {
       if (this.beats >= this.nextPalAt) this._nextPalette();
       this.stepSeed = Math.random() * 1000;
       this.flare = 1;
+      // the bass shakes the puddles
+      if (beat.bass > 0.4) this.app.backdrop?.splash(0.5, 0.5, 0.3 * beat.bass, 2.2);
     }
     if (beat.drop) this._drop(W / 2, H / 2);
     this.flare = Math.max(0, this.flare - dt * 4);
@@ -131,6 +135,9 @@ export default class RaveScene {
   _nextPalette() {
     this.pal = (this.pal + 1 + ((Math.random() * (PALETTES.length - 1)) | 0)) % PALETTES.length;
     this.nextPalAt = this.beats + (Math.random() < 0.5 ? 8 : 16);
+    // tint the floor photo slightly toward the new palette
+    const [r, g, b] = this.colors[0].split(',').map((v) => 0.7 + 0.3 * (v / 255) * 1.3);
+    this.app.backdrop?.tweak({ tint: [r, g, b] });
   }
 
   _burst(x, y) {
@@ -139,6 +146,7 @@ export default class RaveScene {
     this.bursts.push({ x, y, t: 0, rot: Math.random() * TAU, c: c[(Math.random() * 3) | 0], c2: c[(Math.random() * 3) | 0] });
     this.fx.burst(x, y, { count: 30, color: c[0], speed: 520, size: 22, life: 0.8 });
     this.fx.ring(x, y, { color: c[1], radius: 200, life: 0.6, width: 8 });
+    this.app.backdrop?.splash(x / this.W, y / this.H, 0.6, 1);
   }
 
   _trail(x, y) {
@@ -161,6 +169,7 @@ export default class RaveScene {
     this._softFlash(0.3);
     this._nextPalette();
     const c = this.colors;
+    this.app.backdrop?.splash(x / this.W, y / this.H, 1.6, 2.6);
     this.fx.ring(x, y, { color: '255,255,255', radius: 1100, life: 1.3, width: 26 });
     this.fx.ring(x, y, { color: c[0], radius: 800, life: 1.1, width: 18 });
     this.fx.ring(x, y, { color: c[1], radius: 500, life: 0.9, width: 14 });
@@ -226,9 +235,6 @@ export default class RaveScene {
     const cols = this.colors;
     const lvl = beat.level, bass = beat.bass;
 
-    ctx.fillStyle = '#020108';
-    ctx.fillRect(0, 0, W, H);
-
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
@@ -247,7 +253,7 @@ export default class RaveScene {
     hg.globalCompositeOperation = 'source-in';
     hg.fillStyle = `rgb(${cols[0]})`;
     hg.fillRect(0, 0, 240, 124);
-    ctx.globalAlpha = 0.12 + 0.18 * lvl + 0.22 * bass;
+    ctx.globalAlpha = 0.08 + 0.12 * lvl + 0.16 * bass;
     ctx.drawImage(this.hazeTint, 0, 0, W, H);
 
     // centre glow and bass pulses
@@ -258,7 +264,7 @@ export default class RaveScene {
     for (const p of this.pulses) {
       const k = p.t / 1.6;
       const r = 60 + (1 - Math.pow(1 - k, 2.2)) * 1050;
-      ctx.strokeStyle = `rgba(${p.c},${(1 - k) * 0.5 * p.strength})`;
+      ctx.strokeStyle = `rgba(${p.c},${(1 - k) * 0.32 * p.strength})`;
       ctx.lineWidth = 34 * (1 - k) + 4;
       ctx.beginPath(); ctx.arc(W / 2, H / 2, r, 0, TAU); ctx.stroke();
       ctx.strokeStyle = `rgba(255,255,255,${(1 - k) * 0.45 * p.strength})`;
@@ -353,7 +359,7 @@ export default class RaveScene {
       const g = c.getContext('2d');
       const grd = g.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, W * 0.62);
       grd.addColorStop(0, 'rgba(0,0,0,0)');
-      grd.addColorStop(1, 'rgba(0,0,0,0.55)');
+      grd.addColorStop(1, 'rgba(0,0,0,0.35)');
       g.fillStyle = grd;
       g.fillRect(0, 0, W, H);
       this._vig = c;

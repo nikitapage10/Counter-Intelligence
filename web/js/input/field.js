@@ -125,6 +125,7 @@ export function extractBlobs(layer, cols, rows, thresh, minArea, labels, stack, 
       continue;
     }
     blobs.push({
+      label,
       x: sx / sw / cols,
       y: sy / sw / rows,
       area,

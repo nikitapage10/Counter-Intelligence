@@ -3,6 +3,41 @@
 //   'cupRemoved' { id, x, y }   (cup lifted away - e.g. a sunk shot in pong)
 // x, y are table-normalized.
 
+const CUP_AREA_MM = Math.PI * 46 * 46; // footprint of a party cup seen from above
+
+// k-means over the blob's cells (farthest-point start, a few iterations).
+function splitBlob(field, blob, k) {
+  const labels = field._labels, cols = field.cols, rows = field.rows;
+  const x0 = Math.floor(blob.minX * cols), x1 = Math.ceil(blob.maxX * cols);
+  const y0 = Math.floor(blob.minY * rows), y1 = Math.ceil(blob.maxY * rows);
+  const pts = [];
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (labels[y * cols + x] === blob.label) pts.push([x + 0.5, y + 0.5]);
+  if (pts.length < k) return [blob];
+  const cx = blob.x * cols, cy = blob.y * rows;
+  let first = pts[0], fd = -1;
+  for (const p of pts) { const d = (p[0] - cx) ** 2 + (p[1] - cy) ** 2; if (d > fd) { fd = d; first = p; } }
+  const centers = [first.slice()];
+  const dist = new Float32Array(pts.length).fill(Infinity);
+  while (centers.length < k) {
+    const c = centers[centers.length - 1];
+    let best = 0;
+    pts.forEach((p, i) => { dist[i] = Math.min(dist[i], (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2); if (dist[i] > dist[best]) best = i; });
+    centers.push(pts[best].slice());
+  }
+  const assign = new Int32Array(pts.length);
+  for (let it = 0; it < 8; it++) {
+    pts.forEach((p, i) => {
+      let b = 0, bd = Infinity;
+      centers.forEach((c, j) => { const d = (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2; if (d < bd) { bd = d; b = j; } });
+      assign[i] = b;
+    });
+    const acc = centers.map(() => [0, 0, 0]);
+    pts.forEach((p, i) => { const a = acc[assign[i]]; a[0] += p[0]; a[1] += p[1]; a[2]++; });
+    acc.forEach((a, j) => { if (a[2]) { centers[j][0] = a[0] / a[2]; centers[j][1] = a[1] / a[2]; } });
+  }
+  return centers.map(([x, y]) => ({ x: x / cols, y: y / rows, area: blob.area / k, height: blob.height }));
+}
+
 export class CupTracker {
   constructor(events) {
     this.events = events;
@@ -15,10 +50,17 @@ export class CupTracker {
     const mmX = config.tableLengthMm;
     const mmY = config.tableWidthMm;
     const cellArea = (mmX / field.cols) * (mmY / field.rows);
-    const candidates = field.objects.filter((o) => {
-      const diameter = 2 * Math.sqrt((o.area * cellArea) / Math.PI);
-      return o.height >= 50 && o.height <= 200 && diameter >= 45 && diameter <= 150;
-    });
+    const candidates = [];
+    for (const o of field.objects) {
+      if (o.height < 50 || o.height > 200) continue;
+      const areaMm = o.area * cellArea;
+      const diameter = 2 * Math.sqrt(areaMm / Math.PI);
+      if (diameter < 45) continue;
+      // Cups touching each other (a pong rack) merge into one blob: split it by expected cup size.
+      const k = Math.round(areaMm / CUP_AREA_MM);
+      if (diameter <= 150 && k < 2) candidates.push(o);
+      else if (k >= 2 && k <= 24) candidates.push(...splitBlob(field, o, k));
+    }
     const used = new Set();
     const distMm = (a, b) => Math.hypot((a.x - b.x) * mmX, (a.y - b.y) * mmY);
     const nearest = (p, maxMm) => {

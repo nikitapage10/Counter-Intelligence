@@ -5,11 +5,13 @@
 // side of the table. Tap the card for the next one. Categories adds a 10-second countdown ring
 // (tap the card to pass to the next player and restart it); when it runs out, whoever is stuck drinks.
 // Each mode's deck never repeats a prompt until it has been used up.
+// Hybrid look: photo-real walnut floor with gold ribbon and tree skirt under a warm veil; cards and tabs float on dark halos.
 
-import { Sparkles, Snowfall, glowSprite, clamp, rand, loadImage } from '../fx.js';
+import { sfx } from '../sfx.js';
+import { Sparkles, glowSprite, clamp, rand, loadImage } from '../fx.js';
 import {
   PressTarget, Deck, rectHit, circleHit, fitText, drawLines, bothSides, roundRect, snowflakePath,
-  makeWinterBackdrop, Motes, easeOutBack, easeInCubic, ICE, GOLD,
+  shade, Motes, easeOutBack, easeInCubic, ICE, GOLD,
 } from './party-common.js';
 
 const NEVER = [
@@ -90,6 +92,7 @@ export default class PartyCardsScene {
   static id = 'partycards';
   static title = 'Party Prompts';
   static kind = 'game';
+  static backdrop = { image: 'bg-gifts.jpg', fx: 'still', dim: 0.75, snow: 0.2, vignette: 0.4, veil: 0.3, atmos: [0.22, 0.13, 0.06], edgeFrost: 0.3 };
 
   constructor(app) {
     this.app = app;
@@ -97,9 +100,7 @@ export default class PartyCardsScene {
     this.H = app.H;
     this.cx = this.W / 2;
     this.cy = this.H / 2;
-    this.bg = makeWinterBackdrop(this.W, this.H);
     this.fx = new Sparkles();
-    this.fall = new Snowfall(this.W, this.H, 60);
     this.motes = new Motes(this.W, this.H, 50);
     this.sprIce = glowSprite(ICE);
     this.sprGold = glowSprite(GOLD);
@@ -137,6 +138,9 @@ export default class PartyCardsScene {
     this.fx.burst(t.x + TAB_W / 2, this.cy, { count: 30, color: MODES[i].color, speed: 260, size: 20 });
     this.busy = 0.4;
     this.tabBusy = 0.5;
+    this.splash(t.x + TAB_W / 2, this.cy, 0.6, 1);
+    sfx.play('click', { x: (t.x + TAB_W / 2) / this.W });
+    sfx.play('sparkle', { x: (t.x + TAB_W / 2) / this.W, vol: 0.4 });
   }
 
   discard() {
@@ -150,6 +154,14 @@ export default class PartyCardsScene {
     const prompt = this.decks[this.mode].draw();
     this.card = { mode: this.mode, prompt, face: this.renderFace(m, m.fmt(prompt)), t: 0, timer: CAT_TIME, timeUp: false, from: Math.random() < 0.5 ? -1 : 1 };
     this.busy = 0.75;
+    this.splash(this.cx, this.cy, 0.8, 2);
+    sfx.play('whoosh', { x: this.card.from < 0 ? 0.3 : 0.7, vol: 0.35 });
+    sfx.play('card');
+    this.revealSound = true;
+  }
+
+  splash(x, y, amount, size) {
+    this.app.backdrop?.splash(x / this.W, y / this.H, amount, size);
   }
 
   timeUp() {
@@ -160,6 +172,9 @@ export default class PartyCardsScene {
     this.fx.burst(this.cx, this.cy, { count: 60, color: GOLD, speed: 450, size: 24 });
     this.fx.ring(this.cx, this.cy, { color: '255,150,110', radius: 620, width: 18, life: 1.1 });
     this.busy = 0.8;
+    this.splash(this.cx, this.cy, 2, 4);
+    sfx.play('horn', { vol: 0.8 });
+    sfx.play('buzz', { vol: 0.6 });
   }
 
   update(dt, field) {
@@ -183,6 +198,8 @@ export default class PartyCardsScene {
         // Categories: tap passes to the next player and restarts the clock.
         c.timer = CAT_TIME;
         c.pulse = 1;
+        sfx.play('click');
+        sfx.play('chime', { pitch: 1.3, vol: 0.5 });
         this.fx.ring(this.cx, this.cy, { color: MODES[3].color, radius: 200, life: 0.6, width: 8 });
         this.busy = 0.5;
       } else {
@@ -194,8 +211,11 @@ export default class PartyCardsScene {
     if (c) {
       c.t += dt;
       c.pulse = Math.max(0, (c.pulse || 0) - dt * 2);
+      if (this.revealSound && c.t > 0.45) { this.revealSound = false; sfx.play('chime', { vol: 0.5 }); }
       if (c.mode === 3 && !c.timeUp && c.t > 0.75) {
+        const sec = Math.ceil(c.timer);
         c.timer -= dt;
+        if (Math.ceil(c.timer) < sec && sec <= 3) sfx.play('tick', { pitch: 1 + (3 - sec) * 0.15 });
         if (c.timer <= 0) { c.timer = 0; this.timeUp(); }
       }
     }
@@ -204,7 +224,6 @@ export default class PartyCardsScene {
       if (this.leaving[i].out >= 1) this.leaving.splice(i, 1);
     }
     this.fx.update(dt);
-    this.fall.update(dt, this.time);
     this.motes.update(dt);
   }
 
@@ -236,10 +255,37 @@ export default class PartyCardsScene {
     snowflakePath(g, 380, 1);
     g.stroke();
     g.restore();
-    // frames
-    g.lineWidth = 6;
-    g.strokeStyle = `rgba(${GOLD},0.95)`;
+    // linen grain + soft vignette for a printed-card feel
+    g.save();
+    roundRect(g, 0, 0, CARD_W, CARD_H, 42);
+    g.clip();
+    for (let k = 0; k < 2600; k++) {
+      g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},0.035)`;
+      g.fillRect(Math.random() * CARD_W, Math.random() * CARD_H, 2, 2);
+    }
+    const vg = g.createRadialGradient(CARD_W * 0.35, CARD_H * 0.3, 60, CARD_W / 2, CARD_H / 2, CARD_W * 0.8);
+    vg.addColorStop(0, 'rgba(255,255,255,0.08)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.35)');
+    g.fillStyle = vg;
+    g.fillRect(0, 0, CARD_W, CARD_H);
+    g.restore();
+    // gold-foil frame: metallic gradient with a dark keyline and a bright inner edge
+    const foil = g.createLinearGradient(0, 0, CARD_W, CARD_H);
+    foil.addColorStop(0, '#fff2b8');
+    foil.addColorStop(0.22, '#c8902c');
+    foil.addColorStop(0.45, '#ffe28a');
+    foil.addColorStop(0.7, '#9a6a1c');
+    foil.addColorStop(1, '#f6d77a');
+    g.lineWidth = 10;
+    g.strokeStyle = 'rgba(0,0,0,0.5)';
     roundRect(g, 14, 14, CARD_W - 28, CARD_H - 28, 32);
+    g.stroke();
+    g.lineWidth = 7;
+    g.strokeStyle = foil;
+    g.stroke();
+    g.lineWidth = 1.5;
+    g.strokeStyle = 'rgba(255,250,220,0.8)';
+    roundRect(g, 18, 18, CARD_W - 36, CARD_H - 36, 29);
     g.stroke();
     g.lineWidth = 2.5;
     g.strokeStyle = `rgba(${col},0.8)`;
@@ -323,9 +369,11 @@ export default class PartyCardsScene {
 
   render(ctx) {
     const { cx, cy } = this;
-    ctx.drawImage(this.bg, 0, 0);
-    this.motes.render(ctx, this.sprIce, this.sprGold, 0.8);
-    this.fall.render(ctx, 0.5);
+    // dark pools so tabs, deck and cards read on the photo
+    shade(ctx, cx, cy, 1250, 1150, 0.6);
+    shade(ctx, 55 + TAB_W + 6, cy, 2 * TAB_W + 220, TAB_H + 260, 0.55);
+    shade(ctx, this.W - 55 - TAB_W - 6, cy, 2 * TAB_W + 220, TAB_H + 260, 0.55);
+    this.motes.render(ctx, this.sprIce, this.sprGold, 0.6);
     this.renderTabs(ctx);
 
     if (!this.card) this.renderDeck(ctx);

@@ -13,7 +13,8 @@
 //   beat.phase      0..1 within the current beat    beat.count  beats so far
 //   beat.drop       true on the frame a drop hits (after a breakdown / build-up)
 //   beat.build      0..1 how far into a build-up we are (simulated only; 0 otherwise)
-//   beat.source     'mic' | 'simulated'
+//   beat.source     'mic' | 'computer' | 'file' | 'simulated'
+//   beat.listen(kind, file)  switch input: 'mic' | 'computer' | 'file' | 'demo'
 //
 // Also: beam drawing helpers (soft laser beams as stretched additive sprites, much cheaper than
 // shadowBlur) and a few festival palettes.
@@ -48,31 +49,69 @@ class Beat {
     this._now = 0;
   }
 
-  // Ask for the microphone the first time anybody uses the beat.
+  // Default input: the microphone, asked for the first time anybody uses the beat.
   _start() {
     this._started = true;
-    const md = typeof navigator !== 'undefined' && navigator.mediaDevices;
-    if (!md || !md.getUserMedia) return;
-    md.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
-      .then((stream) => {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        const ac = new AC();
-        const src = ac.createMediaStreamSource(stream);
-        const an = ac.createAnalyser();
-        an.fftSize = 1024;
-        an.smoothingTimeConstant = 0.2;
-        src.connect(an); // analyse only, never routed to the speakers
-        this._ac = ac;
-        this._an = an;
-        this._bins = new Uint8Array(an.frequencyBinCount);
-        this._binHz = ac.sampleRate / an.fftSize;
-        // An AudioContext may start suspended without a user gesture; analysis still needs it running.
-        const resume = () => ac.state !== 'running' && ac.resume().catch(() => {});
-        resume();
-        window.addEventListener('pointerdown', resume);
-        window.addEventListener('keydown', resume);
-      })
-      .catch(() => { /* denied / no mic: stay simulated */ });
+    if (this.want === 'demo' || this._an) return;
+    this.listen(this.want || 'mic').catch(() => { /* denied / no mic: stay simulated */ });
+  }
+
+  // Choose what to listen to: 'mic' | 'computer' (screen share with system audio) | 'file' (a File) | 'demo'.
+  // Resolves when listening; rejects with a readable message.
+  async listen(kind, file) {
+    this.want = kind;
+    this._detach();
+    if (kind === 'demo') return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ac = this._ac && this._ac.state !== 'closed' ? this._ac : new AC();
+    this._ac = ac;
+    const md = navigator.mediaDevices;
+    let src;
+    if (kind === 'mic') {
+      if (!md || !md.getUserMedia) throw new Error('No microphone access in this browser');
+      const stream = await md.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      this._stream = stream;
+      src = ac.createMediaStreamSource(stream);
+    } else if (kind === 'computer') {
+      if (!md || !md.getDisplayMedia) throw new Error('This browser cannot capture computer audio');
+      // Chrome only shares audio along with a screen/tab; we drop the video straight away.
+      const stream = await md.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include' });
+      stream.getVideoTracks().forEach((t) => t.stop());
+      if (!stream.getAudioTracks().length) throw new Error('No audio shared: pick "Entire screen" and tick "Share system audio"');
+      this._stream = stream;
+      src = ac.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
+    } else if (kind === 'file') {
+      const el = new Audio(URL.createObjectURL(file));
+      el.loop = true;
+      this._el = el;
+      src = ac.createMediaElementSource(el);
+      src.connect(ac.destination); // a file is also played out loud
+      await el.play();
+    }
+    const an = ac.createAnalyser();
+    an.fftSize = 1024;
+    an.smoothingTimeConstant = 0.2;
+    src.connect(an); // analysis only (mic / computer audio are never routed to the speakers)
+    this._src = src;
+    this._an = an;
+    this._kind = kind;
+    this._bins = new Uint8Array(an.frequencyBinCount);
+    this._binHz = ac.sampleRate / an.fftSize;
+    this._hist = []; this._onsets = []; this._lastOnset = -9;
+    const resume = () => ac.state !== 'running' && ac.resume().catch(() => {});
+    resume();
+    if (!this._resumeHooked) {
+      this._resumeHooked = true;
+      window.addEventListener('pointerdown', () => this._ac && this._ac.state !== 'running' && this._ac.resume().catch(() => {}));
+      window.addEventListener('keydown', () => this._ac && this._ac.state !== 'running' && this._ac.resume().catch(() => {}));
+    }
+  }
+
+  _detach() {
+    if (this._stream) this._stream.getTracks().forEach((t) => t.stop());
+    if (this._el) { this._el.pause(); URL.revokeObjectURL(this._el.src); }
+    if (this._src) try { this._src.disconnect(); } catch (e) { /* already gone */ }
+    this._stream = this._el = this._src = this._an = null;
   }
 
   update() {
@@ -86,12 +125,12 @@ class Beat {
     this.onBeat = false;
     this.onset = false;
     this.drop = false;
-    const micLive = this._an && this._ac.state === 'running';
-    if (micLive) this._analyse(dt);
-    // Use the mic only while it is actually hearing a beat; otherwise simulate.
-    const hearing = micLive && this._now - this._lastOnset < 4 && this._onsets.length >= 4;
+    const live = this._an && this._ac.state === 'running';
+    if (live) this._analyse(dt);
+    // Use the live input only while it is actually hearing a beat; otherwise simulate.
+    const hearing = live && this._now - this._lastOnset < 4 && this._onsets.length >= 4;
     if (hearing) {
-      if (this.source !== 'mic') { this.source = 'mic'; }
+      this.source = this._kind === 'mic' ? 'mic' : this._kind;
       this._pll(dt);
     } else {
       this.source = 'simulated';
@@ -285,7 +324,7 @@ export function drawBeamTo(ctx, x0, y0, x1, y1, width, rgb, alpha = 1) {
 
 // Small corner badge saying where the beat comes from (drawn in two opposite corners).
 export function drawBeatBadge(ctx, W, H, t = 0) {
-  const txt = beat.source === 'mic' ? 'listening to the music' : 'demo beat';
+  const txt = beat.source === 'simulated' ? 'demo beat' : 'listening to the music';
   ctx.save();
   ctx.font = '600 20px system-ui, sans-serif';
   ctx.textBaseline = 'middle';

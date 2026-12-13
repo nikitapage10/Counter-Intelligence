@@ -1,11 +1,12 @@
 // HIGHER OR LOWER
-// A drinking game on green felt. The current card lies face-up in the middle; touch HIGHER
+// A drinking game on a photo-real green felt card table (hybrid backdrop). The current card lies face-up in the middle; touch HIGHER
 // (left half) or LOWER (right half). The next card flies in from your side and flips:
 // right = green glow, the streak grows, pass it on; wrong = red flash and drink the streak.
 // Same rank = everyone drinks. Aces are high; the deck reshuffles itself when it runs out.
 
-import { Sparkles, Snowfall, clamp, lerp, rand } from '../fx.js';
-import { newDeck, shuffle, makeDeck, drawCard, flipPose, makeFelt, fitBothSides, TouchButtons, roundRectPath, easeInOutCubic } from './cards-common.js';
+import { sfx } from '../sfx.js';
+import { Sparkles, clamp, lerp, rand } from '../fx.js';
+import { newDeck, shuffle, makeDeck, drawCard, flipPose, shade, fitBothSides, TouchButtons, roundRectPath, easeInOutCubic } from './cards-common.js';
 
 const CX = 960, CY = 491;
 const FLY = 0.5, FLIP = 0.5;
@@ -19,14 +20,13 @@ export default class HigherLowerScene {
   static id = 'higherlower';
   static title = 'Higher or Lower';
   static kind = 'game';
+  static backdrop = { image: 'bg-felt.jpg', fx: 'still', dim: 0.78, snow: 0.12, vignette: 0.4, veil: 0.3, atmos: [0.2, 0.13, 0.07], edgeFrost: 0.35 };
 
   constructor(app) {
     this.app = app;
     this.W = app.W;
     this.H = app.H;
-    this.felt = makeFelt(this.W, this.H);
     this.fx = new Sparkles();
-    this.fall = new Snowfall(this.W, this.H, 50);
     this.buttons = new TouchButtons(this.W, this.H);
     this.time = 0;
     this.best = 0;
@@ -56,12 +56,16 @@ export default class HigherLowerScene {
       const c = this.current;
       this.deck = shuffle(makeDeck().filter((d) => !(d.rank === c.rank && d.suit === c.suit)));
       this.reshuffled = 2.5;
+      sfx.play('whoosh', { vol: 0.5 });
     }
     const p = PANELS.find((q) => q.id === dir);
     this.prev = this.current;
     this.prevRot = rand(-0.25, 0.25);
     this.anim = { card: this.deck.pop(), x0: p.x + PANEL.w / 2, y0: CY, r0: dir === 'higher' ? -0.5 : 0.5, r1: rand(-0.05, 0.05), t: 0, dir };
     this.msg = null;
+    this.app.backdrop?.splash(this.anim.x0 / this.W, 0.5, 0.5, 1);
+    sfx.play('click', { x: this.anim.x0 / this.W });
+    sfx.play('card', { x: this.anim.x0 / this.W });
   }
 
   resolve(a) {
@@ -69,11 +73,15 @@ export default class HigherLowerScene {
     this.currentRot = a.r1;
     this.resultT = 0;
     if (!a.dir) return; // the opening deal
+    const bd = this.app.backdrop;
     const prev = this.prev.value, next = a.card.value;
     if (next === prev) {
       this.msg = { title: 'Same! Everyone drinks', sub: 'Streak stays', color: '#ffd257', glow: 'rgba(255,190,60,0.9)', t: 0 };
       this.glow = '#ffd257';
       this.flash = '255,200,80';
+      bd?.splash(0.5, 0.5, 1.4, 2.5);
+      sfx.play('chime');
+      sfx.play('cheer', { vol: 0.6 });
       this.fx.burst(CX, CY, { count: 70, color: '255,210,100', speed: 420, size: 22 });
     } else if ((next > prev) === (a.dir === 'higher')) {
       this.streak++;
@@ -82,6 +90,9 @@ export default class HigherLowerScene {
       this.msg = { title: 'Pass it on!', sub: `Correct - streak ${this.streak}`, color: '#7dffa8', glow: 'rgba(60,255,130,0.9)', t: 0 };
       this.glow = '#3dff86';
       this.flash = null;
+      bd?.splash(0.5, 0.5, 1, 1.8);
+      sfx.play('chime', { pitch: 1 + Math.min(this.streak, 8) * 0.06 });
+      sfx.play('sparkle', { vol: 0.6 });
       this.fx.burst(CX, CY, { count: 60, color: '120,255,160', speed: 380, size: 20 });
       this.fx.ring(CX, CY, { color: '120,255,170', radius: 300 });
     } else {
@@ -90,6 +101,8 @@ export default class HigherLowerScene {
       this.streak = 0;
       this.glow = '#ff2b3a';
       this.flash = '255,30,40';
+      bd?.splash(0.5, 0.5, 0.6, 3);
+      sfx.play('buzz');
       this.fx.ring(CX, CY, { color: '255,80,80', radius: 420, width: 16 });
     }
     this.glowT = 0;
@@ -99,7 +112,6 @@ export default class HigherLowerScene {
   update(dt, field) {
     this.time += dt;
     this.fx.update(dt);
-    this.fall.update(dt, this.time);
     this.glowT += dt;
     this.flashT += dt;
     this.resultT += dt;
@@ -129,7 +141,7 @@ export default class HigherLowerScene {
   // --------------------------------------------------------------------------------- render
 
   render(ctx) {
-    ctx.drawImage(this.felt, 0, 0);
+    shade(ctx, CX, CY, 760, 1100, 0.6);
     const ready = !this.anim && this.resultT > 0.35;
     for (const p of PANELS) this.drawPanel(ctx, p, ready);
 
@@ -149,9 +161,9 @@ export default class HigherLowerScene {
     // streak / best / deck
     const sp = 1 + this.streakPop * 0.35;
     fitBothSides(ctx, `Streak ${this.streak}`, CX, CY, 222, 380, Math.round(46 * sp), { color: this.streakPop > 0 ? '#9dffbf' : '#ffffff', glow: 'rgba(0,0,0,0.7)' });
-    fitBothSides(ctx, `Best ${this.best}`, CX, CY, 274, 380, 34, { weight: '600', color: '#ffd977' });
+    fitBothSides(ctx, `Best ${this.best}`, CX, CY, 274, 380, 34, { weight: '600', color: '#ffd977', glow: 'rgba(0,0,0,0.9)' });
     const deckText = this.reshuffled > 0 ? 'Reshuffled!' : `${this.deck.length} cards left`;
-    fitBothSides(ctx, deckText, CX, CY, 318, 380, 26, { weight: '500', color: this.reshuffled > 0 ? '#ffd977' : '#bfe0c6' });
+    fitBothSides(ctx, deckText, CX, CY, 318, 380, 26, { weight: '500', color: this.reshuffled > 0 ? '#ffd977' : '#bfe0c6', glow: 'rgba(0,0,0,0.9)' });
 
     // result message, along both long edges
     if (this.msg) {
@@ -164,7 +176,6 @@ export default class HigherLowerScene {
     }
 
     this.fx.render(ctx);
-    this.fall.render(ctx, 0.45);
 
     if (this.flash && this.flashT < 1.2) {
       ctx.save();
@@ -183,6 +194,8 @@ export default class HigherLowerScene {
     const pulse = ready ? 0.5 + 0.5 * Math.sin(this.time * 2.5 + (p.up ? 0 : Math.PI)) : 0;
     ctx.save();
     roundRectPath(ctx, p.x, PANEL.y, PANEL.w, PANEL.h, 40);
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.fill();
     ctx.fillStyle = `rgba(${p.rgb},${(0.12 + 0.1 * h + 0.25 * g + (chosen ? 0.2 : 0)) * k})`;
     ctx.fill();
     ctx.shadowColor = `rgba(${p.rgb},0.9)`;

@@ -6,6 +6,7 @@
 // Snow refills only very slowly during a hunt. Bounce: a sparkle hint over a hidden present.
 
 import SnowScene from './snow.js';
+import { sfx } from '../sfx.js';
 import { clamp, rand, smoothstep, textBothSides, loadImage, glowSprite } from '../fx.js';
 
 const CELL = 4; // must match snow.js
@@ -38,6 +39,9 @@ export default class PresentsScene extends SnowScene {
   static id = 'presents';
   static title = 'Present Hunt';
   static kind = 'game';
+  // Hybrid: a walnut floor with gold ribbon, twine and the tree skirt lies under the snow.
+  static backdrop = { image: 'bg-gifts.jpg', fx: 'still', snow: 0, vignette: 0.25, veil: 0.2, atmos: [0.1, 0.06, 0.03] };
+  static cornerLights = [[150, 110, 0], [1535, 25, 2], [1750, 105, 4]]; // tree lights and candles in bg-gifts.jpg
 
   constructor(app) {
     super(app);
@@ -68,33 +72,11 @@ export default class PresentsScene extends SnowScene {
 
   // ------------------------------------------------------------------ ground & presents
 
+  // The floor is the photo backdrop now; presents are drawn onto a transparent layer.
   _makeGround() {
-    const { W, H } = this;
     const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
-    const g = c.getContext('2d');
-    const grd = g.createRadialGradient(W / 2, H / 2, 60, W / 2, H / 2, W * 0.62);
-    grd.addColorStop(0, '#2a1846');
-    grd.addColorStop(1, '#0a0717');
-    g.fillStyle = grd;
-    g.fillRect(0, 0, W, H);
-    // frosty swirls and faint golden stars in the frozen ground
-    g.strokeStyle = 'rgba(170,150,255,0.10)';
-    g.lineWidth = 3;
-    for (let k = 0; k < 26; k++) {
-      const x = rand(0, W), y = rand(0, H), r = rand(30, 90);
-      g.beginPath();
-      g.arc(x, y, r, rand(0, 6), rand(2, 8));
-      g.stroke();
-    }
-    for (let k = 0; k < 160; k++) {
-      g.fillStyle = `rgba(255,220,150,${rand(0.08, 0.4)})`;
-      g.beginPath();
-      g.arc(rand(0, W), rand(0, H), rand(1, 3), 0, 6.28);
-      g.fill();
-    }
-    this._base = c;
+    c.width = this.W;
+    c.height = this.H;
     return c;
   }
 
@@ -173,7 +155,7 @@ export default class PresentsScene extends SnowScene {
       this._gc.height = this.H;
     }
     const g = this._gc.getContext('2d');
-    g.drawImage(this._base, 0, 0);
+    g.clearRect(0, 0, this.W, this.H);
     for (const p of this.presents) {
       const S = p.sprite.width;
       g.save();
@@ -244,6 +226,7 @@ export default class PresentsScene extends SnowScene {
       if (this.phaseT > CELEBRATE) {
         this.phase = 'refill';
         this.phaseT = 0;
+        sfx.play('whoosh', { vol: 0.7, pitch: 0.7 });
         this.refillSec = FAST_REFILL;
       }
     } else if (this.phase === 'refill') {
@@ -317,6 +300,11 @@ export default class PresentsScene extends SnowScene {
     this.fx.burst(p.x, p.y, { count: 24, color: '255,255,255', speed: 200, size: 34, life: 0.8 });
     this.fx.ring(p.x, p.y, { radius: 340, life: 1, width: 12, color: '255,215,120' });
     this.banner = { prize: p.prize, n: this.found, t: 0 };
+    this.app.backdrop?.splash(p.x / this.W, p.y / this.H, 1.5, 2.5);
+    sfx.play('pop', { x: p.x / this.W });
+    sfx.play('chime', { x: p.x / this.W, pitch: 0.9 + this.found * 0.08 });
+    sfx.play('sparkle', { x: p.x / this.W, vol: 0.7 });
+    if (this.found >= COUNT) { sfx.play('win'); sfx.play('cheer'); }
     if (this.found >= COUNT) {
       this.phase = 'celebrate';
       this.phaseT = 0;
@@ -342,6 +330,8 @@ export default class PresentsScene extends SnowScene {
     this.fx.burst(x, y, { count: 14, color: '255,255,255', speed: 120, size: 30, life: 0.5 });
     this.fx.ring(x, y, { radius: 280, life: 0.9, width: 8, color: c });
     this._confetti(x, y, 30, 420);
+    this.app.backdrop?.splash(x / this.W, y / this.H, 0.8, 1.6);
+    sfx.play('boom', { x: x / this.W, vol: 0.35, pitch: 0.8 + Math.random() * 0.5 });
   }
 
   onEvent(name, e) {
@@ -351,6 +341,7 @@ export default class PresentsScene extends SnowScene {
       const p = hidden[(Math.random() * hidden.length) | 0];
       if (p) {
         this.fx.burst(p.x, p.y, { count: 30, color: '255,225,130', speed: 160, size: 22, life: 1.4 });
+        sfx.play('sparkle', { x: p.x / this.W, vol: 0.5 });
         this.fx.ring(p.x, p.y, { radius: 150, life: 1.2, width: 6, color: '255,215,120' });
       }
     } else if (name === 'cupRemoved') {

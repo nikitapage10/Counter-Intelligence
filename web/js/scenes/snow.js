@@ -1,15 +1,22 @@
 // SNOW FIELD
-// The island is covered in fresh snow. Hands and fingers plow trails through it (revealing a
-// hidden holiday message underneath), snow drifts pile up around drinks, penguins waddle
+// The island is covered in fresh snow. Hands and fingers plow trails through it (revealing the
+// photo of a frosty flagstone patio and a hidden holiday message underneath), snow drifts pile up around drinks, penguins waddle
 // about leaving footprints, and new snow slowly falls and fills everything back in.
 
-import { Snowfall, Sparkles, clamp, rand, smoothstep, makeNoise } from '../fx.js';
+import { sfx } from '../sfx.js';
+import { drawCharacter, sprites } from './winter-common.js';
+import { Snowfall, Sparkles, clamp, rand, smoothstep, makeNoise, glowSprite } from '../fx.js';
 
 const CELL = 4; // snow simulation cell size in canvas px
+const CORNER_LIGHTS = [[119, 37, 0], [1862, 44, 2], [37, 875, 4], [1862, 956, 1]]; // bulbs in bg-snowfield.jpg
 
 export default class SnowScene {
   static id = 'snow';
   static title = 'Snow Field';
+  // Hybrid: frosty slate flagstones with warm string lights lie under the code-simulated snow.
+  // (The falling flakes stay code-drawn: they land and refill the trails, so the GPU snow is off.)
+  static cornerLights = CORNER_LIGHTS;
+  static backdrop = { image: 'bg-snowfield.jpg', fx: 'still', snow: 0, vignette: 0.25, veil: 0.2, atmos: [0.08, 0.06, 0.05] };
 
   constructor(app) {
     this.app = app;
@@ -39,6 +46,7 @@ export default class SnowScene {
     this.ground = this._makeGround();
     this.fall = new Snowfall(this.W, this.H, 200);
     this.fx = new Sparkles();
+    this.sprites = sprites('penguin', 'penguin-chick');
     this.glints = Array.from({ length: 160 }, () => ({ x: Math.random() * this.W, y: Math.random() * this.H, ph: Math.random() * 6.28, sp: rand(1.5, 4) }));
     this.time = 0;
     this._objTimer = 0;
@@ -48,53 +56,43 @@ export default class SnowScene {
   reset() {
     this.snow.fill(1);
     this.penguins = Array.from({ length: 7 }, (_, i) => new Penguin(this, i));
+    // three chicks, each toddling after a parent
+    for (const i of [0, 2, 4]) {
+      const c = new Penguin(this, 7 + i, this.penguins[i]);
+      this.penguins.push(c);
+    }
   }
 
   // ------------------------------------------------------------------ ground (under the snow)
 
+  // Transparent layer with the hidden message; the photo backdrop shows through around it.
   _makeGround() {
     const c = document.createElement('canvas');
     c.width = this.W;
     c.height = this.H;
     const g = c.getContext('2d');
     const { W, H } = this;
-    const grd = g.createRadialGradient(W / 2, H / 2, 50, W / 2, H / 2, W * 0.65);
-    grd.addColorStop(0, '#16335c');
-    grd.addColorStop(1, '#060f22');
-    g.fillStyle = grd;
-    g.fillRect(0, 0, W, H);
-    // ice cracks
-    g.strokeStyle = 'rgba(140,190,255,0.18)';
-    g.lineWidth = 2;
-    for (let k = 0; k < 40; k++) {
-      let x = Math.random() * W, y = Math.random() * H, a = Math.random() * 6.28;
-      g.beginPath();
-      g.moveTo(x, y);
-      for (let s = 0; s < 12; s++) {
-        a += rand(-0.6, 0.6);
-        x += Math.cos(a) * 30;
-        y += Math.sin(a) * 30;
-        g.lineTo(x, y);
-      }
-      g.stroke();
-    }
-    // stars scattered in the ice
-    for (let k = 0; k < 140; k++) {
-      g.fillStyle = `rgba(200,225,255,${rand(0.15, 0.6)})`;
-      g.beginPath();
-      g.arc(Math.random() * W, Math.random() * H, rand(1, 3), 0, 6.28);
-      g.fill();
-    }
-    // the hidden message
     g.save();
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.shadowColor = 'rgba(120,200,255,0.9)';
-    g.shadowBlur = 30;
-    g.fillStyle = '#bfe6ff';
+    // a dark halo first so the lettering reads on the busy photo
     g.font = `bold ${Math.round(H * 0.2)}px Georgia, 'Times New Roman', serif`;
+    g.shadowColor = 'rgba(0,0,0,0.95)';
+    g.shadowBlur = 40;
+    g.fillStyle = 'rgba(0,0,0,0.6)';
+    g.fillText('Happy Holidays', W / 2, H * 0.45);
+    g.shadowColor = 'rgba(255,190,90,0.95)';
+    g.shadowBlur = 34;
+    g.fillStyle = '#fff1c9';
+    g.fillText('Happy Holidays', W / 2, H * 0.45);
+    g.shadowBlur = 8;
     g.fillText('Happy Holidays', W / 2, H * 0.45);
     g.font = `${Math.round(H * 0.06)}px Georgia, serif`;
+    g.shadowColor = 'rgba(0,0,0,0.95)';
+    g.shadowBlur = 20;
+    g.fillStyle = 'rgba(0,0,0,0.6)';
+    g.fillText('❄  draw in the snow  ❄', W / 2, H * 0.66);
+    g.shadowColor = 'rgba(255,170,60,0.9)';
     g.shadowBlur = 16;
     g.fillStyle = '#ffd98a';
     g.fillText('❄  draw in the snow  ❄', W / 2, H * 0.66);
@@ -133,6 +131,13 @@ export default class SnowScene {
     this.time += dt;
     const { gw, gh, snow, delta, touchS } = this;
     this._sampleField(field);
+    // a soft whoosh when a hand lands in the snow (rate-limited)
+    this._sndT = (this._sndT || 0) - dt;
+    if (field.touches.length > (this._nTouch || 0) && this._sndT <= 0) {
+      this._sndT = 0.5;
+      sfx.play('whoosh', { x: field.touches[field.touches.length - 1].x, vol: 0.3, pitch: 1.3 });
+    }
+    this._nTouch = field.touches.length;
     this._objTimer -= dt;
     if (this._objTimer <= 0) {
       this._objTimer = 0.25;
@@ -204,6 +209,7 @@ export default class SnowScene {
     if (name === 'cupRemoved') {
       const x = e.x * this.W, y = e.y * this.H;
       this.fx.burst(x, y, { count: 70, color: '255,230,160', speed: 420, size: 26 });
+      sfx.play('sparkle', { x: e.x, vol: 0.5 });
       this.fx.ring(x, y, { radius: 320 });
       this.addSnow(x, y, 0.8, 14);
     } else if (name === 'cupAdded') {
@@ -251,6 +257,18 @@ export default class SnowScene {
     // Glints of light twinkling on deep snow.
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
+    // the photo's warm string lights glowing up through the snow at the corners (tint, then core)
+    ctx.globalCompositeOperation = 'multiply';
+    for (const [x, y, ph] of this.constructor.cornerLights) {
+      ctx.globalAlpha = 0.45 + 0.08 * Math.sin(this.time * 1.7 + ph);
+      ctx.drawImage(glowSprite('255,150,60', 128), x - 220, y - 220, 440, 440);
+    }
+    ctx.globalCompositeOperation = 'lighter';
+    for (const [x, y, ph] of this.constructor.cornerLights) {
+      ctx.globalAlpha = 0.5 + 0.1 * Math.sin(this.time * 1.7 + ph);
+      ctx.drawImage(glowSprite('255,150,50', 128), x - 60, y - 60, 120, 120);
+    }
+    ctx.globalAlpha = 1;
     for (const g of this.glints) {
       const tw = Math.sin(this.time * g.sp + g.ph);
       if (tw < 0.75 || this.snowAt(g.x, g.y) < 0.6) continue;
@@ -271,8 +289,9 @@ export default class SnowScene {
 // ------------------------------------------------------------------------------- penguins
 
 class Penguin {
-  constructor(scene, i) {
+  constructor(scene, i, parent = null) {
     this.s = scene;
+    this.parent = parent;
     this.x = rand(0.15, 0.85) * scene.W;
     this.y = rand(0.2, 0.8) * scene.H;
     this.heading = Math.random() * Math.PI * 2;
@@ -283,7 +302,8 @@ class Penguin {
     this.phase = Math.random() * 6.28;
     this.lastStep = 0;
     this.spin = 0;
-    this.scale = rand(1.45, 1.75);
+    this.scale = parent ? rand(1.15, 1.3) : rand(1.45, 1.75);
+    if (parent) { this.x = parent.x - 40; this.y = parent.y + 20; }
     this.scarf = ['#e53935', '#43a047', '#1e88e5', '#fdd835', '#8e24aa', '#fb8c00', '#00acc1'][i % 7];
   }
 
@@ -312,6 +332,7 @@ class Penguin {
       this.mode = 'spin';
       this.timer = 1.1;
       s.fx.burst(this.x, this.y, { count: 14, color: '255,240,180', speed: 200, size: 14, life: 0.7 });
+      sfx.play('pop', { x: this.x / W, vol: 0.45, pitch: 1.4 });
     }
 
     let targetSpeed = 38;
@@ -333,6 +354,13 @@ class Penguin {
     } else if (this.mode === 'hop') {
       targetSpeed = 0;
       if (this.timer <= 0) { this.mode = 'walk'; this.timer = rand(2, 5); }
+    } else if (this.parent && this.mode !== 'idle') {
+      // follow the parent, a little behind
+      const p = this.parent;
+      const tx = p.x - Math.cos(p.heading) * 55, ty = p.y - Math.sin(p.heading) * 55;
+      const d = Math.hypot(tx - this.x, ty - this.y);
+      this.heading = turnToward(this.heading, Math.atan2(ty - this.y, tx - this.x), dt * 4);
+      targetSpeed = d < 15 ? 0 : Math.min(120, d * 1.2);
     } else {
       this.turn += rand(-1, 1) * dt * 3;
       this.turn *= 0.97;
@@ -372,6 +400,15 @@ class Penguin {
     const k = this.scale;
     const sliding = this.mode === 'slide' && this.speed > 40;
     const hop = this.mode === 'hop' ? Math.abs(Math.sin(this.timer * 18)) * 8 : 0;
+    const img = this.s.sprites[this.parent ? 'penguin-chick' : 'penguin'];
+    const moving = this.speed > 5 && !sliding;
+    const heading = this.heading + (this.mode === 'spin' ? this.spin : 0);
+    if (drawCharacter(ctx, img, this.x, this.y, (this.parent ? 40 : 46) * k, heading, {
+      bob: moving ? Math.abs(Math.sin(this.phase)) : hop * 0.15,
+      lean: moving ? Math.sin(this.phase) * 0.14 : 0,
+      lift: hop * 0.08,
+      shadow: 0.55,
+    })) return;
     ctx.save();
     ctx.translate(this.x, this.y);
     // shadow

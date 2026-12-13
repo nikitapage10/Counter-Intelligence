@@ -3,9 +3,11 @@
 // its end of the island. Every time a player lands their flip they slap their team's pad; the
 // team's sled moves along the race tracks (one track facing each long side). First team through
 // all its players wins. Team size 2-8 is set with the +/- targets on the start screen.
+// Hybrid look: a photo-real dark wood bar top under a warm smoky veil; UI sits on dark halos.
 
-import { Sparkles, Snowfall, glowSprite, textBothSides, clamp, rand, lerp } from '../fx.js';
-import { TEAMS, font, fmtTime, TouchButton, drawButton, drawRaceLights, popText, Confetti, dim, roundRect } from './games-common.js';
+import { sfx } from '../sfx.js';
+import { Sparkles, glowSprite, textBothSides, clamp, rand, lerp } from '../fx.js';
+import { TEAMS, font, fmtTime, TouchButton, drawButton, drawRaceLights, popText, Confetti, dim, roundRect, shade } from './games-common.js';
 
 const PAD_R = 150;
 const PAD_DEBOUNCE = 0.8;
@@ -14,6 +16,7 @@ export default class FlipCupScene {
   static id = 'flipcup';
   static title = 'Flip Cup Race';
   static kind = 'game';
+  static backdrop = { image: 'bg-bar.jpg', fx: 'still', dim: 0.75, snow: 0.2, vignette: 0.45, veil: 0.3, atmos: [0.22, 0.13, 0.06], edgeFrost: 0.4 };
 
   constructor(app) {
     this.app = app;
@@ -32,7 +35,6 @@ export default class FlipCupScene {
     this.bg = this._makeBg();
     this.fx = new Sparkles();
     this.confetti = new Confetti();
-    this.snow = new Snowfall(W, H, 60);
     this.time = 0;
     this.reset();
   }
@@ -49,25 +51,15 @@ export default class FlipCupScene {
 
   // ------------------------------------------------------------------------------ background
 
+  // Static translucent layer over the photo: dark pools under the pads and centre, and both tracks.
   _makeBg() {
     const { W, H } = this;
     const c = document.createElement('canvas');
     c.width = W;
     c.height = H;
     const g = c.getContext('2d');
-    const grd = g.createLinearGradient(0, 0, W, 0);
-    grd.addColorStop(0, '#1d0812');
-    grd.addColorStop(0.5, '#060a18');
-    grd.addColorStop(1, '#06180f');
-    g.fillStyle = grd;
-    g.fillRect(0, 0, W, H);
-    for (let k = 0; k < 180; k++) {
-      g.fillStyle = `rgba(210,230,255,${rand(0.08, 0.4)})`;
-      g.beginPath();
-      g.arc(rand(0, W), rand(0, H), rand(0.8, 2.2), 0, 6.28);
-      g.fill();
-    }
-    // tracks
+    for (const p of this.pads) shade(g, p.x, p.y, PAD_R * 4.6, PAD_R * 4.6, 0.7);
+    shade(g, W / 2, H / 2, 1000, 640, 0.6);
     this._drawTrackBase(g, false);
     g.save();
     g.translate(W, H);
@@ -80,10 +72,17 @@ export default class FlipCupScene {
   _drawTrackBase(g) {
     const { x0, x1, y, laneH } = this.track;
     const top = y - laneH, h = laneH * 2;
-    // snowy track bed
+    // snowy track bed (dark base so it reads on the wood)
     g.save();
+    g.save();
+    g.shadowColor = 'rgba(0,0,0,0.8)';
+    g.shadowBlur = 30;
     roundRect(g, x0 - 20, top - 14, x1 - x0 + 40, h + 28, 34);
-    g.fillStyle = 'rgba(220,235,255,0.13)';
+    g.fillStyle = 'rgba(4,8,16,0.62)';
+    g.fill();
+    g.restore();
+    roundRect(g, x0 - 20, top - 14, x1 - x0 + 40, h + 28, 34);
+    g.fillStyle = 'rgba(220,235,255,0.1)';
     g.fill();
     g.lineWidth = 4;
     g.strokeStyle = 'rgba(200,230,255,0.45)';
@@ -136,7 +135,6 @@ export default class FlipCupScene {
     this.stateT += dt;
     this.fx.update(dt);
     this.confetti.update(dt);
-    this.snow.update(dt, this.time);
     for (let i = 0; i < 2; i++) this.shown[i] += (this.done[i] - this.shown[i]) * Math.min(1, dt * 5);
 
     // pads are always polled so their glow reacts, but only count during the race
@@ -145,16 +143,19 @@ export default class FlipCupScene {
     if (this.state === 'setup') {
       if (this.minusBtn.update(dt, field, W, H)) this._setSize(-1);
       if (this.plusBtn.update(dt, field, W, H)) this._setSize(1);
-      if (this.startBtn.update(dt, field, W, H)) this._go('countdown');
+      if (this.startBtn.update(dt, field, W, H)) { sfx.play('click'); this._go('countdown'); }
       slapped.forEach((s, i) => s && this.fx.ring(this.pads[i].x, this.pads[i].y, { radius: 220, color: TEAMS[i].rgb, life: 0.6 }));
     } else if (this.state === 'countdown') {
+      const sec = Math.floor(this.stateT);
+      if (sec !== this.lastSec && sec < 3) sfx.play('tick', { pitch: 0.9, vol: 0.8 });
+      this.lastSec = sec;
       if (this.stateT >= 4) this._go('race');
     } else if (this.state === 'race') {
       this.raceT += dt;
       slapped.forEach((s, i) => s && this._flipped(i));
     } else if (this.state === 'done') {
       this.againBtn.enabled = this.stateT > 2;
-      if (this.againBtn.update(dt, field, W, H)) { this.reset(); this._go('countdown'); }
+      if (this.againBtn.update(dt, field, W, H)) { sfx.play('click'); this.reset(); this._go('countdown'); }
       if (this.stateT < 6 && Math.random() < dt * 2.5) {
         const w = this.winner;
         this.confetti.burst((w === 0 ? rand(0.05, 0.45) : rand(0.55, 0.95)) * W, rand(0.15, 0.85) * H, 40, 600);
@@ -166,6 +167,7 @@ export default class FlipCupScene {
     const n = clamp(this.teamSize + d, 2, 8);
     if (n === this.teamSize) return;
     this.teamSize = n;
+    sfx.play('click', { pitch: 0.8 + n * 0.06 });
     const b = d > 0 ? this.plusBtn : this.minusBtn;
     this.fx.burst(b.x, b.y, { count: 20, color: '200,230,255', speed: 300, life: 0.6 });
   }
@@ -173,10 +175,13 @@ export default class FlipCupScene {
   _go(state) {
     this.state = state;
     this.stateT = 0;
+    this.lastSec = -1;
     if (state === 'race') {
       this.raceT = 0;
       this.fx.ring(this.W / 2, this.H / 2, { radius: 800, color: '60,255,120', life: 1, width: 20 });
       this.pads.forEach((p) => { p.since = PAD_DEBOUNCE; });
+      this.app.backdrop?.splash(0.5, 0.5, 1.5, 4);
+      sfx.play('horn', { vol: 0.7 });
     }
   }
 
@@ -187,6 +192,9 @@ export default class FlipCupScene {
     this.fx.burst(p.x, p.y, { count: 50, color: team.rgb, speed: 650, life: 0.9, size: 28 });
     this.fx.burst(p.x, p.y, { count: 20, color: '255,255,255', speed: 400, life: 0.6, size: 20 });
     this.fx.ring(p.x, p.y, { radius: 300, color: team.rgb, width: 16 });
+    this.app.backdrop?.splash(p.x / this.W, p.y / this.H, 1.2, 1.6);
+    sfx.play('pop', { x: p.x / this.W });
+    sfx.play('whoosh', { x: p.x / this.W, vol: 0.4 });
     // sled sparkles on both tracks
     for (const [x, y] of this._sledPositions(i, this.done[i] / this.teamSize)) {
       this.fx.burst(x, y, { count: 18, color: '220,240,255', speed: 260, life: 0.7, size: 18 });
@@ -200,6 +208,9 @@ export default class FlipCupScene {
         this.confetti.burst(p.x, p.y, 220, 1400);
         this.confetti.burst(this.W / 2, this.H / 2, 120, 1200);
         this.fx.ring(this.W / 2, this.H / 2, { radius: 900, color: team.rgb, life: 1.3, width: 24 });
+        this.app.backdrop?.splash(0.5, 0.5, 2, 5);
+        sfx.play('win');
+        sfx.play('cheer', { x: p.x / this.W });
       }
     }
   }
@@ -218,7 +229,6 @@ export default class FlipCupScene {
     const { W, H } = this;
     const t = this.time;
     ctx.drawImage(this.bg, 0, 0);
-    this.snow.render(ctx, 0.4);
     // sleds on both tracks
     for (let i = 0; i < 2; i++) {
       const k = this.shown[i] / this.teamSize;
@@ -356,18 +366,36 @@ function drawSled(ctx, x, y, rot, team, t, moving) {
     ctx.quadraticCurveTo(52, sy, 50, sy * 0.4);
     ctx.stroke();
   }
-  // deck
-  ctx.fillStyle = team.hex;
+  // deck: lacquered slats with a top-lit gradient and a drop shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  roundRect(ctx, -34, -12, 72, 36, 10);
+  ctx.fill();
+  const deck = ctx.createLinearGradient(0, -18, 0, 18);
+  deck.addColorStop(0, '#ffffff');
+  deck.addColorStop(0.18, team.hex);
+  deck.addColorStop(1, `rgb(${team.rgb.split(',').map((v) => Math.round(v * 0.45)).join(',')})`);
+  ctx.fillStyle = deck;
   roundRect(ctx, -38, -18, 72, 36, 10);
   ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.25)';
-  for (let k = -28; k < 30; k += 16) ctx.fillRect(k, -18, 6, 36);
-  // rider
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  for (let k = -24; k < 30; k += 16) ctx.fillRect(k, -18, 2, 36);
+  // rider: shaded white parka with a knitted team-coloured hat
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath();
+  ctx.arc(-2, 5, 16, 0, Math.PI * 2);
+  ctx.fill();
+  const coat = ctx.createRadialGradient(-11, -5, 2, -6, 0, 17);
+  coat.addColorStop(0, '#ffffff');
+  coat.addColorStop(1, '#a9b8cc');
+  ctx.fillStyle = coat;
   ctx.beginPath();
   ctx.arc(-6, 0, 16, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = team.hex;
+  const hat = ctx.createRadialGradient(-9, -3, 1, -6, 0, 10);
+  hat.addColorStop(0, '#ffffff');
+  hat.addColorStop(0.35, team.hex);
+  hat.addColorStop(1, `rgb(${team.rgb.split(',').map((v) => Math.round(v * 0.5)).join(',')})`);
+  ctx.fillStyle = hat;
   ctx.beginPath();
   ctx.arc(-6, 0, 9, 0, Math.PI * 2); // hat bobble from above
   ctx.fill();

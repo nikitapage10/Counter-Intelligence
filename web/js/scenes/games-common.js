@@ -3,6 +3,7 @@
 // Two-team games split the island into a LEFT half and a RIGHT half (teams stand around their end).
 
 import { glowSprite, textBothSides, clamp, rand } from '../fx.js';
+export { shade } from './cards-common.js'; // soft dark halo for UI on photo backdrops
 
 export const FONT = 'system-ui, "Segoe UI", Arial, sans-serif';
 export const TEAMS = [

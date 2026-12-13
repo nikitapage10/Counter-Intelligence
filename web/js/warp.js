@@ -8,9 +8,10 @@ import { solveHomography, invertH, applyH, cssMatrix3d, isConvexQuad } from './m
 const CORNER_NAMES = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
 
 export class Warp {
-  constructor(app, canvas) {
+  constructor(app, canvas, layers = []) {
     this.app = app;
     this.canvas = canvas;
+    this.layers = [canvas, ...layers]; // every layer gets the same warp
     this.selected = 0;
     this.dragging = -1;
     this.handles = [];
@@ -87,9 +88,11 @@ export class Warp {
     if (!H) return;
     this.H = H;
     this.Hinv = invertH(H);
-    this.canvas.style.width = cw + 'px';
-    this.canvas.style.height = ch + 'px';
-    this.canvas.style.transform = cssMatrix3d(H);
+    for (const el of this.layers) {
+      el.style.width = cw + 'px';
+      el.style.height = ch + 'px';
+      el.style.transform = cssMatrix3d(H);
+    }
     this.refreshHandles();
   }
 

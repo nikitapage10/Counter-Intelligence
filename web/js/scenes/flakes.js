@@ -2,8 +2,12 @@
 // 45-second rounds, LEFT half vs RIGHT half. Big glowing snowflakes drift down onto the island
 // and melt away after a few seconds. Touch one to catch it: a point for the team whose half it
 // landed in. Golden flakes are worth 3, lumps of coal cost 2. Losing team drinks!
+// Hybrid: an aerial photo of a snowy pine forest and river (bg-forest.jpg) under a frosted
+// window ('frost' effect, dimmed and deep blue so the glowing flakes pop); hands and caught
+// flakes melt clear patches in the frost.
 
-import { Sparkles, Snowfall, glowSprite, textBothSides, clamp, rand } from '../fx.js';
+import { Sparkles, glowSprite, textBothSides, clamp, rand } from '../fx.js';
+import { sfx } from '../sfx.js';
 import { TEAMS, font, TouchButton, drawButton, drawTimerRing, popText, Confetti, dim } from './games-common.js';
 
 const ROUND = 45;
@@ -18,6 +22,7 @@ export default class FlakesScene {
   static id = 'flakes';
   static title = 'Catch the Snowflakes';
   static kind = 'game';
+  static backdrop = { image: 'bg-forest.jpg', fx: 'frost', frost: 0.8, dim: 0.6, tint: [0.75, 0.85, 1.1], snow: 0.25, veil: 0.25, atmos: [0.02, 0.04, 0.1], edgeFrost: 0.5 };
 
   constructor(app) {
     this.app = app;
@@ -31,7 +36,7 @@ export default class FlakesScene {
     };
     this.fx = new Sparkles();
     this.confetti = new Confetti();
-    this.snow = new Snowfall(this.W, this.H, 70);
+    this.halo = makeHalo();
     this.startBtn = new TouchButton(this.W / 2, this.H / 2, 150, { cooldown: 0.8 });
     this.againBtn = new TouchButton(this.W / 2, this.H / 2, 125, { cooldown: 0.8 });
     this.time = 0;
@@ -49,50 +54,48 @@ export default class FlakesScene {
     this.halfFlash = [0, 0];
   }
 
+  // Translucent overlay: team-tinted halves, a frame per half and the centre divider.
   _makeBg() {
     const { W, H } = this;
     const c = document.createElement('canvas');
     c.width = W;
     c.height = H;
     const g = c.getContext('2d');
-    g.fillStyle = '#050b1c';
-    g.fillRect(0, 0, W, H);
     TEAMS.forEach((team, i) => {
       const cx = i === 0 ? W * 0.25 : W * 0.75;
       const grd = g.createRadialGradient(cx, H / 2, 30, cx, H / 2, W * 0.4);
-      grd.addColorStop(0, `rgba(${team.rgb},0.16)`);
-      grd.addColorStop(1, `rgba(${team.rgb},0.02)`);
+      grd.addColorStop(0, `rgba(${team.rgb},0.14)`);
+      grd.addColorStop(1, `rgba(${team.rgb},0.05)`);
       g.fillStyle = grd;
       g.fillRect(i * W / 2, 0, W / 2, H);
     });
-    // faint stars
-    for (let k = 0; k < 220; k++) {
-      g.fillStyle = `rgba(210,230,255,${rand(0.1, 0.5)})`;
-      g.beginPath();
-      g.arc(rand(0, W), rand(0, H), rand(0.8, 2.4), 0, 6.28);
-      g.fill();
-    }
-    // team-coloured frame per half
+    // team-coloured frame per half (dark underlay so it reads on the photo)
     TEAMS.forEach((team, i) => {
+      const x0 = i === 0 ? 16 : W / 2 + 14;
       g.save();
-      g.strokeStyle = `rgba(${team.rgb},0.7)`;
+      g.strokeStyle = 'rgba(0,0,0,0.55)';
+      g.lineWidth = 14;
+      g.strokeRect(x0, 16, W / 2 - 30, H - 32);
+      g.strokeStyle = `rgba(${team.rgb},0.85)`;
       g.shadowColor = team.hex;
       g.shadowBlur = 24;
       g.lineWidth = 6;
-      const x0 = i === 0 ? 16 : W / 2 + 14;
       g.strokeRect(x0, 16, W / 2 - 30, H - 32);
       g.restore();
     });
     // centre divider
     g.save();
-    g.strokeStyle = 'rgba(220,240,255,0.55)';
-    g.lineWidth = 6;
+    g.lineWidth = 14;
+    g.strokeStyle = 'rgba(0,0,0,0.5)';
     g.setLineDash([26, 20]);
-    g.shadowColor = '#bfe6ff';
-    g.shadowBlur = 18;
     g.beginPath();
     g.moveTo(W / 2, 0);
     g.lineTo(W / 2, H);
+    g.stroke();
+    g.strokeStyle = 'rgba(220,240,255,0.75)';
+    g.lineWidth = 6;
+    g.shadowColor = '#bfe6ff';
+    g.shadowBlur = 18;
     g.stroke();
     g.restore();
     return c;
@@ -106,7 +109,6 @@ export default class FlakesScene {
     this.stateT += dt;
     this.fx.update(dt);
     this.confetti.update(dt);
-    this.snow.update(dt, this.time);
     this.halfFlash = this.halfFlash.map((v) => Math.max(0, v - dt * 2.5));
     for (let i = this.floaters.length - 1; i >= 0; i--) {
       const f = this.floaters[i];
@@ -117,6 +119,8 @@ export default class FlakesScene {
     if (this.state === 'idle') {
       if (this.startBtn.update(dt, field, W, H)) this._go('countdown');
     } else if (this.state === 'countdown') {
+      const n = Math.floor(this.stateT);
+      if (n !== this._tickN) { this._tickN = n; if (n < 3) sfx.play('tick', { vol: 0.8, pitch: 1 + n * 0.1 }); }
       if (this.stateT >= 3) this._go('play');
     } else if (this.state === 'play') {
       this._spawn(dt, field);
@@ -148,7 +152,9 @@ export default class FlakesScene {
   _go(state) {
     this.state = state;
     this.stateT = 0;
+    if (state === 'countdown') { this._tickN = -1; sfx.play('click'); }
     if (state === 'play') {
+      sfx.play('horn', { vol: 0.8 });
       this.spawnT = 0.2;
       this.fx.ring(this.W / 2, this.H / 2, { radius: 700, color: '200,240,255', life: 1, width: 16 });
     }
@@ -202,6 +208,10 @@ export default class FlakesScene {
     const team = f.x < this.W / 2 ? 0 : 1;
     const k = KINDS[f.kind];
     this.score[team] = Math.max(0, this.score[team] + k.pts);
+    const px = f.x / this.W;
+    if (f.kind === 'coal') sfx.play('buzz', { x: px, vol: 0.7 });
+    else if (f.kind === 'gold') { sfx.play('win', { x: px, vol: 0.6, pitch: 1.3 }); sfx.play('sparkle', { x: px }); }
+    else sfx.play('chime', { x: px, vol: 0.6, pitch: 0.9 + Math.random() * 0.4 });
     if (f.kind === 'coal') {
       this.fx.burst(f.x, f.y, { count: 40, color: '255,80,30', speed: 420, life: 0.9, size: 26 });
       this.fx.burst(f.x, f.y, { count: 25, color: '90,90,100', speed: 260, life: 1.1, size: 40 });
@@ -214,6 +224,7 @@ export default class FlakesScene {
       this.fx.ring(f.x, f.y, { radius: gold ? 260 : 170, color: k.rgb, width: gold ? 14 : 9 });
       if (gold) this.confetti.burst(f.x, f.y, 50, 500, ['255,215,80', '255,255,255', '255,180,40']);
     }
+    this.app.backdrop?.splash(f.x / this.W, f.y / this.H, f.kind === 'gold' ? 2 : 1.2, f.kind === 'gold' ? 3 : 2);
     this.floaters.push({ x: f.x, y: f.y, t: 0, text: k.pts > 0 ? `+${k.pts}` : `${k.pts}`, rgb: k.rgb });
   }
 
@@ -223,6 +234,9 @@ export default class FlakesScene {
     this.winner = a === b ? -1 : a > b ? 0 : 1;
     for (const f of this.flakes) f.life = Math.min(f.life, f.t);
     this.confetti.burst(this.W / 2, this.H / 2, 250, 1300);
+    this.app.backdrop?.splash(0.5, 0.5, 3, 8);
+    sfx.play('win');
+    sfx.play('cheer', { vol: 0.8 });
     this.fx.ring(this.W / 2, this.H / 2, { radius: 800, color: '255,240,200', life: 1.2, width: 20 });
   }
 
@@ -238,7 +252,6 @@ export default class FlakesScene {
       ctx.fillStyle = `rgba(255,40,30,${v * 0.3})`;
       ctx.fillRect(i * W / 2, 0, W / 2, H);
     });
-    this.snow.render(ctx, 0.5);
     for (const f of this.flakes) this._drawFlake(ctx, f);
     this.fx.render(ctx);
     for (const f of this.floaters) {
@@ -252,6 +265,10 @@ export default class FlakesScene {
       ctx.font = font(70 + 20 * Math.min(1, k * 5));
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      ctx.lineWidth = 10;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(0,6,20,0.8)';
+      ctx.strokeText(f.text, 0, 0);
       ctx.fillStyle = '#fff';
       ctx.shadowColor = `rgb(${f.rgb})`;
       ctx.shadowBlur = 24;
@@ -283,6 +300,8 @@ export default class FlakesScene {
     const s = f.size * scale;
     const k = KINDS[f.kind];
     ctx.save();
+    ctx.globalAlpha = alpha * 0.85;
+    ctx.drawImage(this.halo, f.x - s * 0.8, f.y - s * 0.8, s * 1.6, s * 1.6);
     ctx.globalAlpha = alpha;
     ctx.globalCompositeOperation = 'lighter';
     const g = s * (f.kind === 'gold' ? 2.6 : 2) * (0.9 + 0.1 * Math.sin(this.time * 5 + f.wob));
@@ -506,5 +525,19 @@ function makeCoal() {
   pts.forEach(([x, y]) => g.lineTo(x, y));
   g.closePath();
   g.stroke();
+  return c;
+}
+
+// A soft dark disc under each flake so it reads against the snowy photo.
+function makeHalo() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grd.addColorStop(0, 'rgba(0,6,22,0.7)');
+  grd.addColorStop(0.6, 'rgba(0,6,22,0.4)');
+  grd.addColorStop(1, 'rgba(0,6,22,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
   return c;
 }

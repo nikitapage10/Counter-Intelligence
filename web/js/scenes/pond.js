@@ -3,20 +3,23 @@
 // Touch the ice and frost crystals bloom out from your hand; skaters swerve around hands
 // and drinks, and if you tap one directly it spins out (and gets back up).
 
-import { Snowfall, Sparkles, clamp, rand, makeNoise, glowSprite } from '../fx.js';
+import { Snowfall, Sparkles, clamp, rand, makeNoise, glowSprite, loadImage } from '../fx.js';
+import { sfx } from '../sfx.js';
+const SKATERS = ['skater-1.png', 'skater-2.png', 'skater-3.png'];
 
 const JACKETS = ['#e53935', '#1e88e5', '#43a047', '#fdd835', '#8e24aa', '#fb8c00', '#00acc1', '#f06292', '#ffffff', '#6d4c41'];
 
 export default class PondScene {
   static id = 'pond';
   static title = 'Frozen Pond';
+  // Hybrid: a generated photo of lake ice with live ripple physics; skaters and frost drawn on top.
+  static backdrop = { image: 'bg-pond.jpg', fx: 'ripple', snow: 0.35, veil: 0.5, edgeFrost: 1, refract: 0.8 };
 
   constructor(app) {
     this.app = app;
     this.W = app.W;
     this.H = app.H;
     this.time = 0;
-    this.ice = this._makeIce();
     this.trails = this._layer();
     this.frost = this._layer();
     this.fall = new Snowfall(this.W, this.H, 90);
@@ -37,7 +40,7 @@ export default class PondScene {
     this.trails.g.clearRect(0, 0, this.W, this.H);
     this.frost.g.clearRect(0, 0, this.W, this.H);
     this.seeds = [];
-    this.skaters = Array.from({ length: 11 }, (_, i) => new Skater(this, i));
+    this.skaters = Array.from({ length: 9 }, (_, i) => new Skater(this, i));
   }
 
   // The pond: a rounded rectangle filling the island with a snowbank around the rim.
@@ -178,7 +181,6 @@ export default class PondScene {
   }
 
   render(ctx) {
-    ctx.drawImage(this.ice, 0, 0);
     ctx.drawImage(this.trails.c, 0, 0);
     ctx.drawImage(this.frost.c, 0, 0);
     // lamps on the rim casting warm pools of light
@@ -197,7 +199,6 @@ export default class PondScene {
     // sort by y so skaters overlap naturally
     const sorted = [...this.skaters].sort((a, b) => a.y - b.y);
     for (const s of sorted) s.render(ctx);
-    this.fall.render(ctx, 0.8);
     this.fx.render(ctx);
   }
 }
@@ -251,6 +252,8 @@ class Skater {
     this.jacket = JACKETS[i % JACKETS.length];
     this.hat = JACKETS[(i * 3 + 2) % JACKETS.length];
     this.phase = Math.random() * 6.28;
+    this.img = loadImage(SKATERS[i % SKATERS.length]);
+    this.size = i % 3 === 2 ? rand(95, 105) : rand(118, 132); // the kid is smaller
     this.state = 'skate';
     this.timer = rand(4, 10);
     this.spin = 0;
@@ -286,7 +289,7 @@ class Skater {
     for (const o of all) {
       if (o === this) continue;
       const dx = this.x - o.x, dy = this.y - o.y, d = Math.hypot(dx, dy);
-      if (d < 60 && d > 0) { steerX += (dx / d) * 0.8; steerY += (dy / d) * 0.8; }
+      if (d < 95 && d > 0) { steerX += (dx / d) * 0.8; steerY += (dy / d) * 0.8; }
     }
     // avoid objects (cups) - look ahead
     const ax = clamp((this.x + Math.cos(this.heading) * 90) / W, 0, 1), ay = clamp((this.y + Math.sin(this.heading) * 90) / H, 0, 1);
@@ -310,6 +313,7 @@ class Skater {
     if (field.touches.some((t) => Math.hypot(this.x - t.x * W, this.y - t.y * H) < 50)) {
       this.state = 'fallen';
       this.timer = 1.6;
+      sfx.play('ice', { x: this.x / W, vol: 0.5 });
       s.fx.burst(this.x, this.y, { count: 22, color: '255,255,255', speed: 220, size: 16, life: 0.8 });
       return;
     }
@@ -333,6 +337,7 @@ class Skater {
   }
 
   render(ctx) {
+    if (this.img.ready) return this.renderSprite(ctx);
     const fallen = this.state === 'fallen';
     ctx.save();
     ctx.translate(this.x, this.y);
@@ -382,6 +387,27 @@ class Skater {
     ctx.restore();
   }
 }
+
+// High-detail sprite version: lean into the stride, spin, or sprawl when knocked over.
+Skater.prototype.renderSprite = function (ctx) {
+  const fallen = this.state === 'fallen', S = this.size;
+  const sway = fallen ? 0 : Math.sin(this.phase) * 0.14;
+  ctx.save();
+  ctx.translate(this.x, this.y);
+  // soft contact shadow, offset away from the lamps
+  ctx.save();
+  ctx.rotate(this.heading);
+  ctx.fillStyle = 'rgba(5,15,35,0.45)';
+  ctx.beginPath();
+  ctx.ellipse(8, 10, S * 0.42, S * 0.24, 0, 0, 6.283);
+  ctx.fill();
+  ctx.restore();
+  ctx.rotate(this.heading + Math.PI / 2 + sway + (this.state === 'spin' ? this.spin : 0) + (fallen ? 1.4 : 0));
+  const sx = fallen ? 1.1 : 1 - Math.abs(Math.sin(this.phase)) * 0.05;
+  ctx.scale(sx, fallen ? 0.85 : 1);
+  ctx.drawImage(this.img, -S / 2, -S / 2, S, S);
+  ctx.restore();
+};
 
 // Top-down pine tree: stacked star layers, dark green with snow on the tips.
 export function drawPine(g, x, y, r) {

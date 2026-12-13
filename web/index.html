@@ -8,7 +8,7 @@
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; user-select: none; }
   body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #e8f1ff; cursor: crosshair; }
-  #table { position: absolute; left: 0; top: 0; transform-origin: 0 0; image-rendering: auto; }
+  #table, #bg { position: absolute; left: 0; top: 0; transform-origin: 0 0; image-rendering: auto; }
   .hidden { display: none !important; }
 
   #toast { position: fixed; left: 50%; top: 18px; transform: translate(-50%, -20px); opacity: 0;
@@ -33,7 +33,7 @@
   #tune .row { display: flex; justify-content: space-between; padding: 2px 6px; border-radius: 6px; }
   #tune .row.sel { background: rgba(120, 180, 255, .2); }
 
-  #bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 22; display: flex; gap: 6px;
+  #bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 22; display: flex; gap: 6px; width: max-content;
     flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 20px); padding: 6px; border-radius: 14px;
     background: rgba(8, 16, 34, .8); border: 1px solid rgba(150, 200, 255, .25); transition: opacity .4s; }
   #bar.idle { opacity: .18; }
@@ -42,6 +42,20 @@
   #bar button:hover { background: rgba(255,255,255,.16); }
   #bar button.on { background: #ffd54a; color: #111; border-color: #ffd54a; }
   #bar button:focus-visible { outline: 2px solid #ffd54a; outline-offset: 2px; }
+  #bar .cur { min-width: 170px; font-weight: 600; }
+  #scenemenu { left: 50%; bottom: 80px; transform: translateX(-50%); width: min(760px, 94vw); display: flex; gap: 18px; }
+  #scenemenu.hidden { display: none; }
+  #scenemenu .grp { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; }
+  #scenemenu h4 { width: 100%; margin: 0 0 2px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #9fb3d1; }
+  #scenemenu button { font: 14px system-ui, sans-serif; color: #e8f1ff; background: rgba(255,255,255,.08); border: 1px solid rgba(150,200,255,.2);
+    border-radius: 9px; padding: 0 12px; min-height: 40px; cursor: pointer; }
+  #scenemenu button.on { background: #ffd54a; color: #111; border-color: #ffd54a; }
+  #musicmenu { right: 16px; bottom: 80px; width: 290px; display: flex; flex-direction: column; gap: 6px; }
+  #musicmenu.hidden { display: none; }
+  #musicmenu h4 { margin: 0 0 4px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #9fb3d1; }
+  #musicmenu p { margin: 4px 0 0; font-size: 12px; color: #9fb3d1; }
+  #musicmenu button { font: 14px system-ui, sans-serif; color: #e8f1ff; background: rgba(255,255,255,.08); border: 1px solid rgba(150,200,255,.2);
+    border-radius: 9px; padding: 0 12px; min-height: 40px; cursor: pointer; text-align: left; }
   #bar .sep { width: 1px; background: rgba(150,200,255,.25); margin: 4px 2px; }
   .warp-handles { position: fixed; inset: 0; z-index: 25; pointer-events: none; }
   .warp-handle { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%;
@@ -51,6 +65,7 @@
 </style>
 </head>
 <body>
+<canvas id="bg"></canvas>
 <canvas id="table"></canvas>
 <div id="toast"></div>
 <div id="status"></div>
@@ -64,6 +79,9 @@
     <tr><td>right-click</td><td>Put down / pick up a cup (or use the Cup button, or long-press)</td></tr>
     <tr><td>C</td><td>Clear simulated cups</td></tr>
     <tr><td>B</td><td>Simulate a ball bounce</td></tr>
+    <tr><td>O</td><td>Show / hide the pretend cups (demo only)</td></tr>
+    <tr><td>S</td><td>Sound effects on/off</td></tr>
+    <tr><td>L</td><td>Music mode on/off (♪ button picks computer audio, mic, a music file or a demo beat)</td></tr>
     <tr><td>R</td><td>Reset the scene</td></tr>
     <tr><td>F</td><td>Fullscreen</td></tr>
     <tr><td>K</td><td>Fit the image to the island (drag corners)</td></tr>

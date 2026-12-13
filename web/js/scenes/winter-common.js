@@ -1,7 +1,51 @@
 // Shared helpers for the Winter Village and Ski Mountain scenes:
-// seeded random numbers, smooth polyline paths, debounced touch "presses" and fireworks.
+// seeded random numbers, smooth polyline paths, debounced touch "presses", fireworks, and
+// helpers for the hybrid photo backdrops (light extraction, the 'still' effect's slow drift).
 
-import { glowSprite, rand } from '../fx.js';
+import { glowSprite, rand, loadImage } from '../fx.js';
+
+// The bright, warm light sources of a backdrop photo (windows, lamps, string lights) extracted
+// once into a transparent layer, so a scene can make them glow on top of a darkened backdrop.
+// Returns { canvas } where canvas stays null until the image has loaded.
+export function photoLights(name, W, H, { threshold = 0.62, warmOnly = true, gain = 1.6 } = {}) {
+  const out = { canvas: null };
+  const img = loadImage(name);
+  const build = () => {
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, 0, 0, W, H);
+    const id = g.getImageData(0, 0, W, H), d = id.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], gg = d[i + 1], b = d[i + 2];
+      const lum = (0.3 * r + 0.55 * gg + 0.15 * b) / 255;
+      const warm = warmOnly ? Math.max(0, Math.min(1, (r - b) / 90)) : 1;
+      const a = Math.max(0, Math.min(1, (lum - threshold) / (1 - threshold) * gain)) * warm;
+      d[i + 3] = a * 255;
+    }
+    g.putImageData(id, 0, 0);
+    out.canvas = c;
+  };
+  if (img.ready) build();
+  else img.addEventListener('load', build, { once: true });
+  return out;
+}
+
+// The 'still' backdrop effect slowly zooms (x1.04) and drifts the photo. To pin overlays to
+// features of the photo, draw them in photo coordinates inside ctx.setTransform(...view.matrix)
+// and map input with view.toPhoto(x, y). Mirrors the shader in backdrop.js.
+export function stillView(app) {
+  const W = app.W, H = app.H;
+  const t = (performance.now() - (app.backdrop?.t0 ?? performance.now())) / 1000;
+  const z = 1.04 + 0.015 * Math.sin(t * 0.05);
+  const cx = 0.5 + 0.015 * Math.sin(t * 0.03), cy = 0.5 + 0.012 * Math.cos(t * 0.04);
+  const ox = (cx - 0.5 * z) * W, oy = (1 - cy - 0.5 * z) * H;
+  return {
+    matrix: [z, 0, 0, z, ox, oy],
+    toPhoto: (x, y) => ({ x: (x - ox) / z, y: (y - oy) / z }),
+  };
+}
 
 // Deterministic random generator (so the layout is the same every time the scene loads).
 export function seeded(seed = 1) {
@@ -212,4 +256,74 @@ export function roofRect(g, w, h, color, rng) {
   g.moveTo(-w / 2 + 8, 2);
   g.lineTo(w / 2 - 8, 2);
   g.stroke();
+}
+
+// High-detail top-down character sprites (web/assets/<name>.png, head toward the top of the
+// image). drawCharacter draws one centred at (x, y), `size` px along its longest side, facing
+// `heading` (radians, 0 = +x), with a soft shadow ellipse, a little bob and lean. Returns false
+// (drawing nothing) while the image is still loading, so callers can fall back to code drawing.
+export function drawCharacter(ctx, img, x, y, size, heading, { bob = 0, lean = 0, shadow = 0.45, alpha = 1, lift = 0 } = {}) {
+  const iw = img && (img.naturalWidth || (img.ready !== false && img.width)), ih = img && (img.naturalHeight || img.height);
+  if (!iw || (img.ready === false)) return false;
+  const k = size / Math.max(iw, ih);
+  const w = iw * k, h = ih * k;
+  const s = 1 + bob * 0.04;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  // soft shadow, offset towards the bottom-right (light from the top-left); further when airborne
+  ctx.save();
+  ctx.translate(x + 4 + lift * 10, y + 6 + lift * 12);
+  ctx.rotate(heading + Math.PI / 2);
+  ctx.scale(1, h / Math.max(w, 1) * 0.9);
+  ctx.globalAlpha *= shadow;
+  ctx.drawImage(shadowSprite(), -w * 0.55, -w * 0.55, w * 1.1, w * 1.1);
+  ctx.restore();
+  ctx.translate(x, y);
+  ctx.rotate(heading + Math.PI / 2 + lean);
+  ctx.scale(s, s);
+  ctx.drawImage(img, -w / 2, -h / 2, w, h);
+  ctx.restore();
+  return true;
+}
+
+let _shadow = null;
+function shadowSprite() {
+  if (_shadow) return _shadow;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, 'rgba(0,4,16,0.9)');
+  grd.addColorStop(0.6, 'rgba(0,4,16,0.5)');
+  grd.addColorStop(1, 'rgba(0,4,16,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 64, 64);
+  return (_shadow = c);
+}
+
+// Sprite loader shorthand: sprites('penguin', 'skier-1') -> { penguin: img, 'skier-1': img }.
+export function sprites(...names) {
+  const out = {};
+  for (const n of names) out[n] = loadImage(`${n}.png`);
+  return out;
+}
+
+// Colour variants of a sprite (hue-rotated copies, made once when the image has loaded) so a
+// crowd of one character doesn't look cloned. Returns an array that fills in once ready.
+export function hueVariants(img, hues) {
+  const out = [];
+  const build = () => {
+    for (const h of hues) {
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const g = c.getContext('2d');
+      g.filter = `hue-rotate(${h}deg)`;
+      g.drawImage(img, 0, 0);
+      out.push(c);
+    }
+  };
+  if (img.ready) build();
+  else img.addEventListener('load', build, { once: true });
+  return out;
 }

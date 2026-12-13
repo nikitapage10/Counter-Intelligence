@@ -1,11 +1,13 @@
 // KINGS CUP
-// The classic drinking game on a green felt table. A ring of face-down cards surrounds the
+// The classic drinking game on a photo-real green felt card table (hybrid backdrop, lantern-lit).
+// A ring of face-down cards surrounds the
 // King's Cup goblet. Touch the ring to draw: the card flies out, flips, and its rule appears
 // (readable from both sides). Each King fills the cup a little more - the 4th King drinks it.
 // When the game ends, touch the ring again for a NEW GAME.
 
-import { Sparkles, Snowfall, glowSprite, textBothSides, clamp, lerp, rand } from '../fx.js';
-import { CARD_W, CARD_H, newDeck, drawCard, flipPose, makeFelt, fitBothSides, TouchButtons, roundRectPath, easeInOutCubic, easeOutCubic } from './cards-common.js';
+import { sfx } from '../sfx.js';
+import { Sparkles, glowSprite, textBothSides, clamp, lerp, rand } from '../fx.js';
+import { CARD_W, CARD_H, newDeck, drawCard, flipPose, shade, fitBothSides, TouchButtons, roundRectPath, easeInOutCubic, easeOutCubic } from './cards-common.js';
 
 const RC = { x: 500, y: 491 };   // ring centre (goblet)
 const RING_R = 370, RING_SCALE = 0.42;
@@ -34,14 +36,13 @@ export default class KingsScene {
   static id = 'kings';
   static title = 'Kings Cup';
   static kind = 'game';
+  static backdrop = { image: 'bg-felt.jpg', fx: 'still', dim: 0.78, snow: 0.12, vignette: 0.4, veil: 0.3, atmos: [0.2, 0.13, 0.07], edgeFrost: 0.35 };
 
   constructor(app) {
     this.app = app;
     this.W = app.W;
     this.H = app.H;
-    this.felt = makeFelt(this.W, this.H);
     this.fx = new Sparkles();
-    this.fall = new Snowfall(this.W, this.H, 50);
     this.buttons = new TouchButtons(this.W, this.H);
     this.time = 0;
     this.reset();
@@ -91,6 +92,8 @@ export default class KingsScene {
     let r0 = slot.rot % (Math.PI * 2);
     if (r0 > Math.PI) r0 -= Math.PI * 2;
     this.anim = { card: slot.card, x0: slot.x, y0: slot.y, r0, r1: rand(-0.05, 0.05), t: 0 };
+    this.splash(slot.x, slot.y, 0.4, 0.6);
+    sfx.play('card', { x: slot.x / this.W });
     this.fx.burst(slot.x, slot.y, { count: 16, color: '255,225,150', speed: 220, size: 14, life: 0.6 });
   }
 
@@ -99,24 +102,39 @@ export default class KingsScene {
     this.currentRot = rot;
     this.ruleT = 0;
     const { x, y } = SPOT;
+    this.splash(x, y, 0.7, 1.2);
+    sfx.play('card', { x: x / this.W, pitch: 0.9 });
     if (card.rank === 'K') {
       this.kings++;
       if (this.kings >= 4) {
         this.rule = ["Drink the King's Cup!", '4th King - bottoms up!'];
         this.party = 3;
         this.flash = 1;
+        this.splash(RC.x, RC.y, 2, 4);
+        sfx.play('horn', { x: RC.x / this.W });
+        sfx.play('cheer', { vol: 0.8 });
+        sfx.play('win', { vol: 0.7 });
         this.endGame();
       } else {
         this.rule = ["King's Cup", `${ORDINAL[this.kings - 1]} King - pour some into the cup`];
         this.fx.burst(RC.x, RC.y, { count: 60, color: '255,210,100', speed: 380, size: 22 });
         this.fx.ring(RC.x, RC.y, { color: '255,215,120', radius: 260 });
+        this.splash(RC.x, RC.y, 1.4, 2.5);
+        sfx.play('chime', { x: RC.x / this.W, pitch: 0.8 + this.kings * 0.12 });
+        sfx.play('splash', { x: RC.x / this.W, vol: 0.4 });
       }
     } else {
       this.rule = RULES[card.rank];
+      sfx.play('sparkle', { x: x / this.W, vol: 0.5 });
     }
     this.fx.burst(x, y, { count: 40, color: '255,240,200', speed: 320, size: 18, life: 0.9 });
     this.fx.ring(x, y, { color: '255,230,170', radius: 240, life: 0.7, width: 8 });
     if (!this.over && this.remaining === 0) this.endGame();
+  }
+
+  // light / ripple the photo backdrop at a canvas-px point
+  splash(x, y, amount, size) {
+    this.app.backdrop?.splash(x / this.W, y / this.H, amount, size);
   }
 
   endGame() {
@@ -127,7 +145,6 @@ export default class KingsScene {
   update(dt, field) {
     this.time += dt;
     this.fx.update(dt);
-    this.fall.update(dt, this.time);
     this.fill += (this.kings / 4 - this.fill) * Math.min(1, dt * 1.5);
     this.ruleT += dt;
     this.flash = Math.max(0, this.flash - dt * 0.8);
@@ -141,6 +158,8 @@ export default class KingsScene {
     if (pressed === 'draw') this.startDraw(this.buttons.pressPoint('draw'));
     else if (pressed === 'new') {
       this.reset();
+      sfx.play('whoosh', { x: RC.x / this.W, vol: 0.6 });
+      sfx.play('chime', { x: RC.x / this.W });
       this.fx.ring(RC.x, RC.y, { radius: 460, color: '255,220,140', width: 14 });
       this.fx.burst(RC.x, RC.y, { count: 80, color: '200,255,210', speed: 500, size: 22 });
     }
@@ -161,6 +180,8 @@ export default class KingsScene {
         const x = rand(80, this.W - 80), y = rand(80, this.H - 80);
         const col = ['255,210,90', '255,90,90', '120,255,150', '255,255,255'][Math.floor(rand(0, 4))];
         this.fx.burst(x, y, { count: 40, color: col, speed: 360, size: 20, life: 1.1 });
+        this.splash(x, y, 0.8, 1.2);
+        sfx.play('pop', { x: x / this.W, vol: 0.4, pitch: rand(0.8, 1.3) });
       }
     }
 
@@ -186,8 +207,11 @@ export default class KingsScene {
   // --------------------------------------------------------------------------------- render
 
   render(ctx) {
-    ctx.drawImage(this.felt, 0, 0);
     const t = this.time;
+    // dark pools under the play areas so the UI reads on the photo
+    shade(ctx, RC.x, RC.y, RING_R * 2.7, RING_R * 2.7, 0.55);
+    shade(ctx, SPOT.x, SPOT.y, 1000, 960, 0.6);
+    shade(ctx, COUNT_X, this.H / 2, 260, 520, 0.45);
 
     // the ring of face-down cards
     for (const s of this.slots) {
@@ -216,7 +240,7 @@ export default class KingsScene {
 
     // cards left
     textBothSides(ctx, String(this.remaining), COUNT_X, this.H / 2, 52, { font: 'bold 84px system-ui, sans-serif', color: '#ffffff', glow: 'rgba(0,0,0,0.6)' });
-    textBothSides(ctx, 'cards left', COUNT_X, this.H / 2, 118, { font: '32px system-ui, sans-serif', color: '#cfe8d4' });
+    textBothSides(ctx, 'cards left', COUNT_X, this.H / 2, 118, { font: '32px system-ui, sans-serif', color: '#cfe8d4', glow: 'rgba(0,0,0,0.9)' });
 
     // discard pile
     for (const d of this.discards) {
@@ -247,7 +271,7 @@ export default class KingsScene {
       ctx.stroke();
       ctx.restore();
       fitBothSides(ctx, 'Touch a card to draw', SPOT.x, SPOT.y, 258, 720, 66, { color: '#fff', glow: 'rgba(255,220,120,0.7)' });
-      fitBothSides(ctx, 'Drink responsibly - water counts too!', SPOT.x, SPOT.y, 338, 700, 38, { color: '#cfe8d4' });
+      fitBothSides(ctx, 'Drink responsibly - water counts too!', SPOT.x, SPOT.y, 338, 700, 38, { color: '#cfe8d4', glow: 'rgba(0,0,0,0.9)' });
     }
 
     // the rule
@@ -257,12 +281,11 @@ export default class KingsScene {
       const big = this.over && this.kings >= 4;
       const col = big ? '#ffd257' : '#ffffff';
       fitBothSides(ctx, this.rule[0], SPOT.x, SPOT.y, 262, 720, big ? 84 : 92, { color: col, glow: big ? 'rgba(255,180,40,0.95)' : 'rgba(255,220,140,0.8)' });
-      fitBothSides(ctx, this.rule[1], SPOT.x, SPOT.y, 346, 640, 40, { weight: '600', color: '#e3f5e6' });
+      fitBothSides(ctx, this.rule[1], SPOT.x, SPOT.y, 346, 640, 40, { weight: '600', color: '#e3f5e6', glow: 'rgba(0,0,0,0.9)' });
       ctx.restore();
     }
 
     this.fx.render(ctx);
-    this.fall.render(ctx, 0.5);
 
     if (this.flash > 0) {
       ctx.save();

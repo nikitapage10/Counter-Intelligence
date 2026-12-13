@@ -1,10 +1,10 @@
 // CARDS COMMON
 // Shared helpers for the card-game scenes (kings.js, higherlower.js): crisp code-drawn playing
 // cards (cached per card on offscreen canvases), the card back (card-back.png, or a code-drawn
-// winter back until it loads), shuffled decks, a scale-x flip pose, the festive green felt table,
-// fitted both-sides text, and TouchButtons - debounced, release-to-rearm touch targets.
+// winter back until it loads), shuffled decks, a scale-x flip pose, a soft dark halo (shade) that
+// lifts UI off the photo backdrop, fitted both-sides text, and TouchButtons - debounced, release-to-rearm touch targets.
 
-import { loadImage, makeNoise, clamp, textBothSides } from '../fx.js';
+import { loadImage, clamp, textBothSides } from '../fx.js';
 
 export const CARD_W = 240, CARD_H = 340, CARD_R = 20;
 const RES = 1.3; // faces are cached a bit larger than nominal so scaled-up cards stay crisp
@@ -96,9 +96,33 @@ export function suitPath(g, suit, x, y, s) {
 }
 
 export function drawSuit(g, suit, x, y, s, color = isRed(suit) ? RED : BLACK) {
-  g.fillStyle = color;
   suitPath(g, suit, x, y, s);
-  g.fill();
+  if (s >= 24 && (color === RED || color === BLACK)) {
+    // printed ink with a little depth: soft drop, top-lit gradient, tiny specular
+    const red = color === RED;
+    g.save();
+    g.shadowColor = 'rgba(40,20,0,0.28)';
+    g.shadowBlur = s * 0.06;
+    g.shadowOffsetX = s * 0.02;
+    g.shadowOffsetY = s * 0.03;
+    const grd = g.createLinearGradient(x - s * 0.4, y - s * 0.5, x + s * 0.4, y + s * 0.5);
+    grd.addColorStop(0, red ? '#ff4a52' : '#4a5160');
+    grd.addColorStop(0.45, color);
+    grd.addColorStop(1, red ? '#7e0614' : '#000000');
+    g.fillStyle = grd;
+    g.fill();
+    g.restore();
+    g.save();
+    g.clip();
+    g.fillStyle = 'rgba(255,255,255,0.22)';
+    g.beginPath();
+    g.ellipse(x - s * 0.16, y - s * 0.2, s * 0.18, s * 0.1, -0.7, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  } else {
+    g.fillStyle = color;
+    g.fill();
+  }
 }
 
 export function roundRectPath(g, x, y, w, h, r) {
@@ -168,15 +192,7 @@ function renderFace(card) {
   const { c, g } = cardCanvas();
   const W = CARD_W, H = CARD_H;
   const col = isRed(card.suit) ? RED : BLACK;
-  roundRectPath(g, 1, 1, W - 2, H - 2, CARD_R);
-  const bg = g.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, '#ffffff');
-  bg.addColorStop(1, '#f4f0e6');
-  g.fillStyle = bg;
-  g.fill();
-  g.strokeStyle = 'rgba(0,0,0,0.25)';
-  g.lineWidth = 2;
-  g.stroke();
+  paperBase(g, W, H);
 
   // corner indices (top-left, and the same rotated in the bottom-right)
   const corner = () => {
@@ -218,7 +234,72 @@ function renderFace(card) {
   } else {
     drawCourt(g, card, col);
   }
+  paperFinish(g, W, H);
   return c;
+}
+
+// Card stock: warm ivory with a soft light falloff, fine linen grain and a bevelled edge.
+let grainCanvas = null;
+function grain() {
+  if (grainCanvas) return grainCanvas;
+  grainCanvas = document.createElement('canvas');
+  grainCanvas.width = grainCanvas.height = 128;
+  const g = grainCanvas.getContext('2d');
+  const img = g.createImageData(128, 128);
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
+    const o = (y * 128 + x) * 4;
+    const linen = (Math.sin(x * 1.7) + Math.sin(y * 1.9)) * 0.25;
+    const v = 128 + (Math.random() - 0.5) * 70 + linen * 40;
+    img.data[o] = img.data[o + 1] = img.data[o + 2] = v;
+    img.data[o + 3] = 26;
+  }
+  g.putImageData(img, 0, 0);
+  return grainCanvas;
+}
+
+function paperBase(g, W, H) {
+  roundRectPath(g, 1, 1, W - 2, H - 2, CARD_R);
+  const bg = g.createRadialGradient(W * 0.3, H * 0.22, 10, W * 0.5, H * 0.5, H * 0.8);
+  bg.addColorStop(0, '#fffefb');
+  bg.addColorStop(0.6, '#f8f3e8');
+  bg.addColorStop(1, '#e9e1cf');
+  g.fillStyle = bg;
+  g.fill();
+  g.save();
+  g.clip();
+  g.fillStyle = g.createPattern(grain(), 'repeat');
+  g.fillRect(0, 0, W, H);
+  g.restore();
+}
+
+function paperFinish(g, W, H) {
+  g.save();
+  roundRectPath(g, 1, 1, W - 2, H - 2, CARD_R);
+  g.clip();
+  // glossy laminate sheen: a broad diagonal band of light
+  const sh = g.createLinearGradient(0, 0, W, H);
+  sh.addColorStop(0, 'rgba(255,255,255,0.35)');
+  sh.addColorStop(0.28, 'rgba(255,255,255,0.0)');
+  sh.addColorStop(0.62, 'rgba(255,255,255,0.0)');
+  sh.addColorStop(0.72, 'rgba(255,255,255,0.12)');
+  sh.addColorStop(0.8, 'rgba(255,255,255,0.0)');
+  sh.addColorStop(1, 'rgba(60,40,10,0.12)');
+  g.fillStyle = sh;
+  g.fillRect(0, 0, W, H);
+  // bevel: light top-left edge, shaded bottom-right edge
+  roundRectPath(g, 2.5, 2.5, W - 5, H - 5, CARD_R - 1);
+  const bev = g.createLinearGradient(0, 0, W, H);
+  bev.addColorStop(0, 'rgba(255,255,255,0.95)');
+  bev.addColorStop(0.5, 'rgba(255,255,255,0.15)');
+  bev.addColorStop(1, 'rgba(120,95,60,0.55)');
+  g.strokeStyle = bev;
+  g.lineWidth = 3;
+  g.stroke();
+  g.restore();
+  roundRectPath(g, 1, 1, W - 2, H - 2, CARD_R);
+  g.strokeStyle = 'rgba(40,30,15,0.45)';
+  g.lineWidth = 1.5;
+  g.stroke();
 }
 
 // Court cards: a framed, mirrored half-figure (like a real deck) with crown/tiara/cap.
@@ -402,6 +483,13 @@ function drawCourt(g, card, col) {
   g.rotate(Math.PI);
   half();
   g.restore();
+  // painterly light: soft top-left key light and gentle falloff toward the frame edges
+  const key = g.createRadialGradient(fx + fw * 0.3, fy + fh * 0.2, 5, fx + fw / 2, mid, fh * 0.75);
+  key.addColorStop(0, 'rgba(255,250,230,0.28)');
+  key.addColorStop(0.5, 'rgba(255,255,255,0)');
+  key.addColorStop(1, 'rgba(40,20,0,0.25)');
+  g.fillStyle = key;
+  g.fillRect(fx, fy, fw, fh);
   g.restore();
 
   // divider and frame
@@ -540,76 +628,29 @@ export function drawCard(ctx, card, x, y, { scale = 1, rot = 0, sx = 1, faceUp =
   ctx.restore();
 }
 
-// ------------------------------------------------------------------------------- the felt
+// ------------------------------------------------------------------------------ dark halo
 
-const feltCache = new Map();
-export function makeFelt(W, H) {
-  const key = W + 'x' + H;
-  if (feltCache.has(key)) return feltCache.get(key);
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const g = c.getContext('2d');
-
-  // fibrous felt texture at quarter resolution
-  const s = 3, w = Math.ceil(W / s), h = Math.ceil(H / s);
-  const t = document.createElement('canvas');
-  t.width = w;
-  t.height = h;
-  const tg = t.getContext('2d');
-  const img = tg.createImageData(w, h);
-  const noise = makeNoise(5);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const o = (y * w + x) * 4;
-      const n = noise(x / 40, y / 40, 3) * 0.6 + Math.random() * 0.4;
-      const dx = (x / w - 0.5) * 1.6, dy = (y / h - 0.5) * 1.6;
-      const v = clamp(1 - (dx * dx + dy * dy) * 0.55, 0.35, 1) * (0.8 + n * 0.35);
-      img.data[o] = 12 * v;
-      img.data[o + 1] = 92 * v;
-      img.data[o + 2] = 46 * v;
-      img.data[o + 3] = 255;
-    }
+// Soft dark pool drawn under UI so cards, text and buttons read on the photo backdrop.
+// Centred at (x, y), w x h px (elliptical falloff), alpha = darkness in the middle.
+let shadeSprite = null;
+export function shade(ctx, x, y, w, h, alpha = 0.6) {
+  if (!shadeSprite) {
+    shadeSprite = document.createElement('canvas');
+    shadeSprite.width = shadeSprite.height = 128;
+    const g = shadeSprite.getContext('2d');
+    const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grd.addColorStop(0, 'rgba(0,0,0,1)');
+    grd.addColorStop(0.45, 'rgba(0,0,0,0.85)');
+    grd.addColorStop(0.75, 'rgba(0,0,0,0.4)');
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 128, 128);
   }
-  tg.putImageData(img, 0, 0);
-  g.imageSmoothingEnabled = true;
-  g.drawImage(t, 0, 0, W, H);
-
-  // faint diamond weave
-  g.strokeStyle = 'rgba(255,255,255,0.025)';
-  g.lineWidth = 2;
-  for (let k = -H; k < W + H; k += 48) {
-    g.beginPath();
-    g.moveTo(k, 0);
-    g.lineTo(k + H, H);
-    g.moveTo(k, 0);
-    g.lineTo(k - H, H);
-    g.stroke();
-  }
-
-  // gold border
-  const gold = g.createLinearGradient(0, 0, W, H);
-  gold.addColorStop(0, '#f6d77a');
-  gold.addColorStop(0.5, '#b8862b');
-  gold.addColorStop(1, '#f6d77a');
-  roundRectPath(g, 14, 14, W - 28, H - 28, 34);
-  g.strokeStyle = gold;
-  g.lineWidth = 9;
-  g.stroke();
-  roundRectPath(g, 30, 30, W - 60, H - 60, 24);
-  g.lineWidth = 2.5;
-  g.stroke();
-
-  // snowflakes in the corners
-  for (const [x, y] of [[0, 0], [W, 0], [0, H], [W, H]]) {
-    const ix = x ? -1 : 1, iy = y ? -1 : 1;
-    drawSnowflake(g, x + ix * 92, y + iy * 92, 46, 'rgba(255,230,160,0.85)', 4);
-    drawSnowflake(g, x + ix * 180, y + iy * 66, 18, 'rgba(255,255,255,0.55)', 2.5);
-    drawSnowflake(g, x + ix * 66, y + iy * 180, 18, 'rgba(255,255,255,0.55)', 2.5);
-    drawSnowflake(g, x + ix * 160, y + iy * 150, 10, 'rgba(255,255,255,0.4)', 2);
-  }
-  feltCache.set(key, c);
-  return c;
+  if (alpha <= 0.01) return;
+  ctx.save();
+  ctx.globalAlpha *= clamp(alpha, 0, 1);
+  ctx.drawImage(shadeSprite, x - w / 2, y - h / 2, w, h);
+  ctx.restore();
 }
 
 // ------------------------------------------------------------------------------ text helper

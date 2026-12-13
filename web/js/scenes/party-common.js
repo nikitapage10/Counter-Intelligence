@@ -1,8 +1,10 @@
 // Shared helpers for the party games (partycards.js, spinner.js, dice.js):
 // debounced touch buttons, a no-repeat shuffle deck, text wrapping, multi-line text readable
-// from both long sides, a wintry pre-rendered backdrop, and an ornate snowflake drawer.
+// from both long sides, a soft dark halo (shade, for UI on the photo backdrop), drifting motes,
+// and an ornate snowflake drawer.
 
 import { rand, clamp } from '../fx.js';
+export { shade } from './cards-common.js';
 
 export const ICE = '150,215,255';
 export const GOLD = '255,205,110';
@@ -148,68 +150,6 @@ export function snowflakePath(ctx, r, detail = 1) {
       line(r * p, 0, r * (p + l * 0.8), -r * l);
     }
   }
-}
-
-// --------------------------------------------------------------------------- backgrounds
-
-// Dark wintry backdrop: deep blue radial gradient, faint stars, scattered pale snowflakes,
-// and a double gold/ice frame around the edge. Returns an offscreen canvas.
-export function makeWinterBackdrop(W, H, { hue = 'blue', flakes = 26 } = {}) {
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const g = c.getContext('2d');
-  const grd = g.createRadialGradient(W / 2, H / 2, 40, W / 2, H / 2, W * 0.62);
-  if (hue === 'green') { grd.addColorStop(0, '#0f3a33'); grd.addColorStop(1, '#030d12'); }
-  else if (hue === 'purple') { grd.addColorStop(0, '#24184a'); grd.addColorStop(1, '#05040f'); }
-  else { grd.addColorStop(0, '#132c55'); grd.addColorStop(1, '#040a19'); }
-  g.fillStyle = grd;
-  g.fillRect(0, 0, W, H);
-  for (let k = 0; k < 220; k++) {
-    g.fillStyle = `rgba(210,230,255,${rand(0.1, 0.5)})`;
-    g.beginPath();
-    g.arc(Math.random() * W, Math.random() * H, rand(0.8, 2.4), 0, 6.28);
-    g.fill();
-  }
-  g.lineCap = 'round';
-  for (let k = 0; k < flakes; k++) {
-    const r = rand(18, 60);
-    g.save();
-    g.translate(Math.random() * W, Math.random() * H);
-    g.rotate(Math.random() * 6.28);
-    g.strokeStyle = `rgba(${ICE},${rand(0.05, 0.13)})`;
-    g.lineWidth = r * 0.07;
-    snowflakePath(g, r, 0);
-    g.stroke();
-    g.restore();
-  }
-  // frame
-  g.save();
-  g.shadowColor = `rgba(${GOLD},0.8)`;
-  g.shadowBlur = 18;
-  g.strokeStyle = `rgba(${GOLD},0.75)`;
-  g.lineWidth = 5;
-  roundRect(g, 22, 22, W - 44, H - 44, 30);
-  g.stroke();
-  g.shadowColor = `rgba(${ICE},0.8)`;
-  g.strokeStyle = `rgba(${ICE},0.45)`;
-  g.lineWidth = 2;
-  roundRect(g, 38, 38, W - 76, H - 76, 22);
-  g.stroke();
-  g.restore();
-  // corner snowflakes
-  for (const [x, y] of [[70, 70], [W - 70, 70], [70, H - 70], [W - 70, H - 70]]) {
-    g.save();
-    g.translate(x, y);
-    g.strokeStyle = `rgba(${GOLD},0.9)`;
-    g.shadowColor = `rgba(${GOLD},0.9)`;
-    g.shadowBlur = 12;
-    g.lineWidth = 3;
-    snowflakePath(g, 30, 0);
-    g.stroke();
-    g.restore();
-  }
-  return c;
 }
 
 // Gentle drifting sparkle motes for ambient life (cheap).

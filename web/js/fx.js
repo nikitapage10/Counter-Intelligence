@@ -104,7 +104,7 @@ export class Sparkles {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const r of this.rings) {
-      const k = r.t / r.life;
+      const k = Math.min(1, Math.max(0, r.t / r.life));
       const e = 1 - Math.pow(1 - k, 3);
       ctx.strokeStyle = `rgba(${r.color},${(1 - k) * 0.8})`;
       ctx.lineWidth = r.width * (1 - k * 0.7);

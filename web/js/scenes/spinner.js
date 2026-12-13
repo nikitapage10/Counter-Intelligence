@@ -3,11 +3,13 @@
 // prompts. Touch and hold the snowflake to wind it up, then let go (or swipe across it) to spin.
 // It slows down with sparkle trails and ticks past each peg, lands on a prompt, and the pointer
 // keeps going as a beam of light out to the table edge - so it also picks who's next.
+// Hybrid look: photo-real frosty slate flagstones with warm string lights, under a cool dark veil.
 
-import { Sparkles, Snowfall, glowSprite, clamp, rand } from '../fx.js';
+import { sfx } from '../sfx.js';
+import { Sparkles, glowSprite, clamp, rand } from '../fx.js';
 import {
   PressTarget, circleHit, fitText, drawLines, bothSides, roundRect, snowflakePath, wrapText,
-  makeWinterBackdrop, Motes, easeOutBack, ICE, GOLD,
+  shade as halo, Motes, easeOutBack, ICE, GOLD,
 } from './party-common.js';
 
 const SECTORS = [
@@ -36,6 +38,7 @@ export default class SpinnerScene {
   static id = 'spinner';
   static title = 'Spin the Snowflake';
   static kind = 'game';
+  static backdrop = { image: 'bg-snowfield.jpg', fx: 'still', dim: 0.75, snow: 0.3, vignette: 0.4, veil: 0.35, atmos: [0.06, 0.08, 0.14], edgeFrost: 0.6 };
 
   constructor(app) {
     this.app = app;
@@ -47,7 +50,6 @@ export default class SpinnerScene {
     this.ring = this._makeRing();
     this.flake = this._makeFlake();
     this.fx = new Sparkles();
-    this.fall = new Snowfall(this.W, this.H, 70);
     this.motes = new Motes(this.W, this.H, 40);
     this.sprIce = glowSprite(ICE);
     this.sprGold = glowSprite(GOLD);
@@ -85,6 +87,7 @@ export default class SpinnerScene {
       this.lastTouchAng = null;
       this.result = null;
       this.fx.ring(cx, cy, { color: ICE, radius: R_FLAKE + 40, life: 0.5, width: 8 });
+      sfx.play('click');
     }
 
     if (this.state === 'wind') {
@@ -102,6 +105,8 @@ export default class SpinnerScene {
         const mag = Math.max(Math.abs(this.omega), 11, Math.min(30, Math.abs(this.angVel) * 1.6));
         this.omega = this.dir * mag * rand(0.85, 1.2);
         this.state = 'spin';
+        this.app.backdrop?.splash(0.5, 0.5, 1, 2);
+        sfx.play('whoosh', { vol: 0.7 });
       }
     } else if (this.state === 'spin') {
       const s = Math.sign(this.omega);
@@ -118,6 +123,7 @@ export default class SpinnerScene {
       const peg = this.omega >= 0 ? idx : this.lastIdx;
       this.pegFlash[peg] = 1;
       this.flex = Math.min(1, 0.4 + Math.abs(this.omega) * 0.05);
+      sfx.play('tick', { x: 0.5 + Math.cos(peg * SEG) * 0.25, vol: 0.35 + Math.min(0.4, Math.abs(this.omega) * 0.02), pitch: 0.9 + Math.random() * 0.2 });
       const pa = peg * SEG;
       if (Math.abs(this.omega) < 14) this.fx.burst(cx + Math.cos(pa) * R_IN, cy + Math.sin(pa) * R_IN, { count: 4, color: GOLD, speed: 120, size: 14, life: 0.4 });
       this.lastIdx = idx;
@@ -137,7 +143,6 @@ export default class SpinnerScene {
 
     if (this.state === 'result') this.resultT += dt;
     this.fx.update(dt);
-    this.fall.update(dt, this.time);
     this.motes.update(dt);
   }
 
@@ -155,6 +160,12 @@ export default class SpinnerScene {
     const e = this.beamEnd();
     this.fx.burst(e.x, e.y, { count: 50, color: '255,250,230', speed: 320, size: 24 });
     this.fx.ring(e.x, e.y, { color: GOLD, radius: 160, width: 8, life: 0.8 });
+    const bd = this.app.backdrop;
+    bd?.splash(0.5, 0.5, 1.4, 3);
+    sfx.play('chime');
+    sfx.play('sparkle', { x: e.x / this.W });
+    if (this.result.name.startsWith('Everyone') || this.result.name === 'Waterfall') sfx.play('cheer', { vol: 0.6 });
+    bd?.splash(e.x / this.W, e.y / this.H, 1.4, 1.5);
   }
 
   // Where the pointer's ray meets the table edge.
@@ -174,11 +185,15 @@ export default class SpinnerScene {
 
   // ------------------------------------------------------------------------- pre-rendering
 
+  // Static translucent layer over the photo: a dark pool under the wheel and the side panels.
   _makeBg() {
-    const c = makeWinterBackdrop(this.W, this.H, { flakes: 18 });
+    const c = document.createElement('canvas');
+    c.width = this.W;
+    c.height = this.H;
     const g = c.getContext('2d');
-    // side panel backgrounds are static, so bake them in
+    halo(g, this.cx, this.cy, (R_OUT + 150) * 2, (R_OUT + 150) * 2, 0.75);
     for (const px of [265, this.W - 265]) {
+      halo(g, px, this.cy, 620, this.H + 120, 0.55);
       roundRect(g, px - 205, 70, 410, this.H - 140, 30);
       g.fillStyle = 'rgba(4,10,28,0.72)';
       g.fill();
@@ -248,6 +263,32 @@ export default class SpinnerScene {
     }
     g.lineWidth = 5;
     for (const r of [R_IN, R_OUT]) { g.beginPath(); g.arc(0, 0, r, 0, TAU); g.stroke(); }
+    // enamel depth: inner shadow at the hub edge, lit bevel along the outer rim
+    const inner = g.createRadialGradient(0, 0, R_IN, 0, 0, R_IN + 40);
+    inner.addColorStop(0, 'rgba(0,0,0,0.45)');
+    inner.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = inner;
+    g.beginPath();
+    g.arc(0, 0, R_IN + 40, 0, TAU);
+    g.arc(0, 0, R_IN, TAU, 0, true);
+    g.fill();
+    const bev = g.createLinearGradient(-R_OUT, -R_OUT, R_OUT, R_OUT);
+    bev.addColorStop(0, 'rgba(255,245,210,0.95)');
+    bev.addColorStop(0.5, 'rgba(255,215,140,0.25)');
+    bev.addColorStop(1, 'rgba(80,50,10,0.9)');
+    g.strokeStyle = bev;
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(0, 0, R_OUT - 3, 0, TAU);
+    g.stroke();
+    const sheen = g.createLinearGradient(-R_OUT, -R_OUT, R_OUT * 0.2, R_OUT * 0.2);
+    sheen.addColorStop(0, 'rgba(255,255,255,0.14)');
+    sheen.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = sheen;
+    g.beginPath();
+    g.arc(0, 0, R_OUT, 0, TAU);
+    g.arc(0, 0, R_IN, TAU, 0, true);
+    g.fill();
     return c;
   }
 
@@ -310,7 +351,7 @@ export default class SpinnerScene {
   render(ctx) {
     const { cx, cy } = this;
     ctx.drawImage(this.bg, 0, 0);
-    this.motes.render(ctx, this.sprIce, this.sprGold, 0.7);
+    this.motes.render(ctx, this.sprIce, this.sprGold, 0.5);
     this.renderPanelFrames(ctx);
     ctx.drawImage(this.ring, cx - this.ring.width / 2, cy - this.ring.height / 2);
 
@@ -365,7 +406,6 @@ export default class SpinnerScene {
     ctx.restore();
     this.renderPointer(ctx);
     this.renderPanelText(ctx);
-    this.fall.render(ctx, 0.45);
     this.fx.render(ctx);
     if (this.state === 'result') this.renderAnnouncement(ctx);
     else if (this.state === 'idle') this.renderIdleHint(ctx);

@@ -1,11 +1,13 @@
 // NORTHERN LIGHTS
-// A night sky over the island: twinkling stars and big flowing aurora curtains (green, teal,
-// violet) rippling slowly along the table, framed by snowy pine treelines on both long edges.
+// A photo-real frozen forest lake reflecting the aurora (bg-aurora.jpg, 'ripple' effect: hands
+// send ripples through the reflection), with live code-drawn aurora curtains (green, teal,
+// violet) rippling slowly over it and stars twinkling in the reflection.
 // Touch to place a bright star - stars placed in quick succession link up into a glowing
 // constellation that lingers, then fades. Hovering hands make the aurora ripple and brighten.
 // Shooting stars streak past now and then (more often when people play).
 // Bounce: aurora flare + a burst of shooting stars. Cup lifted: a firework of stars.
 
+import { sfx } from '../sfx.js';
 import { Sparkles, clamp, rand, lerp, glowSprite } from '../fx.js';
 
 const AS = 6; // aurora buffer downscale factor
@@ -19,6 +21,7 @@ export default class AuroraScene {
   static id = 'aurora';
   static title = 'Northern Lights';
   static kind = 'ambient';
+  static backdrop = { image: 'bg-aurora.jpg', fx: 'ripple', refract: 0.7, snow: 0.2, veil: 0.12, atmos: [0.02, 0.04, 0.07], edgeFrost: 0.3 };
 
   constructor(app) {
     this.app = app;
@@ -40,7 +43,6 @@ export default class AuroraScene {
     this.mCanvas.width = this.aw * 2;
     this.mCanvas.height = this.ah * 2;
     this.mCtx = this.mCanvas.getContext('2d');
-    for (let i = 3; i < this.aImg.data.length; i += 4) this.aImg.data[i] = 255;
     this.ribbons = [
       { y: 0.3, amp: 0.09, f1: 1.3, f2: 3.1, s1: 0.11, s2: -0.07, w: 0.05, dir: 1, ph: rand(0, 6), hue: 0 },
       { y: 0.52, amp: 0.12, f1: 0.9, f2: 2.3, s1: -0.08, s2: 0.12, w: 0.065, dir: -1, ph: rand(0, 6), hue: 1 },
@@ -49,13 +51,17 @@ export default class AuroraScene {
     this.cols = this.ribbons.map(() => ({ c: new Float32Array(this.aw), b: new Float32Array(this.aw) }));
     this.rays = new Float32Array(this.aw);
 
-    this.sky = this._makeSky();
-    this.trees = this._makeTrees();
-    this.starsBg = Array.from({ length: 320 }, () => ({
-      x: Math.random() * this.W, y: Math.random() * this.H,
+    // twinkling stars reflected in the lake (kept inside the shoreline of the photo)
+    this.starsBg = [];
+    while (this.starsBg.length < 140) {
+      const x = rand(0.12, 0.9) * this.W, y = rand(0.08, 0.95) * this.H;
+      if (((x - 0.5 * this.W) / (0.38 * this.W)) ** 2 + ((y - 0.52 * this.H) / (0.42 * this.H)) ** 2 > 1) continue;
+      this.starsBg.push({
+      x, y,
       s: Math.pow(Math.random(), 3) * 9 + 3, ph: rand(0, 6.28), sp: rand(0.8, 3.2),
       tint: STAR_TINTS[(Math.random() * STAR_TINTS.length) | 0],
-    }));
+      });
+    }
     this.reset();
   }
 
@@ -69,87 +75,6 @@ export default class AuroraScene {
     this.lastStarT = -99;
     this.nextShooter = rand(2, 5);
     this.ripples = [];
-  }
-
-  // ------------------------------------------------------------------ static layers
-
-  _makeSky() {
-    const { W, H } = this;
-    const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
-    const g = c.getContext('2d');
-    // deep blue-black, a touch lighter in the middle (symmetric for both sides)
-    const grd = g.createLinearGradient(0, 0, 0, H);
-    grd.addColorStop(0, '#02040b');
-    grd.addColorStop(0.5, '#0a1430');
-    grd.addColorStop(1, '#02040b');
-    g.fillStyle = grd;
-    g.fillRect(0, 0, W, H);
-    // faint milky way band diagonally across
-    g.save();
-    g.translate(W / 2, H / 2);
-    g.rotate(-0.25);
-    for (let i = 0; i < 900; i++) {
-      const x = rand(-W * 0.6, W * 0.6);
-      const y = (Math.random() + Math.random() + Math.random() - 1.5) * 120;
-      g.fillStyle = `rgba(190,205,255,${rand(0.05, 0.35)})`;
-      g.fillRect(x, y, rand(1, 2.2), rand(1, 2.2));
-    }
-    const band = g.createLinearGradient(0, -170, 0, 170);
-    band.addColorStop(0, 'rgba(90,110,190,0)');
-    band.addColorStop(0.5, 'rgba(90,110,190,0.10)');
-    band.addColorStop(1, 'rgba(90,110,190,0)');
-    g.fillStyle = band;
-    g.fillRect(-W, -170, W * 2, 340);
-    g.restore();
-    // tiny static stars
-    for (let i = 0; i < 700; i++) {
-      g.fillStyle = `rgba(220,230,255,${rand(0.1, 0.5)})`;
-      g.fillRect(Math.random() * W, Math.random() * H, 1.5, 1.5);
-    }
-    return c;
-  }
-
-  // Snowy pine silhouettes along both long edges, pointing inwards so each side reads upright.
-  _makeTrees() {
-    const { W, H } = this;
-    const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
-    const g = c.getContext('2d');
-    const edge = () => {
-      // snow bank
-      g.fillStyle = '#c9d9ec';
-      g.beginPath();
-      g.moveTo(0, H);
-      for (let x = 0; x <= W; x += 40) g.lineTo(x, H - 26 - Math.sin(x * 0.006) * 10 - Math.sin(x * 0.021) * 5);
-      g.lineTo(W, H);
-      g.fill();
-      // trees, back row (smaller, bluish) then front row
-      for (const row of [0, 1]) {
-        let x = rand(-20, 20);
-        while (x < W + 40) {
-          const h = row ? rand(80, 150) : rand(60, 105);
-          if (!(row && Math.random() < 0.18)) drawTree(g, x, H - (row ? 14 : 24), h, row ? '#03060d' : '#0b1526');
-          x += row ? rand(38, 85) : rand(24, 50);
-        }
-      }
-      // front snow lip
-      g.fillStyle = '#e4eef9';
-      g.beginPath();
-      g.moveTo(0, H);
-      for (let x = 0; x <= W; x += 30) g.lineTo(x, H - 10 - Math.sin(x * 0.013 + 1) * 4);
-      g.lineTo(W, H);
-      g.fill();
-    };
-    edge();
-    g.save();
-    g.translate(W, H);
-    g.rotate(Math.PI);
-    edge();
-    g.restore();
-    return c;
   }
 
   // ------------------------------------------------------------------ update
@@ -241,6 +166,10 @@ export default class AuroraScene {
     this.fx.burst(x, y, { count: 16, color: star.tint, speed: 240, size: 16, life: 0.7 });
     this.fx.ring(x, y, { radius: 110, life: 0.6, width: 5, color: '190,240,255' });
     this.ripples.push({ x, y, t: 0, k: 0.6 });
+    this.app.backdrop?.splash(x / this.W, y / this.H, 0.7, 1.2);
+    // each new star of a constellation rings a step higher (a pentatonic run)
+    const step = [1, 1.125, 1.25, 1.5, 1.667, 2][(con.stars.length - 1) % 6];
+    sfx.play('chime', { x: x / this.W, vol: 0.45, pitch: step });
     if (Math.random() < 0.18) this._spawnShooter();
   }
 
@@ -322,9 +251,13 @@ export default class AuroraScene {
         }
         const o = (y * aw + x) * 4;
         // soft tone curve: no hard clipping plateaus (they show as steps when upscaled)
-        d[o] = (400 * R) / (R + 320);
-        d[o + 1] = (400 * G) / (G + 320);
-        d[o + 2] = (400 * B) / (B + 320);
+        const r = (400 * R) / (R + 320), g = (400 * G) / (G + 320), b = (400 * B) / (B + 320);
+        // transparent where there is no aurora, so the photo shows through (unpremultiplied colour)
+        const a = Math.max(r, g, b, 1);
+        d[o] = (r / a) * 255;
+        d[o + 1] = (g / a) * 255;
+        d[o + 2] = (b / a) * 255;
+        d[o + 3] = Math.min(255, a * 0.5);
       }
     }
     this.aCtx.putImageData(this.aImg, 0, 0);
@@ -342,6 +275,7 @@ export default class AuroraScene {
     if (name === 'bounce') {
       const x = (e.x ?? 0.5) * W, y = (e.y ?? 0.5) * H;
       this.flare = 1.3;
+      sfx.play('sparkle', { x: e.x ?? 0.5, vol: 0.6 });
       this.ripples.push({ x, y, t: 0, k: 1.5 });
       const n = 10, off = rand(0, 6.28);
       for (let i = 0; i < n; i++) this._spawnShooter(x, y, off + (i / n) * 6.28 + rand(-0.15, 0.15), true);
@@ -367,6 +301,8 @@ export default class AuroraScene {
     this.fx.burst(x, y, { count: 40 * scale, color: c2, speed: 330 * scale, size: 18, life: 1.3 });
     this.fx.burst(x, y, { count: 20, color: '255,255,255', speed: 120, size: 30, life: 0.6 });
     this.fx.ring(x, y, { radius: 340 * scale, life: 1, width: 10, color: c1 });
+    this.app.backdrop?.splash(x / this.W, y / this.H, 1.2 * scale, 2);
+    sfx.play('boom', { x: x / this.W, vol: 0.4 * scale, pitch: 0.8 + Math.random() * 0.4 });
     this.flare = Math.max(this.flare, 0.6 * scale);
   }
 
@@ -376,7 +312,6 @@ export default class AuroraScene {
     const { W, H, time } = this;
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-    ctx.drawImage(this.sky, 0, 0);
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -418,7 +353,6 @@ export default class AuroraScene {
     this._renderConstellations(ctx);
     ctx.restore();
 
-    ctx.drawImage(this.trees, 0, 0);
     this.fx.render(ctx);
   }
 
@@ -499,35 +433,5 @@ export default class AuroraScene {
       }
       ctx.globalAlpha = 1;
     }
-  }
-}
-
-// A side-on pine silhouette standing at (x, baseY), height h, dusted with snow.
-function drawTree(g, x, baseY, h, color) {
-  const w = h * 0.42;
-  g.fillStyle = color;
-  g.fillRect(x - h * 0.03, baseY - h * 0.12, h * 0.06, h * 0.14);
-  const tiers = 4;
-  for (let i = 0; i < tiers; i++) {
-    const t0 = i / tiers;
-    const yb = baseY - h * 0.08 - t0 * h * 0.72;
-    const yt = yb - h * 0.42;
-    const ww = w * (1 - t0 * 0.7);
-    g.fillStyle = color;
-    g.beginPath();
-    g.moveTo(x - ww, yb);
-    g.quadraticCurveTo(x - ww * 0.4, yb - h * 0.05, x, yt);
-    g.quadraticCurveTo(x + ww * 0.4, yb - h * 0.05, x + ww, yb);
-    g.quadraticCurveTo(x, yb - h * 0.06, x - ww, yb);
-    g.fill();
-    // snow lying along the bough
-    const a = rand(0.15, 0.6);
-    g.strokeStyle = 'rgba(215,230,250,0.7)';
-    g.lineWidth = Math.max(1.5, h * 0.02);
-    g.lineCap = 'round';
-    g.beginPath();
-    g.moveTo(x - ww * 0.88, yb - h * 0.01);
-    g.quadraticCurveTo(x - ww * 0.4, yb - h * 0.06, x + ww * a * 0.5, yb - h * 0.05);
-    g.stroke();
   }
 }

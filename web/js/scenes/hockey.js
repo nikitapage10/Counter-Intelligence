@@ -2,9 +2,11 @@
 // Air hockey on a glowing ice rink. LEFT team defends the goal at the left short end, RIGHT team
 // the right one. Every hand (touching OR hovering) is a round paddle; hand speed is estimated by
 // matching blobs frame to frame, so a moving hand whacks the puck. First to 7 wins.
+// Hybrid look: a real scuffed hockey-ice photo (dimmed, faint ripple sheen, snowbank frost at the boards).
 
-import { Sparkles, Snowfall, glowSprite, textBothSides, clamp, rand, makeNoise } from '../fx.js';
-import { TEAMS, font, Confetti, TapAnywhere, popText, dim } from './games-common.js';
+import { sfx } from '../sfx.js';
+import { Sparkles, glowSprite, textBothSides, clamp, rand } from '../fx.js';
+import { TEAMS, font, Confetti, TapAnywhere, popText, dim, shade } from './games-common.js';
 
 const WIN = 7;
 const PUCK_R = 34;
@@ -16,6 +18,7 @@ export default class HockeyScene {
   static id = 'hockey';
   static title = 'Snow Hockey';
   static kind = 'game';
+  static backdrop = { image: 'bg-rink.jpg', fx: 'ripple', refract: 0.3, dim: 0.55, snow: 0.2, vignette: 0.4, veil: 0.15, atmos: [0.05, 0.1, 0.2], edgeFrost: 0.75 };
 
   constructor(app) {
     this.app = app;
@@ -25,7 +28,6 @@ export default class HockeyScene {
     this.rink = this._makeRink();
     this.fx = new Sparkles();
     this.confetti = new Confetti();
-    this.snow = new Snowfall(this.W, this.H, 50);
     this.tap = new TapAnywhere(0.6);
     this.time = 0;
     this.paddles = [];
@@ -49,45 +51,14 @@ export default class HockeyScene {
 
   // ------------------------------------------------------------------------------ rink art
 
+  // Transparent overlay for the photo rink (which has its own red/blue lines): just the glowing
+  // boards, team-coloured goal creases and dark goal mouths. Snow banks come from edgeFrost.
   _makeRink() {
     const { W, H } = this;
     const c = document.createElement('canvas');
     c.width = W;
     c.height = H;
     const g = c.getContext('2d');
-    // ice body
-    const grd = g.createRadialGradient(W / 2, H / 2, 40, W / 2, H / 2, W * 0.6);
-    grd.addColorStop(0, '#3b6f9c');
-    grd.addColorStop(0.6, '#24507a');
-    grd.addColorStop(1, '#122c4b');
-    g.fillStyle = grd;
-    g.fillRect(0, 0, W, H);
-    // quarter-res frosty texture + skate scratches
-    const s = 4, w = W / s, h = Math.ceil(H / s);
-    const t = document.createElement('canvas');
-    t.width = w;
-    t.height = h;
-    const tg = t.getContext('2d');
-    const img = tg.createImageData(w, h);
-    const n = makeNoise(5);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const v = n(x / 40, y / 40, 4);
-      const o = (y * w + x) * 4;
-      img.data[o] = 200; img.data[o + 1] = 230; img.data[o + 2] = 255;
-      img.data[o + 3] = clamp((v - 0.35) * 120, 0, 60);
-    }
-    tg.putImageData(img, 0, 0);
-    g.drawImage(t, 0, 0, W, H);
-    g.strokeStyle = 'rgba(220,240,255,0.12)';
-    g.lineWidth = 1.5;
-    for (let k = 0; k < 90; k++) {
-      const x = rand(0, W), y = rand(0, H), a = rand(0, 6.28), L = rand(60, 260), bend = rand(-0.4, 0.4);
-      g.beginPath();
-      g.moveTo(x, y);
-      g.quadraticCurveTo(x + Math.cos(a + bend) * L / 2, y + Math.sin(a + bend) * L / 2, x + Math.cos(a) * L, y + Math.sin(a) * L);
-      g.stroke();
-    }
-
     const glowLine = (color, width, blur, fn) => {
       g.save();
       g.strokeStyle = color;
@@ -99,62 +70,20 @@ export default class HockeyScene {
       g.stroke();
       g.restore();
     };
-    const red = 'rgba(255,60,80,0.9)', blue = 'rgba(80,150,255,0.95)';
-    // centre red line (dashed like a real rink's) and blue lines
-    g.save();
-    g.setLineDash([34, 14]);
-    glowLine(red, 14, 20, () => { g.moveTo(W / 2, 0); g.lineTo(W / 2, H); });
-    g.restore();
-    for (const x of [W * 0.33, W * 0.67]) glowLine(blue, 18, 24, () => { g.moveTo(x, 0); g.lineTo(x, H); });
-    // goal lines
-    for (const x of [W * 0.06, W * 0.94]) glowLine(red, 5, 10, () => { g.moveTo(x, BORDER); g.lineTo(x, H - BORDER); });
-    // face-off circles
-    glowLine(blue, 7, 16, () => g.arc(W / 2, H / 2, 160, 0, Math.PI * 2));
-    g.fillStyle = blue;
-    g.beginPath(); g.arc(W / 2, H / 2, 14, 0, Math.PI * 2); g.fill();
-    for (const x of [W * 0.17, W * 0.83]) for (const y of [H * 0.27, H * 0.73]) {
-      glowLine(red, 6, 14, () => g.arc(x, y, 118, 0, Math.PI * 2));
-      g.fillStyle = red;
-      g.beginPath(); g.arc(x, y, 16, 0, Math.PI * 2); g.fill();
-      // hash marks
-      glowLine(red, 5, 0, () => {
-        for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
-          g.moveTo(x + sx * 30, y + sy * 118); g.lineTo(x + sx * 30, y + sy * 145);
-        }
-      });
-    }
-    for (const x of [W * 0.39, W * 0.61]) for (const y of [H * 0.27, H * 0.73]) {
-      g.fillStyle = red;
-      g.beginPath(); g.arc(x, y, 12, 0, Math.PI * 2); g.fill();
-    }
     // goal creases (team coloured half discs)
     TEAMS.forEach((team, i) => {
-      const x = i === 0 ? W * 0.06 : W * 0.94, dir = i === 0 ? 1 : -1;
+      const x = i === 0 ? BORDER : W - BORDER, dir = i === 0 ? 1 : -1;
       g.save();
-      g.fillStyle = `rgba(${team.rgb},0.18)`;
+      g.fillStyle = `rgba(${team.rgb},0.22)`;
       g.beginPath();
       g.arc(x, H / 2, this.mouth * 0.5, -Math.PI / 2, Math.PI / 2, dir < 0);
       g.fill();
       g.restore();
-      glowLine(`rgba(${team.rgb},0.9)`, 6, 14, () => g.arc(x, H / 2, this.mouth * 0.5, -Math.PI / 2, Math.PI / 2, dir < 0));
+      glowLine(`rgba(${team.rgb},0.95)`, 7, 16, () => g.arc(x, H / 2, this.mouth * 0.5, -Math.PI / 2, Math.PI / 2, dir < 0));
     });
-    // centre-ice snowflake logo
+    // boards: dark outside the rink, then a glowing rail
     g.save();
-    g.translate(W / 2, H / 2);
-    g.strokeStyle = 'rgba(200,235,255,0.35)';
-    g.lineWidth = 8;
-    g.lineCap = 'round';
-    for (let k = 0; k < 6; k++) {
-      g.rotate(Math.PI / 3);
-      g.beginPath();
-      g.moveTo(0, 0); g.lineTo(0, -110);
-      g.moveTo(0, -60); g.lineTo(-26, -86); g.moveTo(0, -60); g.lineTo(26, -86);
-      g.stroke();
-    }
-    g.restore();
-    // boards: a rounded glowing border with snow banks outside
-    g.save();
-    g.fillStyle = '#b9cfe6';
+    g.fillStyle = 'rgba(4,10,20,0.55)';
     g.beginPath();
     g.rect(0, 0, W, H);
     rr(g, BORDER, BORDER, W - BORDER * 2, H - BORDER * 2, 120);
@@ -162,7 +91,10 @@ export default class HockeyScene {
     g.restore();
     g.save();
     rr(g, BORDER, BORDER, W - BORDER * 2, H - BORDER * 2, 120);
-    g.strokeStyle = 'rgba(170,220,255,1)';
+    g.strokeStyle = 'rgba(0,0,0,0.55)';
+    g.lineWidth = 16;
+    g.stroke();
+    g.strokeStyle = 'rgba(190,230,255,1)';
     g.lineWidth = 6;
     g.shadowColor = '#9fd8ff';
     g.shadowBlur = 30;
@@ -218,7 +150,6 @@ export default class HockeyScene {
     this._updatePaddles(dt, field);
     this.fx.update(dt);
     this.confetti.update(dt);
-    this.snow.update(dt, this.time);
     const tapped = this.tap.update(dt, field);
 
     if (this.state === 'play') this._physics(dt);
@@ -232,7 +163,7 @@ export default class HockeyScene {
       }
     } else if (this.state === 'won') {
       if (this.stateT < 6 && Math.random() < dt * 2.5) this.confetti.burst(rand(0.1, 0.9) * this.W, rand(0.15, 0.85) * this.H, 40, 600);
-      if (this.stateT > 2.5 && tapped) this.reset();
+      if (this.stateT > 2.5 && tapped) { this.reset(); sfx.play('whoosh', { vol: 0.5 }); }
     }
     this.appear = Math.min(1, this.appear + dt * 2);
     if (this.flash) this.flash.t += dt;
@@ -267,6 +198,8 @@ export default class HockeyScene {
             if (hit > 250) {
               this.fx.burst(p.x - nx * PUCK_R, p.y - ny * PUCK_R, { count: Math.min(30, hit / 50), color: '200,240,255', speed: hit * 0.35, life: 0.5, size: 22 });
               if (hit > 900) this.fx.ring(p.x, p.y, { radius: 110, life: 0.4, width: 6 });
+              sfx.play('clink', { x: p.x / this.W, vol: Math.min(0.9, hit / 1400), pitch: 0.55 + Math.random() * 0.15 });
+              if (hit > 600) this.app.backdrop?.splash(p.x / this.W, p.y / this.H, Math.min(1, hit / 1500), 0.6);
             }
           }
         }
@@ -326,6 +259,7 @@ export default class HockeyScene {
 
   _sparkle(x, y, speed) {
     if (speed < 120) return;
+    sfx.play('ice', { x: x / this.W, vol: Math.min(0.6, speed / 2000), pitch: 1.2 });
     this.fx.burst(x, y, { count: Math.min(26, 4 + speed / 60), color: '210,240,255', speed: 120 + speed * 0.25, life: 0.6, size: 20 });
   }
 
@@ -342,10 +276,15 @@ export default class HockeyScene {
     this.fx.ring(gx, H / 2, { radius: 600, color: rgb, life: 1.1, width: 18 });
     this.fx.ring(gx, H / 2, { radius: 380, color: '255,255,255', life: 0.8, width: 10 });
     this.confetti.burst(gx, H / 2, 120, 1100);
+    this.app.backdrop?.splash(gx / W, 0.5, 2, 4);
+    sfx.play('horn', { x: gx / W });
+    sfx.play('cheer', { x: gx / W, vol: 0.7 });
     if (this.score[team] >= WIN) {
       this.state = 'won';
       this.winner = team;
       this.confetti.burst(W / 2, H / 2, 300, 1300);
+      this.app.backdrop?.splash(0.5, 0.5, 2, 5);
+      sfx.play('win');
     }
   }
 
@@ -369,7 +308,6 @@ export default class HockeyScene {
       ctx.restore();
     }
 
-    this.snow.render(ctx, 0.5);
     this._drawPaddles(ctx);
     if (this.state === 'play' || (this.state === 'goal' && this.stateT < 0.25)) this._drawPuck(ctx);
     this.fx.render(ctx);
@@ -430,36 +368,74 @@ export default class HockeyScene {
     TEAMS.forEach((team, i) => {
       const x = W / 2 + (i === 0 ? -150 : 150);
       const bump = this.flash && this.flash.team === i ? Math.max(0, 1 - this.flash.t) : 0;
+      for (const sy of [-1, 1]) shade(ctx, x, H / 2 + sy * H * 0.36, 230, 200, 0.6);
       ctx.save();
-      ctx.globalAlpha = 0.85;
+      ctx.globalAlpha = 0.95;
       textBothSides(ctx, String(this.score[i]), x, H / 2, H * 0.36, { font: font(130 + bump * 60), color: team.hex, glow: team.hex });
       ctx.restore();
     });
-    textBothSides(ctx, `FIRST TO ${WIN}`, W / 2, H / 2, H * 0.36, { font: font(26, 700), color: 'rgba(220,240,255,0.7)' });
+    textBothSides(ctx, `FIRST TO ${WIN}`, W / 2, H / 2, H * 0.36, { font: font(26, 700), color: 'rgba(225,242,255,0.9)', glow: 'rgba(0,0,0,0.9)' });
   }
 
+  // Air-hockey mallets from above: soft shadow on the ice, glossy team-coloured plastic rim,
+  // a recessed dish and a domed handle knob catching the arena lights.
   _drawPaddles(ctx) {
     ctx.save();
     for (const pd of this.paddles) {
       const team = TEAMS[pd.x < this.W / 2 ? 0 : 1];
       const sp = Math.hypot(pd.vx, pd.vy);
+      const R = PADDLE_R, x = pd.x, y = pd.y;
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = pd.touch ? 0.55 : 0.3;
-      const g = PADDLE_R * 3 + Math.min(80, sp * 0.04);
-      ctx.drawImage(glowSprite(team.rgb, 128), pd.x - g / 2, pd.y - g / 2, g, g);
+      ctx.globalAlpha = pd.touch ? 0.45 : 0.25;
+      const g = R * 3 + Math.min(80, sp * 0.04);
+      ctx.drawImage(glowSprite(team.rgb, 128), x - g / 2, y - g / 2, g, g);
       ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = pd.touch ? 1 : 0.7;
-      ctx.fillStyle = `rgba(${team.rgb},0.28)`;
+      ctx.globalAlpha = pd.touch ? 1 : 0.6;
+      // shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.beginPath();
-      ctx.arc(pd.x, pd.y, PADDLE_R, 0, Math.PI * 2);
+      ctx.arc(x + 10, y + 14, R * 1.02, 0, Math.PI * 2);
       ctx.fill();
-      ctx.lineWidth = 9;
-      ctx.strokeStyle = team.hex;
-      ctx.stroke();
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      // outer rim
+      const rim = ctx.createRadialGradient(x - R * 0.4, y - R * 0.45, R * 0.1, x, y, R);
+      rim.addColorStop(0, '#ffffff');
+      rim.addColorStop(0.25, team.hex);
+      rim.addColorStop(0.85, team.hex);
+      rim.addColorStop(1, `rgba(${team.rgb.split(',').map((v) => Math.round(v * 0.35)).join(',')},1)`);
+      ctx.fillStyle = rim;
       ctx.beginPath();
-      ctx.arc(pd.x, pd.y, PADDLE_R * 0.42, 0, Math.PI * 2);
+      ctx.arc(x, y, R, 0, Math.PI * 2);
+      ctx.fill();
+      // recessed dish (darker, lit from the opposite side)
+      const dish = ctx.createRadialGradient(x + R * 0.25, y + R * 0.3, R * 0.05, x, y, R * 0.72);
+      dish.addColorStop(0, team.hex);
+      dish.addColorStop(1, `rgba(${team.rgb.split(',').map((v) => Math.round(v * 0.45)).join(',')},1)`);
+      ctx.fillStyle = dish;
+      ctx.beginPath();
+      ctx.arc(x, y, R * 0.72, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      // handle knob
+      ctx.fillStyle = 'rgba(0,0,0,0.4)';
+      ctx.beginPath();
+      ctx.arc(x + 6, y + 8, R * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      const knob = ctx.createRadialGradient(x - R * 0.15, y - R * 0.18, R * 0.03, x, y, R * 0.4);
+      knob.addColorStop(0, '#ffffff');
+      knob.addColorStop(0.35, team.hex);
+      knob.addColorStop(1, `rgba(${team.rgb.split(',').map((v) => Math.round(v * 0.4)).join(',')},1)`);
+      ctx.fillStyle = knob;
+      ctx.beginPath();
+      ctx.arc(x, y, R * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+      // rim specular
+      ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(x, y, R * 0.88, Math.PI * 1.05, Math.PI * 1.45);
       ctx.stroke();
     }
     ctx.restore();
@@ -488,26 +464,55 @@ export default class HockeyScene {
     ctx.translate(p.x, p.y);
     ctx.scale(s, s);
     p.rot = (p.rot || 0) + p.spin * 0.016;
-    ctx.rotate(p.rot);
-    ctx.fillStyle = '#0b1830';
+    // shadow on the ice (unrotated offset)
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.beginPath();
+    ctx.arc(6, 9, PUCK_R * 1.04, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // vulcanised rubber: near-black with a cool rim light so it reads on the dim ice
+    const body = ctx.createRadialGradient(-PUCK_R * 0.35, -PUCK_R * 0.4, PUCK_R * 0.1, 0, 0, PUCK_R);
+    body.addColorStop(0, '#3a4250');
+    body.addColorStop(0.6, '#15181e');
+    body.addColorStop(1, '#050608');
+    ctx.fillStyle = body;
     ctx.beginPath();
     ctx.arc(0, 0, PUCK_R, 0, Math.PI * 2);
     ctx.fill();
-    ctx.lineWidth = 7;
+    ctx.lineWidth = 4;
     ctx.strokeStyle = '#bff0ff';
     ctx.shadowColor = '#6fd6ff';
-    ctx.shadowBlur = 20;
+    ctx.shadowBlur = 16;
     ctx.stroke();
     ctx.shadowBlur = 0;
-    ctx.fillStyle = '#e8fbff';
+    // spinning bits: knurled edge ticks and a frosty snowflake logo (rotate with the puck)
+    ctx.rotate(p.rot);
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(0, 0, PUCK_R * 0.45, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#6fd6ff';
-    ctx.lineWidth = 4;
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * Math.PI * 2;
+      ctx.moveTo(Math.cos(a) * PUCK_R * 0.8, Math.sin(a) * PUCK_R * 0.8);
+      ctx.lineTo(Math.cos(a) * PUCK_R * 0.94, Math.sin(a) * PUCK_R * 0.94);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(200,240,255,0.85)';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(-PUCK_R * 0.7, 0); ctx.lineTo(-PUCK_R * 0.5, 0);
-    ctx.moveTo(PUCK_R * 0.5, 0); ctx.lineTo(PUCK_R * 0.7, 0);
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2;
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * PUCK_R * 0.5, Math.sin(a) * PUCK_R * 0.5);
+    }
+    ctx.stroke();
+    ctx.rotate(-p.rot);
+    // specular crescent (fixed to the light)
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, PUCK_R * 0.82, Math.PI * 1.05, Math.PI * 1.5);
     ctx.stroke();
     ctx.restore();
   }
