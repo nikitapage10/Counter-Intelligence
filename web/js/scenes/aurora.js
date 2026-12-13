@@ -19,6 +19,7 @@ const FIREWORK = ['255,90,90', '120,255,170', '255,220,110', '140,190,255', '230
 
 export default class AuroraScene {
   static id = 'aurora';
+  static cupArt = true;
   static title = 'Northern Lights';
   static kind = 'ambient';
   static backdrop = { image: 'bg-aurora.jpg', fx: 'ripple', refract: 0.7, snow: 0.2, veil: 0.12, atmos: [0.02, 0.04, 0.07], edgeFrost: 0.3 };

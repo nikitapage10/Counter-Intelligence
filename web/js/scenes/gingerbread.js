@@ -25,6 +25,7 @@ const IDLE_CLEAN = 120; // seconds without touches before decorations slowly cle
 
 export default class GingerbreadScene {
   static id = 'gingerbread';
+  static cupArt = true;
   static title = 'Gingerbread Bakery';
   static kind = 'ambient';
   static backdrop = { image: 'bg-bakery.jpg', fx: 'still', snow: 0, veil: 0.22, atmos: [0.22, 0.13, 0.06], dim: 0.85, vignette: 0.6 };

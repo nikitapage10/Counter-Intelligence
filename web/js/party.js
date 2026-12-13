@@ -1,0 +1,573 @@
+// Party features that keep the night running by itself:
+// - Autopilot: rotates ambient scenes every few minutes, never while people are touching or playing a game.
+// - Transitions between scenes (dissolve, frost wipe, blizzard, random).
+// - Border styles around the table (edge glow, string lights, frost frame, gold frame, neon).
+// - Welcome screen ("Happy Holidays / from Nikita") made of twinkling lights; touch to start.
+// - Cup buddies: little characters that keep cups company in ambient scenes that don't use cups.
+// - Speed check: runs every scene, measures fps, and switches slow ones to a lighter mode.
+// - Watchdog: a scene that keeps running slowly is made lighter automatically; a scene that throws
+//   errors is skipped; Calm mode (P) drops everything to a quiet scene in one press.
+
+import { sfx } from './sfx.js';
+import { glowSprite, rand, textBothSides, loadImage, groove } from './fx.js';
+
+export const TRANSITIONS = { dissolve: 'Dissolve', frost: 'Frost wipe', blizzard: 'Blizzard', random: 'Random', off: 'Cut' };
+export const BORDERS = { off: 'No border', glow: 'Edge glow', lights: 'String lights', frost: 'Frost', gold: 'Gold frame', neon: 'Neon' };
+const TRANS_TIME = 1.3;
+const BULBS = ['255,70,70', '80,230,120', '255,205,80', '90,160,255', '255,255,255'];
+
+export class Party {
+  constructor(app) {
+    this.app = app;
+    this.W = app.W;
+    this.H = app.H;
+    this.idle = 0;          // seconds since anyone touched the table
+    this.sceneTime = 0;
+    this.trans = null;      // { snap, t, style, flakes }
+    this.welcome = null;    // { t, out, dots }
+    this.buddies = new Map();
+    this.slowFor = 0;
+    this.errors = [];
+    this.bench = null;
+    this.time = 0;
+    const c = app.config;
+    if (c.welcomeOn !== false) this.showWelcome();
+    app.events.on('cupRemoved', (e) => { const b = this.buddies.get(e.id); if (b) b.gone = 0.001; });
+  }
+
+  get cfg() { return this.app.config; }
+
+  // ---------------------------------------------------------------- per frame
+  update(dt, field) {
+    this.time += dt;
+    this.sceneTime += dt;
+    const touching = field.touches.length > 0;
+    this.idle = touching ? 0 : this.idle + dt;
+    if (this.welcome) this.updateWelcome(dt, field);
+    if (this.trans && (this.trans.t += dt) > TRANS_TIME) this.trans = null;
+    this.updateAutopilot();
+    this.updateWatchdog(dt);
+    this.updateBench(dt);
+    this.updateBuddies(dt);
+  }
+
+  // ---------------------------------------------------------------- autopilot
+  updateAutopilot() {
+    const app = this.app, c = this.cfg;
+    if (!c.autopilot || this.bench || this.welcome || app.tableui.open || (app.calib && app.calib.open)) return;
+    const kind = app.scene.constructor.kind || 'ambient';
+    const every = (c.autopilotMin || 4) * 60;
+    if (kind === 'ambient' && this.sceneTime > every && this.idle > 20) this.nextAmbient();
+    // a game nobody has touched for 10 minutes goes back to the ambient rotation
+    if (kind === 'game' && this.idle > 600 && this.sceneTime > 600) this.nextAmbient();
+  }
+
+  nextAmbient() {
+    const app = this.app, list = app.sceneList, perf = this.cfg.perf || {};
+    const ok = list.map((S, i) => i).filter((i) => (list[i].kind || 'ambient') === 'ambient' && !(perf[list[i].id] < 24));
+    if (!ok.length) return;
+    const cur = ok.indexOf(app.sceneIndex);
+    app.setScene(ok[(cur + 1) % ok.length]);
+  }
+
+  onSceneStart() {
+    this.sceneTime = 0;
+    this.slowFor = 0;
+    this.buddies.clear();
+  }
+
+  // ---------------------------------------------------------------- transitions
+  // Called by the app right after the old scene has been drawn (so both canvases hold its last frame).
+  capture() {
+    const c = this.cfg.transition || 'random';
+    if (c === 'off') return;
+    const style = c === 'random' ? ['dissolve', 'frost', 'blizzard'][Math.floor(Math.random() * 3)] : c;
+    const snap = this._snap || (this._snap = document.createElement('canvas'));
+    snap.width = this.W; snap.height = this.H;
+    const g = snap.getContext('2d');
+    g.clearRect(0, 0, this.W, this.H);
+    try { if (this.app.backdrop.active) g.drawImage(this.app.backdrop.canvas, 0, 0, this.W, this.H); } catch (e) { /* ignore */ }
+    g.drawImage(this.app.canvas, 0, 0);
+    const flakes = style === 'blizzard' ? Array.from({ length: 260 }, () => ({ x: rand(-200, this.W), y: rand(0, this.H), v: rand(900, 2000), r: rand(2, 7), d: rand(-0.3, 0.3) })) : null;
+    this.trans = { snap, t: 0, style, flakes, seed: Math.random() * 10 };
+  }
+
+  renderTransition(ctx) {
+    const tr = this.trans;
+    if (!tr) return;
+    const k = Math.min(1, tr.t / TRANS_TIME), { W, H } = this;
+    ctx.save();
+    if (tr.style === 'dissolve') {
+      ctx.globalAlpha = 1 - k * k * (3 - 2 * k);
+      ctx.drawImage(tr.snap, 0, 0);
+    } else if (tr.style === 'frost') {
+      // the old scene frosts over from the rim inward... then the new one is revealed from the centre out
+      const tmp = this._tmp || (this._tmp = document.createElement('canvas'));
+      tmp.width = W; tmp.height = H;
+      const g = tmp.getContext('2d');
+      g.drawImage(tr.snap, 0, 0);
+      const R = Math.hypot(W, H) / 2, r = k * R * 1.15;
+      g.globalCompositeOperation = 'destination-out';
+      const grad = g.createRadialGradient(W / 2, H / 2, Math.max(0, r - 140), W / 2, H / 2, r + 1);
+      grad.addColorStop(0, 'rgba(0,0,0,1)');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = grad;
+      g.beginPath(); g.arc(W / 2, H / 2, r + 1, 0, 6.283); g.fill();
+      ctx.drawImage(tmp, 0, 0);
+      // frosty crystal ring at the edge of the reveal
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = `rgba(220,240,255,${0.55 * (1 - k)})`;
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 90; i++) {
+        const a = (i / 90) * 6.283 + tr.seed, rr = r - 70 + ((i * 37) % 60);
+        const x = W / 2 + Math.cos(a) * rr, y = H / 2 + Math.sin(a) * rr, l = 18 + ((i * 13) % 26);
+        ctx.beginPath();
+        ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a + 0.6) * l, y + Math.sin(a + 0.6) * l);
+        ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a - 0.6) * l, y + Math.sin(a - 0.6) * l);
+        ctx.stroke();
+      }
+    } else if (tr.style === 'blizzard') {
+      ctx.globalAlpha = k < 0.5 ? 1 : 1 - (k - 0.5) * 2;
+      ctx.drawImage(tr.snap, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = `rgba(235,244,255,${Math.sin(k * Math.PI) * 0.55})`;
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      const dt = this.app._dt || 0.016;
+      for (const f of tr.flakes) {
+        f.x += f.v * dt; f.y += f.v * f.d * dt;
+        if (f.x > W + 50) { f.x = -50; f.y = rand(0, H); }
+        ctx.globalAlpha = Math.sin(k * Math.PI);
+        ctx.fillRect(f.x, f.y, f.r * 4, f.r);
+      }
+    }
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------- borders
+  renderBorder(ctx) {
+    const style = this.cfg.border || 'off';
+    if (style === 'off') return;
+    const { W, H } = this, t = this.time, beat = groove.on ? groove.bass : 0;
+    ctx.save();
+    if (style === 'glow') {
+      const a = this.app.backdrop.spec && this.app.backdrop.spec.atmos || [0.55, 0.66, 0.8], m = Math.max(...a, 0.01);
+      const col = a.map((v) => Math.round((v / m) * 235)).join(',');
+      const d = 70 + beat * 40, al = 0.32 + 0.08 * Math.sin(t * 1.3) + beat * 0.25;
+      ctx.globalCompositeOperation = 'lighter';
+      for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, 0, d, 0, 0, W, d], [0, H, 0, H - d, 0, H - d, W, d], [0, 0, d, 0, 0, 0, d, H], [W, 0, W - d, 0, W - d, 0, d, H]]) {
+        const g = ctx.createLinearGradient(x0, y0, x1, y1);
+        g.addColorStop(0, `rgba(${col},${al})`);
+        g.addColorStop(1, `rgba(${col},0)`);
+        ctx.fillStyle = g;
+        ctx.fillRect(rx, ry, rw, rh);
+      }
+      ctx.strokeStyle = `rgba(${col},${0.6 + beat * 0.4})`;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(10, 10, W - 20, H - 20);
+    } else if (style === 'lights') {
+      this.renderLights(ctx, t, beat);
+    } else if (style === 'frost') {
+      ctx.drawImage(this.frostFrame(), 0, 0);
+    } else if (style === 'gold') {
+      ctx.drawImage(this.goldFrame(), 0, 0);
+      // a slow sheen running around the frame
+      const per = 2 * (W + H), p = ((t * 260) % per);
+      let x, y;
+      if (p < W) { x = p; y = 22; } else if (p < W + H) { x = W - 22; y = p - W; } else if (p < 2 * W + H) { x = W - (p - W - H); y = H - 22; } else { x = 22; y = H - (p - 2 * W - H); }
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(glowSprite('255,230,160', 96), x - 70, y - 70, 140, 140);
+    } else if (style === 'neon') {
+      const cols = ['255,60,200', '60,220,255'];
+      const flick = Math.random() < 0.01 ? 0.5 : 1;
+      ctx.globalCompositeOperation = 'lighter';
+      cols.forEach((c, i) => {
+        const inset = 18 + i * 16;
+        for (const [w, a] of [[22, 0.08], [10, 0.25], [3, 0.95]]) {
+          ctx.strokeStyle = `rgba(${c},${a * flick * (0.85 + beat * 0.4)})`;
+          ctx.lineWidth = w;
+          ctx.beginPath(); ctx.roundRect(inset, inset, W - inset * 2, H - inset * 2, 40); ctx.stroke();
+        }
+      });
+    }
+    ctx.restore();
+  }
+
+  renderLights(ctx, t, beat) {
+    const { W, H } = this, inset = 16, step = 46, per = 2 * (W + H - 4 * inset);
+    ctx.strokeStyle = 'rgba(20,30,20,0.9)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    // the wire sags a little between bulbs
+    const pts = [];
+    for (let d = 0; d < per; d += step) pts.push(this.perim(d, inset));
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+    ctx.stroke();
+    ctx.globalCompositeOperation = 'lighter';
+    const chase = groove.on ? groove.count : Math.floor(t * 2);
+    pts.forEach(([x, y], i) => {
+      const c = BULBS[i % BULBS.length];
+      const tw = 0.6 + 0.4 * Math.sin(t * 3 + i * 1.7);
+      const on = groove.on ? ((i + chase) % 3 === 0 ? 1 : 0.35) + beat * 0.5 : tw;
+      const s = 34 + on * 26;
+      ctx.globalAlpha = Math.min(1, on);
+      ctx.drawImage(glowSprite(c, 64), x - s / 2, y - s / 2, s, s);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = `rgba(${c},1)`;
+      ctx.beginPath(); ctx.ellipse(x, y, 5, 7, 0, 0, 6.283); ctx.fill();
+    });
+  }
+
+  perim(d, inset) {
+    const { W, H } = this, w = W - 2 * inset, h = H - 2 * inset;
+    d %= 2 * (w + h);
+    if (d < w) return [inset + d, inset];
+    if ((d -= w) < h) return [W - inset, inset + d];
+    if ((d -= h) < w) return [W - inset - d, H - inset];
+    d -= w;
+    return [inset, H - inset - d];
+  }
+
+  frostFrame() {
+    if (this._frost) return this._frost;
+    const { W, H } = this, c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, 0, 90, 0, 0, W, 90], [0, H, 0, H - 90, 0, H - 90, W, 90], [0, 0, 90, 0, 0, 0, 90, H], [W, 0, W - 90, 0, W - 90, 0, 90, H]]) {
+      const gr = g.createLinearGradient(x0, y0, x1, y1);
+      gr.addColorStop(0, 'rgba(235,245,255,0.75)');
+      gr.addColorStop(1, 'rgba(235,245,255,0)');
+      g.fillStyle = gr;
+      g.fillRect(rx, ry, rw, rh);
+    }
+    // ice crystals growing in from the edges
+    g.strokeStyle = 'rgba(255,255,255,0.7)';
+    g.lineWidth = 1.5;
+    const branch = (x, y, a, len, depth) => {
+      if (depth <= 0 || len < 4) return;
+      const x2 = x + Math.cos(a) * len, y2 = y + Math.sin(a) * len;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x2, y2); g.stroke();
+      branch(x2, y2, a + rand(0.4, 0.9), len * 0.6, depth - 1);
+      branch(x2, y2, a - rand(0.4, 0.9), len * 0.6, depth - 1);
+      branch(x2, y2, a + rand(-0.2, 0.2), len * 0.7, depth - 1);
+    };
+    for (let i = 0; i < 70; i++) {
+      const side = i % 4, u = Math.random();
+      const [x, y, a] = side === 0 ? [u * W, 0, Math.PI / 2] : side === 1 ? [W, u * H, Math.PI] : side === 2 ? [u * W, H, -Math.PI / 2] : [0, u * H, 0];
+      branch(x, y, a + rand(-0.5, 0.5), rand(25, 55), 4);
+    }
+    return (this._frost = c);
+  }
+
+  goldFrame() {
+    if (this._gold) return this._gold;
+    const { W, H } = this, c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const gold = (x0, y0, x1, y1) => {
+      const gr = g.createLinearGradient(x0, y0, x1, y1);
+      gr.addColorStop(0, '#8a6a1f'); gr.addColorStop(0.3, '#f7dc8a'); gr.addColorStop(0.5, '#c9a243');
+      gr.addColorStop(0.7, '#fff0b8'); gr.addColorStop(1, '#8a6a1f');
+      return gr;
+    };
+    g.fillStyle = 'rgba(0,0,0,0.35)';
+    g.fillRect(0, 0, W, 12); g.fillRect(0, H - 12, W, 12); g.fillRect(0, 0, 12, H); g.fillRect(W - 12, 0, 12, H);
+    for (const [inset, w] of [[14, 6], [30, 2]]) {
+      g.strokeStyle = gold(0, 0, W, H);
+      g.lineWidth = w;
+      g.strokeRect(inset, inset, W - inset * 2, H - inset * 2);
+    }
+    // corner flourishes
+    for (const [cx, cy, sx, sy] of [[0, 0, 1, 1], [W, 0, -1, 1], [W, H, -1, -1], [0, H, 1, -1]]) {
+      g.save();
+      g.translate(cx, cy); g.scale(sx, sy);
+      g.strokeStyle = gold(0, 0, 120, 120);
+      g.fillStyle = gold(0, 0, 120, 120);
+      g.lineWidth = 4;
+      g.beginPath(); g.arc(30, 30, 16, 0, 6.283); g.stroke();
+      g.beginPath(); g.arc(30, 30, 6, 0, 6.283); g.fill();
+      for (const [a, b] of [[1, 0], [0, 1]]) {
+        g.beginPath();
+        g.moveTo(30 + a * 16, 30 + b * 16);
+        g.bezierCurveTo(30 + a * 60, 30 + b * 60 - a * 30 + b * 0, 30 + a * 90 + b * 20, 30 + b * 90 + a * 20, 30 + a * 120 + b * 6, 30 + b * 120 + a * 6);
+        g.stroke();
+      }
+      g.restore();
+    }
+    return (this._gold = c);
+  }
+
+  // ---------------------------------------------------------------- welcome
+  showWelcome() {
+    const c = this.cfg, text = c.welcomeText || 'HAPPY HOLIDAYS', from = c.welcomeFrom || 'FROM NIKITA';
+    this.welcome = { t: 0, out: 0, hold: 0, text, from, dots: this.sampleText(text), snow: [], sparks: [] };
+  }
+
+  hideWelcome() {
+    const w = this.welcome;
+    if (!w || w.out) return;
+    w.out = 0.001;
+    sfx.play('sparkle');
+    sfx.play('whoosh', { vol: 0.6 });
+    // a burst of sparks from the letters
+    w.sparks = Array.from({ length: 260 }, () => {
+      const d = w.dots[(Math.random() * w.dots.length) | 0], a = Math.random() * 6.283, v = rand(150, 750);
+      return { x: d.x, y: d.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, c: d.c };
+    });
+    this.app.backdrop.splash(0.5, 0.5, 2.5, 3);
+  }
+
+  // Points of light that spell the text, twice: one copy facing each long side.
+  // They are drawn once into three layers that twinkle out of step, so a frame costs three image draws.
+  sampleText(text) {
+    const { W, H } = this, c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    let fs = 150;
+    const font = (n) => `900 ${n}px Georgia, "Times New Roman", serif`;
+    g.font = font(fs);
+    while (fs > 60 && g.measureText(text).width > W - 260) g.font = font(--fs);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#fff';
+    g.fillText(text, W / 2, H / 2 + 175);
+    g.save(); g.translate(W / 2, H / 2 - 175); g.rotate(Math.PI); g.fillText(text, 0, 0); g.restore();
+    const data = g.getImageData(0, 0, W, H).data, dots = [], step = 7;
+    for (let y = 0; y < H; y += step) for (let x = 0; x < W; x += step) {
+      if (data[(y * W + x) * 4 + 3] > 140) dots.push({ x, y, c: Math.random() < 0.2 ? '255,90,90' : Math.random() < 0.25 ? '120,255,160' : '255,220,140' });
+    }
+    this._welcomeLayers = [0, 1, 2].map((k) => {
+      const L = document.createElement('canvas');
+      L.width = W; L.height = H;
+      const lg = L.getContext('2d');
+      lg.globalCompositeOperation = 'lighter';
+      dots.forEach((d, i) => {
+        if (i % 3 !== k) return;
+        lg.drawImage(glowSprite(d.c, 32), d.x - 8, d.y - 8, 16, 16);
+        lg.fillStyle = `rgba(${d.c},1)`;
+        lg.beginPath(); lg.arc(d.x, d.y, 2.3, 0, 6.283); lg.fill();
+      });
+      return L;
+    });
+    return dots;
+  }
+
+  updateWelcome(dt, field) {
+    const w = this.welcome;
+    w.t += dt;
+    if (w.out) {
+      for (const s of w.sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.vx *= 0.97; s.vy *= 0.97; }
+      if ((w.out += dt) > 1.4) this.welcome = null;
+      return;
+    }
+    w.hold = field.touches.length ? w.hold + dt : 0;
+    if (w.hold > 0.25 && w.t > 0.8) this.hideWelcome();
+    if (Math.random() < 0.6) w.snow.push({ x: rand(0, this.W), y: -10, v: rand(40, 110), r: rand(1.5, 4), s: rand(0, 6) });
+    for (const f of w.snow) { f.y += f.v * dt; f.x += Math.sin(this.time + f.s) * 15 * dt; }
+    w.snow = w.snow.filter((f) => f.y < this.H + 10);
+  }
+
+  renderWelcome(ctx) {
+    const w = this.welcome;
+    if (!w) return;
+    const { W, H } = this, out = w.out, k = out ? Math.min(1, out / 1.4) : 0;
+    const a = out ? 1 - k : Math.min(1, w.t / 1.0);
+    ctx.save();
+    ctx.globalAlpha = a * 0.88;
+    ctx.fillStyle = '#04070f';
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    for (const f of w.snow) { ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.283); ctx.fill(); }
+    ctx.globalCompositeOperation = 'lighter';
+    // lights switch on from left to right, then twinkle in three groups; on exit they zoom and fade
+    const reveal = out ? W : Math.min(1, w.t / 1.4) * W;
+    const z = 1 + k * 0.25, beat = groove.on ? groove.bass * 0.5 : 0;
+    this._welcomeLayers.forEach((L, i) => {
+      ctx.globalAlpha = a * Math.min(1, 0.6 + 0.4 * Math.sin(this.time * 2.4 + i * 2.1) + beat);
+      if (reveal < 2) return;
+      const sw = reveal;
+      ctx.drawImage(L, 0, 0, sw, H, W / 2 - (W / 2) * z, H / 2 - (H / 2) * z, sw * z, H * z);
+    });
+    if (out) {
+      ctx.globalAlpha = 1 - k;
+      for (const s of w.sparks) ctx.drawImage(glowSprite(s.c, 32), s.x - 7, s.y - 7, 14, 14);
+    }
+    ctx.globalAlpha = a;
+    ctx.globalCompositeOperation = 'source-over';
+    textBothSides(ctx, w.from.toUpperCase(), W / 2, H / 2, 70, { font: 'italic 700 46px Georgia, serif', color: '#ffe6a8', glow: 'rgba(255,200,90,0.9)' });
+    ctx.globalAlpha = a * (0.55 + 0.45 * Math.sin(this.time * 3));
+    textBothSides(ctx, 'touch anywhere to start', W / 2, H / 2, 330, { font: '600 26px system-ui, sans-serif', color: 'rgba(230,240,255,0.9)' });
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------- cup buddies
+  // In ambient scenes that don't draw anything for cups (no static cupArt), each cup gets a little
+  // friend that sits beside it, bops to the music, and waves goodbye when the cup is picked up.
+  updateBuddies(dt) {
+    const S = this.app.scene.constructor;
+    if (S.cupArt || (S.kind || 'ambient') !== 'ambient' || this.cfg.cupBuddies === false) { this.buddies.clear(); return; }
+    for (const c of this.app.cups.cups) {
+      if (!this.buddies.has(c.id)) {
+        const sprites = ['snowman.png', 'penguin.png', 'penguin-chick.png'];
+        this.buddies.set(c.id, { id: c.id, img: loadImage(sprites[c.id % sprites.length]), x: c.x, y: c.y, t: 0, gone: 0, side: c.y < 0.5 ? -1 : 1 });
+        sfx.play('pop', { x: c.x, vol: 0.3, pitch: 1.4 });
+      }
+    }
+    for (const [id, b] of this.buddies) {
+      b.t += dt;
+      const c = this.app.cups.cups.find((q) => q.id === id);
+      if (c) { b.x = c.x; b.y = c.y; }
+      if (b.gone && (b.gone += dt) > 1.2) this.buddies.delete(id);
+    }
+  }
+
+  renderBuddies(ctx) {
+    for (const b of this.buddies.values()) {
+      if (!b.img.ready) continue;
+      const x = b.x * this.W + 78, y = b.y * this.H, k = Math.min(1, b.t * 4);
+      const hop = groove.on ? groove.bass * 14 : Math.abs(Math.sin(b.t * 2.2)) * 4;
+      const leave = b.gone ? b.gone / 1.2 : 0;
+      const s = 80 * k * (1 + leave * 0.6);
+      ctx.save();
+      ctx.globalAlpha = 1 - leave;
+      ctx.translate(x, y - hop * (b.side > 0 ? 1 : -1) - leave * 60 * b.side);
+      ctx.rotate(b.side > 0 ? 0 : Math.PI); // feet toward the nearest long side
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.beginPath(); ctx.ellipse(4, 6 + hop, s * 0.35, s * 0.18, 0, 0, 6.283); ctx.fill();
+      ctx.drawImage(b.img, -s / 2, -s / 2, s, s);
+      if (b.gone) {
+        ctx.fillStyle = '#fff';
+        ctx.font = '900 34px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('bye!', 0, -s * 0.7);
+      }
+      ctx.restore();
+    }
+  }
+
+  // ---------------------------------------------------------------- watchdog + speed check
+  updateWatchdog(dt) {
+    const app = this.app;
+    if (this.bench || this.trans || this.sceneTime < 4 || document.hidden) return;
+    this.slowFor = app.fps < 32 ? this.slowFor + dt : Math.max(0, this.slowFor - dt * 2);
+    if (this.slowFor > 6 && !app.lite) {
+      const id = app.scene.constructor.id;
+      (this.cfg.lite ||= {})[id] = true;
+      app.saveConfig();
+      app.applyLite();
+      app.ui.toast('Running this scene lighter so it stays smooth');
+      this.slowFor = 0;
+    }
+  }
+
+  // A scene threw: remember it; three errors within 5 s skips to the next ambient scene.
+  sceneError(err) {
+    const now = this.time;
+    this.errors = this.errors.filter((t) => now - t < 5);
+    this.errors.push(now);
+    if (this.errors.length === 1) console.error('Scene error:', err);
+    if (this.errors.length >= 3) {
+      this.errors = [];
+      this.app.ui.toast(`${this.app.scene.constructor.title} hit a problem: moving on`);
+      this.nextAmbient();
+    }
+  }
+
+  startBench() {
+    const app = this.app;
+    this.bench = { i: 0, t: 0, frames: 0, sum: 0, results: {}, prev: app.sceneIndex, prevLite: { ...(this.cfg.lite || {}) } };
+    this.cfg.lite = {};
+    app._applyScene(0);
+  }
+
+  updateBench(dt) {
+    const b = this.bench;
+    if (!b || b.done) return;
+    const app = this.app;
+    b.t += dt;
+    if (b.t > 1.2) { b.frames++; b.sum += app._rawDt || dt; }
+    if (b.t > 4.2) {
+      const fps = b.frames / Math.max(0.001, b.sum);
+      b.results[app.sceneList[b.i].id] = Math.round(fps);
+      b.i++; b.t = 0; b.frames = 0; b.sum = 0;
+      if (b.i >= app.sceneList.length) return this.finishBench();
+      app._applyScene(b.i);
+    }
+  }
+
+  finishBench() {
+    const b = this.bench, app = this.app, lite = {};
+    for (const [id, fps] of Object.entries(b.results)) if (fps < 45) lite[id] = true;
+    this.cfg.perf = b.results;
+    this.cfg.lite = lite;
+    app.saveConfig();
+    b.done = true;
+    b.shownAt = this.time;
+    app._applyScene(b.prev);
+  }
+
+  renderBench(ctx) {
+    const b = this.bench;
+    if (!b) return;
+    const app = this.app, { W, H } = this;
+    ctx.save();
+    if (!b.done) {
+      ctx.fillStyle = 'rgba(6,10,20,0.85)';
+      ctx.beginPath(); ctx.roundRect(W / 2 - 330, H / 2 - 70, 660, 140, 30); ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = '800 34px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`Speed check ${b.i + 1} / ${app.sceneList.length}`, W / 2, H / 2 - 12);
+      ctx.font = '500 24px system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(220,230,255,0.8)';
+      ctx.fillText(app.sceneList[b.i] ? app.sceneList[b.i].title : '', W / 2, H / 2 + 30);
+      ctx.fillStyle = '#ffce54';
+      ctx.fillRect(W / 2 - 280, H / 2 + 50, 560 * ((b.i + b.t / 4.2) / app.sceneList.length), 6);
+    } else {
+      const res = Object.entries(b.results), slow = res.filter(([, f]) => f < 45);
+      ctx.fillStyle = 'rgba(6,10,20,0.92)';
+      ctx.beginPath(); ctx.roundRect(W / 2 - 520, 90, 1040, H - 180, 30); ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'left';
+      ctx.font = '800 36px system-ui, sans-serif';
+      ctx.fillText('Speed check results', W / 2 - 480, 150);
+      ctx.font = '500 22px system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(220,230,255,0.75)';
+      ctx.fillText(slow.length ? `${slow.length} scene${slow.length > 1 ? 's' : ''} below 45 fps now run in lite mode. Touch or press any key to close.` : 'Everything runs smoothly. Touch or press any key to close.', W / 2 - 480, 188);
+      res.forEach(([id, fps], i) => {
+        const S = app.sceneList.find((q) => q.id === id), col = i % 3, row = Math.floor(i / 3);
+        const x = W / 2 - 480 + col * 330, y = 236 + row * 46;
+        ctx.fillStyle = fps >= 50 ? '#7be08a' : fps >= 40 ? '#ffce54' : '#ff7a7a';
+        ctx.font = '800 22px system-ui, sans-serif';
+        ctx.fillText(`${fps}`, x, y);
+        ctx.fillStyle = '#e8eefc';
+        ctx.font = '500 22px system-ui, sans-serif';
+        ctx.fillText(S ? S.title : id, x + 56, y);
+      });
+    }
+    ctx.restore();
+  }
+
+  closeBench() { if (this.bench && this.bench.done) this.bench = null; }
+
+  // ---------------------------------------------------------------- calm mode
+  toggleCalm() {
+    const app = this.app;
+    if (this.calm) {
+      const c = this.calm;
+      this.calm = null;
+      if (c.music) app.setMusicSource(app.config.musicSource || 'mic');
+      app._applyScene(c.scene);
+      app.ui.toast('Calm mode off');
+      return;
+    }
+    this.calm = { scene: app.sceneIndex, music: !!app.config.musicMode };
+    if (app.config.musicMode) app.setMusicSource('off');
+    const i = app.sceneList.findIndex((S) => S.id === (app.config.calmScene || 'aurora'));
+    if (i >= 0) app._applyScene(i);
+    app.tableui.close();
+    app.ui.toast('Calm mode: press P again to go back');
+  }
+}

@@ -200,6 +200,15 @@ export class Backdrop {
 
   get active() { return !!this.spec; }
 
+  // Lite mode for slower laptops: draw the photo + effects at 60% resolution (CSS scales it back up).
+  setLite(on) {
+    if (!this.gl || this.lite === !!on) return;
+    this.lite = !!on;
+    const k = on ? 0.6 : 1;
+    this.canvas.width = Math.round(this.W * k);
+    this.canvas.height = Math.round(this.H * k);
+  }
+
   update(dt, field) {
     if (!this.spec) return;
     this.fade = Math.min(1, this.fade + dt / 0.8);
@@ -257,7 +266,7 @@ export class Backdrop {
     gl.uniform3fv(u('tint'), sp.tint); gl.uniform3fv(u('glow'), sp.glow || GLOW[sp.fx]);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.A.tex);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.W, this.H);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

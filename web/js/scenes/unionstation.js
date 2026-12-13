@@ -99,6 +99,7 @@ const avenueX = (y) => {
 
 export default class UnionStationScene {
   static id = 'unionstation';
+  static cupArt = true;
   static title = 'Union Station';
   static kind = 'ambient';
   static backdrop = { image: 'bg-denver.jpg', fx: 'still', dim: 0.82, snow: 0.35, veil: 0.22, atmos: [0.04, 0.06, 0.13], vignette: 0.35, edgeFrost: 0.45 };

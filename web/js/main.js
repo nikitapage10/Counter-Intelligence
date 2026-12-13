@@ -14,6 +14,8 @@ import { beat } from './scenes/audio-common.js';
 import { sfx } from './sfx.js';
 import { TableUI } from './tableui.js';
 import { MusicViz, STYLES, RANDOM_MODES } from './musicviz.js';
+import { Party, TRANSITIONS, BORDERS } from './party.js';
+import { Ambience } from './ambience.js';
 import SnowScene from './scenes/snow.js';
 import PondScene from './scenes/pond.js';
 import VillageScene from './scenes/village.js';
@@ -78,6 +80,12 @@ const PALETTES = {
 };
 const PALETTE_NAMES = { scene: 'Match scene', ice: 'Ice', aurora: 'Aurora', sunset: 'Sunset', party: 'Party', candle: 'Candlelight', white: 'Soft white', random: 'Random' };
 
+// After a scene throws mid-draw, undo any half-finished save()/transform so the next frame draws cleanly.
+function resetCtx(ctx) {
+  if (ctx.reset) ctx.reset();
+  else { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none'; ctx.shadowBlur = 0; }
+}
+
 class App {
   async start() {
     this.config = await loadConfig();
@@ -123,6 +131,16 @@ class App {
     this.ui = new UI(this);
     this.tableui = new TableUI(this);
     this.viz = new MusicViz(this);
+    this.party = new Party(this);
+    this.ambience = new Ambience(this);
+    import('./calibrate.js').then((m) => { this.calib = new m.Calibrator(this); }).catch(() => {});
+    this.applyLite();
+    // A lost graphics context (driver hiccup) would freeze the photo layer: drop to the plain canvas.
+    this.backdrop.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.ui.toast('Graphics hiccup: recovering');
+      setTimeout(() => location.reload(), 1500);
+    });
     window.addEventListener('keydown', (e) => this.onKey(e));
     this.last = performance.now();
     this.fps = 60;
@@ -132,19 +150,55 @@ class App {
 
   saveConfig(immediate) { saveConfig(this.config, immediate); }
 
+  toggleAutopilot() {
+    this.config.autopilot = !this.config.autopilot;
+    this.saveConfig();
+    this.party.sceneTime = 0;
+    this.ui.toast(this.config.autopilot ? `Autopilot on: new scene every ${this.config.autopilotMin || 4} min when nobody's touching` : 'Autopilot off');
+  }
+
+  toggleWelcome() {
+    if (this.party.welcome) this.party.hideWelcome(); else this.party.showWelcome();
+  }
+
+  // Step through a config option's choices (border, transition...) and say which one is on.
+  cycleOption(key, choices, value) {
+    const keys = Object.keys(choices), def = key === 'transition' ? 'random' : 'off';
+    const cur = this.config[key] || def;
+    this.config[key] = value || keys[(keys.indexOf(cur) + 1) % keys.length];
+    this.saveConfig();
+    this.ui.toast(`${key === 'border' ? 'Border' : 'Transition'}: ${choices[this.config[key]]}`);
+  }
+
   get sceneList() { return SCENES; }
 
   screenToTable(cx, cy) { return this.warp.screenToTable(cx, cy); }
 
+  // Scene changes wait for the end of the frame so the transition can snapshot the old scene.
   setScene(i) {
+    if (!this.party || this.mode === 'fit' || (this.config.transition || 'random') === 'off') return this._applyScene(i, true);
+    this._pendingScene = i;
+  }
+
+  _applyScene(i, announce) {
+    this._pendingScene = null;
     this.sceneIndex = (i + SCENES.length) % SCENES.length;
     const S = SCENES[this.sceneIndex];
     this.startScene(S);
     this.config.scene = S.id;
     this.saveConfig();
-    sfx.play('whoosh', { vol: 0.5 });
-    this.ui.toast(S.title);
+    if (this.party) this.party.onSceneStart();
+    this.applyLite();
+    if (announce) {
+      sfx.play('whoosh', { vol: 0.5 });
+      this.ui.toast(S.title);
+    }
   }
+
+  // Lite mode (from the speed check or the slow-frame watchdog): lower-resolution photo layer.
+  // Scenes can also read app.lite to draw fewer particles.
+  get lite() { return !!(this.config.lite && this.scene && this.config.lite[this.scene.constructor.id]); }
+  applyLite() { this.backdrop.setLite(this.lite); }
 
   startScene(S) {
     if (this.scene && this.scene.destroy) this.scene.destroy();
@@ -153,8 +207,15 @@ class App {
   }
 
   frame(t) {
+    try { this.frameInner(t); } catch (err) { console.error(err); }
+    finally { requestAnimationFrame((tt) => this.frame(tt)); }
+  }
+
+  frameInner(t) {
+    this._rawDt = Math.max(0.001, (t - this.last) / 1000);
     const dt = Math.max(0, Math.min(0.05, (t - this.last) / 1000));
     this.last = t;
+    this._dt = dt;
     this.fps += (1 / Math.max(dt, 0.001) - this.fps) * 0.05;
 
     const f = this.field;
@@ -165,24 +226,40 @@ class App {
     this.cups.update(dt, f, this.config);
     // On-table menu / keyboard: while it's in use it takes the touches, so the scene doesn't react.
     if (this.mode !== 'fit' && this.tableui.update(dt, f)) { f.touches = []; f.touch.fill(0); }
+    if (this.mode !== 'fit' && this.calib && this.calib.update(dt, f)) { f.touches = []; f.touch.fill(0); }
+    if (this.mode !== 'fit') {
+      this.party.update(dt, f);
+      this.ambience.update(dt);
+      const p = this.party;
+      if (p.bench && p.bench.done && f.touches.length && p.time - p.bench.shownAt > 1.5) p.closeBench();
+      if (p.welcome || p.bench) { f.touches = []; f.touch.fill(0); }
+    }
 
     const ctx = this.ctx;
     if (this.mode === 'fit') {
       this.warp.drawGrid(ctx, this.W, this.H);
     } else {
       this.updateMusic(dt);
-      this.scene.update(dt, f);
+      try { this.scene.update(dt, f); } catch (err) { this.party.sceneError(err); }
       this.backdrop.update(dt, f);
       this.backdrop.render();
       if (this.backdrop.active) ctx.clearRect(0, 0, this.W, this.H);
-      this.scene.render(ctx);
+      try { this.scene.render(ctx); } catch (err) { resetCtx(ctx); this.party.sceneError(err); }
       this.drawSimCups(ctx);
+      const p = this.party;
+      p.renderBuddies(ctx);
       if (this.music) this.drawMusic(ctx);
+      p.renderBorder(ctx);
+      p.renderTransition(ctx);
+      p.renderWelcome(ctx);
+      p.renderBench(ctx);
+      if (this.calib && this.calib.open) this.calib.render(ctx);
       this.tableui.render(ctx);
       if (this.debug) this.drawDebug(ctx);
+      // a scene change asked for this frame: snapshot what's on screen now, then switch
+      if (this._pendingScene != null) { p.capture(); this._applyScene(this._pendingScene, true); }
     }
     this.ui.update();
-    requestAnimationFrame((tt) => this.frame(tt));
   }
 
   // Music mode (L key / Music button): listens through the mic and makes every scene react.
@@ -364,6 +441,9 @@ class App {
       else if (k === 'k' || k === 'K' || k === 'Escape') this.setMode('run');
       return;
     }
+    if (this.calib && this.calib.open && this.calib.onKey(e)) return;
+    if (this.party.bench && this.party.bench.done) { this.party.closeBench(); return; }
+    if (this.party.welcome && k.toLowerCase() !== 'w' && !e.ctrlKey) this.party.hideWelcome();
     if (k >= '1' && k <= '9') { const i = +k - 1; if (i < SCENES.length) this.setScene(i); return; }
     switch (k.toLowerCase()) {
       case 'n': case 'arrowright': this.setScene(this.sceneIndex + 1); break;
@@ -380,6 +460,13 @@ class App {
       case 'l': this.toggleMusic(); break;
       case 's': this.toggleSound(); break;
       case 'o': this.toggleCupOverlay(); break;
+      case 'a': this.toggleAutopilot(); break;
+      case 'p': this.party.toggleCalm(); break;
+      case 'w': this.toggleWelcome(); break;
+      case 'g': this.cycleOption('border', BORDERS); break;
+      case 'x': this.cycleOption('transition', TRANSITIONS); break;
+      case 'v': this.party.startBench(); break;
+      case 'u': if (this.calib) this.calib.start(); else this.ui.toast('Kinect setup is loading…'); break;
     }
   }
 

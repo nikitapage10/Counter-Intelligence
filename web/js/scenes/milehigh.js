@@ -40,6 +40,7 @@ const ROUTE_NAMES = Object.keys(ROUTES);
 
 export default class MileHighScene {
   static id = 'milehigh';
+  static cupArt = true;
   static title = 'Mile High';
   static kind = 'ambient';
   static backdrop = { image: 'bg-milehigh.jpg', fx: 'still', dim: 1, snow: 0.22, veil: 0.08, atmos: [0.04, 0.05, 0.12], vignette: 0.35, edgeFrost: 0.25 };

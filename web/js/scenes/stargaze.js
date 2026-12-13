@@ -36,6 +36,7 @@ const PLANETS = [
 
 export default class StargazeScene {
   static id = 'stargaze';
+  static cupArt = true;
   static title = 'Stargazing';
   static kind = 'ambient';
   static backdrop = { image: 'bg-stargaze.jpg', fx: 'still', dim: 0.85, snow: 0, veil: 0.12, atmos: [0.02, 0.03, 0.08], vignette: 0.3, glow: [0.7, 0.8, 1] };

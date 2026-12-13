@@ -12,6 +12,7 @@ const CORNER_LIGHTS = [[119, 37, 0], [1862, 44, 2], [37, 875, 4], [1862, 956, 1]
 
 export default class SnowScene {
   static id = 'snow';
+  static cupArt = true;
   static title = 'Snow Field';
   // Hybrid: frosty slate flagstones with warm string lights lie under the code-simulated snow.
   // (The falling flakes stay code-drawn: they land and refill the trails, so the GPU snow is off.)

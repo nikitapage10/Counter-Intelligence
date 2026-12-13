@@ -8,6 +8,7 @@
 import { sfx } from './sfx.js';
 import { loadImage } from './fx.js';
 import { teams, popularTeams, drawLogo, brighten } from './teams.js';
+import { BORDERS, TRANSITIONS } from './party.js';
 import { STYLES } from './musicviz.js';
 
 const HOLD = 0.7;
@@ -140,10 +141,11 @@ export class TableUI {
 
     if (p.kind === 'menu') {
       // segmented tabs
-      const tabs = [['ambient', 'Scenes'], ['game', 'Games'], ['music', 'Music']], tw = 200;
+      const tabs = [['ambient', 'Scenes'], ['game', 'Games'], ['music', 'Music'], ['party', 'Party']], tw = 200;
       tabs.forEach(([k, label], i) => add({ type: 'tab', id: 'tab' + k, label, x: L + 6 + i * tw, y: T + 130, w: tw, h: 60, on: p.tab === k, press: () => { p.tab = k; p.page = 0; } }));
 
       if (p.tab === 'music') this.musicButtons(add, L, T, R);
+      else if (p.tab === 'party') this.partyButtons(add, L, T, R);
       else {
         const list = this.sceneTiles(p.tab), pages = Math.max(1, Math.ceil(list.length / PER_PAGE));
         p.page = Math.min(p.page, pages - 1);
@@ -210,6 +212,36 @@ export class TableUI {
     add({ type: 'chip', id: 'auto', label: 'Next scene on drops', x: L + 712, y: T + 552, w: W2 - 712, h: 62, on: !!c.musicAutoSwitch, small: true, press: () => app.setMusicOption('musicAutoSwitch', !c.musicAutoSwitch) });
   }
 
+  // Party tab: autopilot, border, transitions, welcome screen, and the reliability tools.
+  partyButtons(add, L, T, R) {
+    const app = this.app, c = app.config, party = app.party, W2 = R - L, facing = this.panel.facing;
+    const row = (label, y, items) => {
+      add({ type: 'label', label, x: L, y });
+      const w = (W2 - (items.length - 1) * 12) / items.length;
+      items.forEach((it, i) => add({ type: 'chip', h: 62, small: items.length > 4, ...it, x: L + i * (w + 12), y: y + 22, w }));
+    };
+    const mins = c.autopilotMin || 4;
+    row('AUTOPILOT · rotates scenes when nobody is touching', T + 222, [
+      { id: 'ap', label: c.autopilot ? 'Autopilot on' : 'Autopilot off', on: !!c.autopilot, accent: !c.autopilot, press: () => app.toggleAutopilot() },
+      ...[2, 4, 8].map((m) => ({ id: 'apm' + m, label: `Every ${m} min`, on: mins === m, press: () => { c.autopilotMin = m; app.saveConfig(); } })),
+    ]);
+    row('BORDER', T + 330, Object.entries(BORDERS).map(([k, v]) => ({ id: 'bd' + k, label: v, on: (c.border || 'off') === k, press: () => app.cycleOption('border', BORDERS, k) })));
+    row('SCENE TRANSITIONS', T + 438, Object.entries(TRANSITIONS).map(([k, v]) => ({ id: 'tr' + k, label: v, on: (c.transition || 'random') === k, press: () => app.cycleOption('transition', TRANSITIONS, k) })));
+    row('WELCOME SCREEN', T + 546, [
+      { id: 'wshow', label: 'Show it now', press: () => { this.close(); party.showWelcome(); } },
+      { id: 'wtext', label: 'Edit message', press: () => this.openTextInput(facing, 'Welcome message', c.welcomeText || 'HAPPY HOLIDAYS', (v) => { c.welcomeText = v; app.saveConfig(); party.showWelcome(); }) },
+      { id: 'wfrom', label: 'Edit "from"', press: () => this.openTextInput(facing, 'Signed', c.welcomeFrom || 'FROM NIKITA', (v) => { c.welcomeFrom = v; app.saveConfig(); party.showWelcome(); }) },
+      { id: 'won', label: 'Show at start', on: c.welcomeOn !== false, press: () => { c.welcomeOn = c.welcomeOn === false; app.saveConfig(); } },
+    ]);
+    row('PARTY TOOLS', T + 654, [
+      { id: 'calm', label: party.calm ? 'Calm: on' : 'Calm mode', on: !!party.calm, press: () => party.toggleCalm() },
+      { id: 'amb', label: 'Ambient sounds', on: c.ambience !== false, press: () => { c.ambience = c.ambience === false; app.saveConfig(); } },
+      { id: 'bud', label: 'Cup buddies', on: c.cupBuddies !== false, press: () => { c.cupBuddies = c.cupBuddies === false; app.saveConfig(); } },
+      { id: 'bench', label: 'Speed check', press: () => { this.close(); party.startBench(); } },
+      { id: 'kin', label: 'Kinect setup', press: () => { this.close(); if (app.calib) app.calib.start(); } },
+    ]);
+  }
+
   results() {
     const q = this.panel.q.trim().toLowerCase();
     if (!q) return popularTeams().filter((t) => /Colorado|Denver|Air Force|Fort Lewis|Mines|Mesa|Western Colorado|Adams/.test(t.name)).slice(0, 6);
@@ -259,12 +291,13 @@ export class TableUI {
     ctx.font = `500 21px ${FONT}`;
     const sub = p.kind === 'text' ? 'Type, then tap Done' : p.kind === 'search' ? 'Type a school · 1,200 NCAA teams'
       : p.tab === 'music' ? 'Make every scene react to the music'
+        : p.tab === 'party' ? 'Keep the night running by itself'
         : `Now playing: ${this.app.scene.constructor.title}`;
     ctx.fillText(sub, L, T + 106);
     if (p.kind === 'menu') {
       // tab track
       ctx.fillStyle = 'rgba(255,255,255,0.06)';
-      rr(ctx, L, T + 124, 612, 72, 36);
+      rr(ctx, L, T + 124, 812, 72, 36);
       ctx.fill();
     }
 

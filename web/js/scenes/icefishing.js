@@ -16,6 +16,7 @@ const HOLE_R = 112;
 
 export default class IceFishingScene {
   static id = 'icefishing';
+  static cupArt = true;
   static title = 'Ice Fishing';
   static kind = 'ambient';
   static backdrop = { image: 'bg-icefish.jpg', fx: 'ripple', refract: 0.75, snow: 0.22, veil: 0.32, atmos: [0.12, 0.22, 0.3], edgeFrost: 0.75, dim: 0.9 };

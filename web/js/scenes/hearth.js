@@ -15,6 +15,7 @@ const MAX_SPARKS = 800;
 
 export default class HearthScene {
   static id = 'hearth';
+  static cupArt = true;
   static title = 'Fireside';
   static kind = 'ambient';
   // lantern's night shade is moonlight-blue; the tint turns it into warm firelight

@@ -23,6 +23,7 @@ const RUNS = [
 
 export default class MountainScene {
   static id = 'mountain';
+  static cupArt = true;
   static title = 'Ski Mountain';
   static kind = 'ambient';
   static backdrop = { image: 'bg-mountain.jpg', fx: 'still', snow: 0.35, veil: 0.22, atmos: [0.1, 0.13, 0.25], edgeFrost: 0.35 };

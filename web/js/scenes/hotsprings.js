@@ -20,6 +20,7 @@ const STONE_COLORS = [[120, 118, 112], [96, 100, 108], [138, 122, 104], [80, 82,
 
 export default class HotSpringsScene {
   static id = 'hotsprings';
+  static cupArt = true;
   static title = 'Hot Springs';
   static kind = 'ambient';
   static backdrop = { image: 'bg-hotsprings.jpg', fx: 'ripple', refract: 0.75, snow: 0.25, veil: 0.1, atmos: [0.7, 0.78, 0.82], dim: 0.92 };

@@ -22,6 +22,7 @@ const GRAV = 170;
 
 export default class FireworksScene {
   static id = 'fireworks';
+  static cupArt = true;
   static title = 'Fireworks';
   static kind = 'ambient';
   static backdrop = { image: 'bg-fireworks.jpg', fx: 'lantern', night: 0.42, dim: 1, snow: 0.08, veil: 0.18, atmos: [0.03, 0.03, 0.08], vignette: 0.45, glow: [1.2, 1.0, 0.95] };

@@ -18,6 +18,7 @@ const WORDS = ['2027', 'CHEERS'];
 
 export default class ChampagneScene {
   static id = 'champagne';
+  static cupArt = true;
   static title = 'Champagne';
   static kind = 'ambient';
   static backdrop = { image: 'bg-champagne.jpg', fx: 'ripple', refract: 0.6, dim: 0.5, snow: 0, veil: 0.34, atmos: [0.12, 0.07, 0.02], vignette: 0.5, glow: [1, 0.9, 0.7] };

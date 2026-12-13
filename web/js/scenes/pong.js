@@ -25,6 +25,7 @@ const rgbOf = (css) => css.match(/\d+/g).slice(0, 3).join(',');
 
 export default class PongScene {
   static id = 'pong';
+  static cupArt = true;
   static title = 'Mile High Pong';
   static kind = 'game';
   static backdrop = { image: 'bg-rink.jpg', fx: 'ripple', dim: 0.5, refract: 0.6, snow: 0.12, veil: 0.4, atmos: [0.05, 0.08, 0.15], edgeFrost: 0.55 };

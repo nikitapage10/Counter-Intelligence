@@ -14,6 +14,7 @@ const TAU = Math.PI * 2;
 
 export default class RaveScene {
   static id = 'rave';
+  static cupArt = true;
   static title = 'Laser Rave';
   static kind = 'ambient';
   // Hybrid: wet neon warehouse floor under GPU ripples; lasers, haze and pulses drawn on top.

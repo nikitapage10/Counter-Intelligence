@@ -33,6 +33,7 @@ const CHIMNEYS = [[378, 52], [545, 40], [418, 160], [463, 183], [500, 395], [243
 
 export default class VillageScene {
   static id = 'village';
+  static cupArt = true;
   static title = 'Winter Village';
   static kind = 'ambient';
   static backdrop = { image: 'bg-village.jpg', fx: 'lantern', night: 0.3, snow: 0.35, veil: 0.15, atmos: [0.05, 0.06, 0.12], edgeFrost: 0.4 };

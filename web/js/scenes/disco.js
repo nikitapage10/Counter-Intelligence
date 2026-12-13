@@ -25,6 +25,7 @@ const NOTES = [2.0, 1.667, 1.5, 1.25, 1.125, 1.0, 0.833, 0.75];
 
 export default class DiscoScene {
   static id = 'disco';
+  static cupArt = true;
   static title = 'Après Disco';
   static kind = 'ambient';
   static backdrop = { image: 'bg-disco.jpg', fx: 'still', dim: 0.55, snow: 0, veil: 0.22, atmos: [0.06, 0.03, 0.08], vignette: 0.45, glow: [1, 0.6, 0.9] };

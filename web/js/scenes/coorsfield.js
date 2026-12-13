@@ -41,6 +41,7 @@ const spot = (x, y) => [clamp(x, 560, 1180), clamp(y, 330, 650)];
 
 export default class CoorsFieldScene {
   static id = 'coorsfield';
+  static cupArt = true;
   static title = 'Coors Field';
   static kind = 'ambient';
   static backdrop = { image: 'bg-coors.jpg', fx: 'still', dim: 0.82, snow: 0.12, veil: 0.22, atmos: [0.07, 0.04, 0.13], vignette: 0.5 };

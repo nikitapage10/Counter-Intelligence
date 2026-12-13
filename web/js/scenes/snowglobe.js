@@ -17,6 +17,7 @@ const LIGHTS = ['255,80,80', '255,210,90', '120,220,255', '140,255,150', '255,14
 
 export default class SnowGlobeScene {
   static id = 'snowglobe';
+  static cupArt = true;
   static title = 'Snow Globe';
   static kind = 'ambient';
   static backdrop = { image: 'bg-snowglobe.jpg', fx: 'still', snow: 0.08, veil: 0.18, atmos: [0.12, 0.18, 0.35], edgeFrost: 0.35, dim: 0.95 };

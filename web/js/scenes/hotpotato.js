@@ -36,6 +36,7 @@ const ZONES = [
 
 export default class HotPotatoScene {
   static id = 'hotpotato';
+  static cupArt = true;
   static title = 'Hot Potato';
   static kind = 'game';
   static backdrop = { image: 'bg-hotpotato.jpg', fx: 'lantern', dim: 0.85, night: 0.25, snow: 0.1, glow: [1, 0.55, 0.25], veil: 0.25, atmos: [0.2, 0.09, 0.04], edgeFrost: 0.25 };

@@ -31,6 +31,7 @@ const SPOTS = (() => {
 
 export default class WorkshopScene {
   static id = 'workshop';
+  static cupArt = true;
   static title = "Santa's Workshop";
   static kind = 'ambient';
   static backdrop = { image: 'bg-workshop.jpg', fx: 'still', snow: 0.04, veil: 0.24, atmos: [0.2, 0.12, 0.05], dim: 0.85 };

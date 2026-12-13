@@ -20,6 +20,7 @@ const ROCKS = [{ x: 0.14, y: 0.5, r: 0.2 }, { x: 0.88, y: 0.38, r: 0.2 }];
 
 export default class RedRocksScene {
   static id = 'redrocks';
+  static cupArt = true;
   static title = 'Red Rocks';
   static kind = 'ambient';
   static backdrop = { image: 'bg-redrocks.jpg', fx: 'still', dim: 0.85, snow: 0.12, veil: 0.3, atmos: [0.06, 0.03, 0.07], vignette: 0.45 };

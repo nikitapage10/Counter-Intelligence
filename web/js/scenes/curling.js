@@ -27,6 +27,7 @@ const HACK = 400; // depth of the delivery zone at the throwing end (px)
 
 export default class CurlingScene {
   static id = 'curling';
+  static cupArt = true;
   static title = 'Cup Curling';
   static kind = 'game';
   static backdrop = { image: 'bg-curling.jpg', fx: 'ripple', dim: 0.9, refract: 0.35, snow: 0.12, veil: 0.28, atmos: [0.04, 0.07, 0.14], edgeFrost: 0.55 };
