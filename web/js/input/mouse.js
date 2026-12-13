@@ -10,6 +10,7 @@ export class MouseSource {
     this.pointer = null; // {x, y} table-normalized, or null when off the table
     this.down = false;
     this.cups = [];
+    this.cupTool = false; // when on, a tap/click places or removes a cup
     this._longPress = null;
 
     const el = window;
@@ -26,9 +27,10 @@ export class MouseSource {
 
   _onDown(e) {
     if (this._blocked()) return;
+    if (e.target && e.target.closest && e.target.closest('.ui, .panel')) return;
     this._onMove(e);
     if (!this.pointer) return;
-    if (e.button === 2) {
+    if (e.button === 2 || this.cupTool) {
       this.toggleCup(this.pointer.x, this.pointer.y);
       return;
     }

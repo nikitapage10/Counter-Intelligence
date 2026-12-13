@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Counter Intelligence</title>
+<meta name="claude:search" content="An interactive winter scene for a kitchen-island projector, playable in the browser. Drag to draw trails in snow, watch penguins waddle and skaters glide on a frozen pond, and drop virtual cups that snow drifts pile around. A touch-table / projection-mapping toy with holiday visuals.">
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; user-select: none; }
   body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #e8f1ff; cursor: crosshair; }
@@ -15,7 +16,7 @@
     border-radius: 999px; font-size: 15px; transition: all .25s; pointer-events: none; z-index: 20; }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
 
-  #status { position: fixed; left: 10px; bottom: 8px; font: 12px ui-monospace, monospace; color: rgba(200, 220, 255, .45);
+  #status { position: fixed; left: 10px; top: 8px; font: 12px ui-monospace, monospace; color: rgba(200, 220, 255, .45);
     pointer-events: none; z-index: 20; }
 
   .panel { position: fixed; z-index: 30; background: rgba(8, 16, 34, .94); border: 1px solid rgba(150, 200, 255, .25);
@@ -32,6 +33,16 @@
   #tune .row { display: flex; justify-content: space-between; padding: 2px 6px; border-radius: 6px; }
   #tune .row.sel { background: rgba(120, 180, 255, .2); }
 
+  #bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 22; display: flex; gap: 6px;
+    flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 20px); padding: 6px; border-radius: 14px;
+    background: rgba(8, 16, 34, .8); border: 1px solid rgba(150, 200, 255, .25); transition: opacity .4s; }
+  #bar.idle { opacity: .18; }
+  #bar button { font: 14px system-ui, sans-serif; color: #e8f1ff; background: rgba(255,255,255,.08); border: 1px solid rgba(150,200,255,.2);
+    border-radius: 9px; padding: 0 12px; min-height: 40px; cursor: pointer; }
+  #bar button:hover { background: rgba(255,255,255,.16); }
+  #bar button.on { background: #ffd54a; color: #111; border-color: #ffd54a; }
+  #bar button:focus-visible { outline: 2px solid #ffd54a; outline-offset: 2px; }
+  #bar .sep { width: 1px; background: rgba(150,200,255,.25); margin: 4px 2px; }
   .warp-handles { position: fixed; inset: 0; z-index: 25; pointer-events: none; }
   .warp-handle { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%;
     background: rgba(255, 255, 255, .9); color: #000; font: bold 16px system-ui; display: flex; align-items: center;
@@ -43,13 +54,14 @@
 <canvas id="table"></canvas>
 <div id="toast"></div>
 <div id="status"></div>
+<div id="bar" class="ui"></div>
 <div id="tune" class="panel hidden"></div>
 <div id="help" class="panel hidden">
   <h2>❄ Counter Intelligence</h2>
   <table>
     <tr><td>1 2 3 … / ← →</td><td>Switch scene</td></tr>
     <tr><td>drag</td><td>Touch the table (mouse simulator)</td></tr>
-    <tr><td>right-click</td><td>Put down / pick up a cup (long-press on touchscreens)</td></tr>
+    <tr><td>right-click</td><td>Put down / pick up a cup (or use the Cup button, or long-press)</td></tr>
     <tr><td>C</td><td>Clear simulated cups</td></tr>
     <tr><td>B</td><td>Simulate a ball bounce</td></tr>
     <tr><td>R</td><td>Reset the scene</td></tr>

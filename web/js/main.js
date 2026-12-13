@@ -180,11 +180,50 @@ class UI {
     this.tuneEl = document.getElementById('tune');
     this.statusEl = document.getElementById('status');
     this.tuning = false;
+    this.buildBar();
     this.tuneIndex = 0;
     this._statusTime = 0;
   }
 
+  // On-screen buttons (for touchscreens / no keyboard). Fades out when idle.
+  buildBar() {
+    const a = this.app;
+    this.bar = document.getElementById('bar');
+    const scenes = SCENES.map((S, i) => `<button data-scene="${i}">${S.title}</button>`).join('');
+    this.bar.innerHTML = scenes + '<span class="sep"></span>' +
+      '<button data-act="cup" title="Tap the table to place or remove cups">Cup</button>' +
+      '<button data-act="bounce">Bounce</button>' +
+      '<button data-act="reset">Reset</button>' +
+      '<button data-act="full">Fullscreen</button>' +
+      '<button data-act="help">Help</button>';
+    this.bar.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.scene) a.setScene(+b.dataset.scene);
+      const act = b.dataset.act;
+      if (act === 'cup') { a.mouse.cupTool = !a.mouse.cupTool; this.toast(a.mouse.cupTool ? 'Cup tool: tap to place / remove cups' : 'Cup tool off: drag to draw'); }
+      if (act === 'bounce') a.events.emit('bounce', { x: Math.random() * 0.6 + 0.2, y: Math.random() * 0.6 + 0.2 });
+      if (act === 'reset') { a.scene.reset && a.scene.reset(); a.mouse.cups.length = 0; }
+      if (act === 'full') a.toggleFullscreen();
+      if (act === 'help') this.toggleHelp();
+      this.syncBar();
+    });
+    let idle;
+    const wake = () => { this.bar.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => this.bar.classList.add('idle'), 4000); };
+    window.addEventListener('pointermove', wake);
+    window.addEventListener('pointerdown', wake);
+    wake();
+  }
+
+  syncBar() {
+    if (!this.bar) return;
+    this.bar.querySelectorAll('[data-scene]').forEach((b) => b.classList.toggle('on', +b.dataset.scene === this.app.sceneIndex));
+    const cup = this.bar.querySelector('[data-act="cup"]');
+    if (cup) cup.classList.toggle('on', this.app.mouse.cupTool);
+  }
+
   toast(text) {
+    this.syncBar();
     this.toastEl.textContent = text;
     this.toastEl.classList.add('show');
     clearTimeout(this._toastTimer);
