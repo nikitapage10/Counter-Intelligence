@@ -458,7 +458,7 @@ class Skier {
     const set = this.sled ? this.s.boarderImgs : this.s.skierImgs;
     const img = set.length ? set[this.idx % set.length] : this.s.img[this.sled ? 'skier-2' : 'skier-1'];
     const carve = Math.cos(this.phase) * 0.35;
-    if (drawCharacter(ctx, img, this.x, this.y, this.sled ? 58 : 54, this.heading + (tumbling ? this.spin : 0), {
+    if (drawCharacter(ctx, img, this.x, this.y, this.sled ? 66 : 62, this.heading + (tumbling ? this.spin : 0), {
       lean: (this.sled ? -Math.PI / 2 : 0) + (tumbling ? 0 : carve * (this.sled ? 0.5 : 1)),
       bob: tumbling ? 1 : 0, lift: tumbling ? 0.6 : 0, shadow: 0.6,
     })) return;
