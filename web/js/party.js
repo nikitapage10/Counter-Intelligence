@@ -538,7 +538,7 @@ export class Party {
       ctx.fillText(slow.length ? `${slow.length} scene${slow.length > 1 ? 's' : ''} below 45 fps now run in lite mode. Touch or press any key to close.` : 'Everything runs smoothly. Touch or press any key to close.', W / 2 - 480, 188);
       res.forEach(([id, fps], i) => {
         const S = app.sceneList.find((q) => q.id === id), col = i % 3, row = Math.floor(i / 3);
-        const x = W / 2 - 480 + col * 330, y = 236 + row * 46;
+        const x = W / 2 - 480 + col * 330, y = 232 + row * 41;
         ctx.fillStyle = fps >= 50 ? '#7be08a' : fps >= 40 ? '#ffce54' : '#ff7a7a';
         ctx.font = '800 22px system-ui, sans-serif';
         ctx.fillText(`${fps}`, x, y);
