@@ -34,12 +34,25 @@ import LaunchpadScene from './scenes/launchpad.js';
 import PongScene from './scenes/pong.js';
 import UnionStationScene from './scenes/unionstation.js';
 import TriviaScene from './scenes/trivia.js';
+import HotSpringsScene from './scenes/hotsprings.js';
+import FireworksScene from './scenes/fireworks.js';
+import StargazeScene from './scenes/stargaze.js';
+import ChampagneScene from './scenes/champagne.js';
+import DiscoScene from './scenes/disco.js';
+import CurlingScene from './scenes/curling.js';
+import SlamScene from './scenes/slam.js';
+import HotPotatoScene from './scenes/hotpotato.js';
+import CoorsFieldScene from './scenes/coorsfield.js';
+import MileHighScene from './scenes/milehigh.js';
 
 // ---- Scene registry: add new scenes here (number keys 1-9 pick the first nine).
 const SCENES = [
   SnowScene, PondScene, VillageScene, MountainScene, AuroraScene,
   PresentsScene, KingsScene, HigherLowerScene, PartyCardsScene, SpinnerScene, DiceScene,
   PongScene, HockeyScene, FlakesScene, FlipCupScene, TriviaScene, UnionStationScene, RaveScene, RedRocksScene, LaunchpadScene,
+  HotSpringsScene, FireworksScene, StargazeScene, ChampagneScene, DiscoScene,
+  CoorsFieldScene, MileHighScene,
+  CurlingScene, SlamScene, HotPotatoScene,
 ];
 
 class Events {

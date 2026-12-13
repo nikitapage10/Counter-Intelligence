@@ -199,8 +199,8 @@ export default class HotSpringsScene {
     }
     if (this.falling.some((f) => f.cairn === cairn)) return;
     const n = cairn.stones.length + this.falling.filter((f) => f.cairn === cairn).length;
-    const size = Math.max(52, 128 - n * 10 + rand(-8, 8));
-    this.falling.push({ cairn, h: this.topHeight(cairn) + 520, v: 0, size, aspect: rand(0.62, 0.8), rot: rand(0, TAU), spr: (Math.random() * this.stones.length) | 0, thick: size * rand(0.26, 0.34), ox: rand(-6, 6), oy: rand(-6, 6) });
+    const size = Math.max(46, 136 - n * 13 + rand(-6, 6));
+    this.falling.push({ cairn, h: this.topHeight(cairn) + 520, v: 0, size, aspect: rand(0.62, 0.8), rot: rand(0, TAU), spr: (Math.random() * this.stones.length) | 0, thick: size * rand(0.26, 0.34), ox: rand(-14, 14), oy: rand(-14, 14) });
   }
 
   landStone(s, target) {
@@ -248,9 +248,10 @@ export default class HotSpringsScene {
     if (name === 'bounce') this.erupt();
   }
 
+  // size follows a close camera (strong depth), position a far one (gentle parallax), so stacks stay stacked
   project(x, y, h) {
-    const s = CAM / (CAM - h), cx = this.W / 2, cy = this.H / 2;
-    return [cx + (x - cx) * s, cy + (y - cy) * s, s];
+    const s = CAM / (CAM - h), p = 3200 / (3200 - h), cx = this.W / 2, cy = this.H / 2;
+    return [cx + (x - cx) * p, cy + (y - cy) * p, s];
   }
 
   // ------------------------------------------------------------------ render
@@ -407,7 +408,8 @@ function makeStone(i) {
   g.save();
   g.beginPath();
   const pts = 28, rr = [];
-  for (let k = 0; k < pts; k++) rr.push(0.92 + Math.random() * 0.08);
+  const lob = rand(0, TAU), lob2 = rand(0, TAU);
+  for (let k = 0; k < pts; k++) { const a = (k / pts) * TAU; rr.push(0.86 + 0.07 * Math.cos(2 * a + lob) + 0.04 * Math.cos(3 * a + lob2) + Math.random() * 0.03); }
   for (let k = 0; k <= pts; k++) {
     const a = (k / pts) * TAU, r = rr[k % pts] * (w / 2 - 4);
     k ? g.lineTo(w / 2 + Math.cos(a) * r, h / 2 + Math.sin(a) * r) : g.moveTo(w / 2 + Math.cos(a) * r, h / 2 + Math.sin(a) * r);
@@ -415,22 +417,27 @@ function makeStone(i) {
   g.closePath();
   g.clip();
   const grd = g.createRadialGradient(w * 0.38, h * 0.34, 4, w / 2, h / 2, w * 0.56);
-  grd.addColorStop(0, `rgb(${R + 70},${G + 70},${B + 70})`);
-  grd.addColorStop(0.5, `rgb(${R},${G},${B})`);
-  grd.addColorStop(1, `rgb(${R * 0.3 | 0},${G * 0.3 | 0},${B * 0.3 | 0})`);
+  grd.addColorStop(0, `rgb(${R + 30},${G + 30},${B + 30})`);
+  grd.addColorStop(0.55, `rgb(${R * 0.8 | 0},${G * 0.8 | 0},${B * 0.8 | 0})`);
+  grd.addColorStop(0.85, `rgb(${R * 0.45 | 0},${G * 0.45 | 0},${B * 0.45 | 0})`);
+  grd.addColorStop(1, `rgb(${R * 0.18 | 0},${G * 0.18 | 0},${B * 0.18 | 0})`);
   g.fillStyle = grd;
   g.fillRect(0, 0, w, h);
-  for (let k = 0; k < 260; k++) {
-    g.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.16)';
-    g.fillRect(Math.random() * w, Math.random() * h, rand(1, 3), rand(1, 3));
+  // granite grain and mottling
+  const n = makeNoise(i * 13 + 5);
+  const img = g.getImageData(0, 0, w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * w + x) * 4, v = (n(x / 18, y / 18, 4) - 0.5) * 60 + (Math.random() - 0.5) * 34;
+    img.data[o] = clamp(img.data[o] + v, 0, 255); img.data[o + 1] = clamp(img.data[o + 1] + v, 0, 255); img.data[o + 2] = clamp(img.data[o + 2] + v, 0, 255);
   }
+  g.putImageData(img, 0, 0);
   if (i % 3 === 1) { // a quartz vein
     g.strokeStyle = 'rgba(240,235,225,0.55)';
     g.lineWidth = 4;
     g.beginPath(); g.moveTo(0, h * 0.6); g.bezierCurveTo(w * 0.3, h * 0.45, w * 0.6, h * 0.7, w, h * 0.4); g.stroke();
   }
   const sh = g.createRadialGradient(w * 0.34, h * 0.3, 0, w * 0.34, h * 0.3, w * 0.25);
-  sh.addColorStop(0, 'rgba(255,255,255,0.45)');
+  sh.addColorStop(0, 'rgba(255,255,255,0.16)');
   sh.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = sh;
   g.fillRect(0, 0, w, h);

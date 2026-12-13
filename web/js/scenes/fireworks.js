@@ -17,7 +17,7 @@ const COLORS = ['255,70,80', '80,170,255', '255,215,90', '120,255,150', '220,110
 const GOLD = '255,190,90';
 const TYPES = ['peony', 'willow', 'crossette', 'ring', 'palm'];
 const F = 1500;        // camera height above the table (px)
-const MAXP = 2600;     // particle cap
+const MAXP = 2000;     // particle cap
 const GRAV = 170;
 
 export default class FireworksScene {

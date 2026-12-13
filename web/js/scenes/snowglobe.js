@@ -32,6 +32,8 @@ export default class SnowGlobeScene {
     this.reset();
   }
 
+  destroy() { this.relief.dispose(); }
+
   reset() {
     this.time = 0;
     this.flakes = [];
@@ -51,7 +53,7 @@ export default class SnowGlobeScene {
       const e = Math.min(ex * 2.1, ey);
       const n = nz(gx / 22, gy / 22, 4) - 0.5;
       const v = (0.11 - e + n * 0.09) * 420;
-      r.h[i] = v > 0 ? 70 * (1 - Math.exp(-v / 45)) + n * 10 : 0;
+      r.h[i] = v > 0 ? Math.max(0, 70 * (1 - Math.exp(-v / 45)) + n * 10 * Math.min(1, v / 40) - 2) : 0;
       r.col.set([...SNOW, 70], i * 4);
     }
     r.touchAll();
@@ -223,7 +225,7 @@ export default class SnowGlobeScene {
     this._slumpT = (this._slumpT || 0) + dt;
     if (this._slumpT > 0.033) {
       this._slumpT = 0;
-      r.slump(0.75, 0.22);
+      r.slump(1.05, 0.2);
       this._meltT = (this._meltT || 0) + 1;
       if (this._meltT % 30 === 0) for (let i = 0; i < r.h.length; i++) if (r.h[i] > 0) r.h[i] = Math.max(0, r.h[i] - 0.06 - r.h[i] * 0.002);
     }

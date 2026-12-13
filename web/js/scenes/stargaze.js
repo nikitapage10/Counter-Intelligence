@@ -60,7 +60,7 @@ export default class StargazeScene {
     while (this.stars.length < 230 && tries++ < 5000) {
       const x = rand(60, W - 60), y = rand(50, H - 50);
       // keep clear of the pine silhouettes framing the photo
-      const ex = (x / W - 0.5) / 0.44, ey = (y / H - 0.47) / 0.62;
+      const ex = (x / W - 0.5) / 0.39, ey = (y / H - 0.47) / 0.6;
       if (ex * ex + ey * ey > 1) continue;
       if (this.stars.some((s) => Math.hypot(s.x - x, s.y - y) < 46)) continue;
       const big = Math.random() < 0.12;
@@ -165,7 +165,7 @@ export default class StargazeScene {
     }
     const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length, cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
     const rad = Math.max(60, ...pts.map((p) => Math.hypot(p.x - cx, p.y - cy)));
-    for (const p of pts) { p.lx = p.x - cx; p.ly = p.y - cy; p.lz = rand(-1, 1) * rad * 0.6; }
+    for (const p of pts) { p.lx = p.x - cx; p.ly = p.y - cy; p.lz = rand(-1, 1) * Math.min(rad * 0.6, 150); }
     const name = `The ${ADJ[(Math.random() * ADJ.length) | 0]} ${NOUN[(Math.random() * NOUN.length) | 0]}`;
     const col = FIG_COLORS[this.figures.length % FIG_COLORS.length];
     const minY = Math.min(...pts.map((p) => p.y)), maxY = Math.max(...pts.map((p) => p.y));

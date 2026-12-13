@@ -178,6 +178,7 @@ export default class CurlingScene {
   }
 
   startTally() {
+    this.hammerBefore = this.hammer;
     this.tally = { ...this.computeScore(), shown: 0, nextAt: 0.8 };
     this.go('tally');
   }
@@ -238,6 +239,7 @@ export default class CurlingScene {
   update(dt, field) {
     const { W, H } = this;
     this.time += dt;
+    this._dt = dt;
     this.stateT += dt;
     this.fx.update(dt);
     this.confetti.update(dt);
@@ -304,33 +306,39 @@ export default class CurlingScene {
   }
 
   // After the tally a misattributed stone can be fixed: tap the ring around it to swap its colour.
+  // The swap happens on release, and only if the cup is still there (picking a cup up never swaps).
   tapToFix(field) {
-    this._fixHeld ||= new Set();
+    this._taps ||= new Map(); // stone -> seconds touched
+    const dt = this._dt || 1 / 60;
+    const r = this.cupR;
     const now = new Set();
     for (const t of field.touches) {
       const x = t.x * this.W, y = t.y * this.H;
+      let best = null, bd = r * 2.3;
       for (const s of this.stones) {
-        if (s.bad) continue;
+        if (s.bad || s.ghost) continue;
         const d = Math.hypot(s.x - x, s.y - y);
-        if (d < this.cupR * 2.2) {
-          now.add(s);
-          if (!this._fixHeld.has(s) && this.stateT > 1.5) {
-            s.team = 1 - s.team;
-            sfx.play('click', { x: s.x / this.W });
-            this.fx.ring(s.x, s.y, { color: TEAM[s.team].rgb, radius: 120, life: 0.5, width: 8 });
-            this.rescore();
-          }
-        }
+        if (d < bd) { bd = d; best = s; }
       }
+      if (best && bd > r * 1.1) now.add(best);
     }
-    this._fixHeld = now;
+    for (const s of now) this._taps.set(s, (this._taps.get(s) || 0) + dt);
+    for (const [s, held] of [...this._taps]) {
+      if (now.has(s)) continue;
+      this._taps.delete(s);
+      if (held > 0.7 || s.ghost || this.stateT < 1.5 || !this.stones.includes(s)) continue;
+      s.team = 1 - s.team;
+      sfx.play('click', { x: s.x / this.W });
+      this.fx.ring(s.x, s.y, { color: TEAM[s.team].rgb, radius: 120, life: 0.5, width: 8 });
+      this.rescore();
+    }
   }
 
   // Re-score the last end after a colour fix.
   rescore() {
     const last = this.endLog.pop();
     if (last && last.team >= 0) this.score[last.team] -= last.pts;
-    if (last && last.team >= 0) this.hammer = 1 - this.hammer;
+    this.hammer = this.hammerBefore;
     this.tally = { ...this.computeScore(), shown: 0, nextAt: 0 };
     this.tally.shown = this.tally.counting.length;
     this.finishEnd();
@@ -420,9 +428,9 @@ export default class CurlingScene {
       b.minus[s].at(...P(-390, 45));
       b.plus[s].at(...P(30, 45));
       b.start[s].at(...P(290, 45));
-      const mx = s === 0 ? W / 2 - 280 : W / 2 + 280;
-      b.next[s].at(...toCanvas(mx, H / 2, rot, 0, 175));
-      b.anyway[s].at(...toCanvas(mx, H / 2, rot, 0, 175));
+      const mx = s === 0 ? W / 2 - 210 : W / 2 + 210;
+      b.next[s].at(...toCanvas(mx, H / 2, rot, 0, 130));
+      b.anyway[s].at(...toCanvas(mx, H / 2, rot, 0, 130));
     }
     const ds = this.deliverySide, rot = this.endRot(ds), dx = this.endX(ds, 165);
     b.skip.at(...toCanvas(dx, H / 2, rot, 385, 0));
@@ -568,12 +576,12 @@ export default class CurlingScene {
       ctx.stroke();
       ctx.restore();
       if (d > 60) {
-        const mx = (hx + s.x) / 2, my = (hy + s.y) / 2;
+        const mx = hx + (s.x - hx) * 0.42, my = hy + (s.y - hy) * 0.42;
         face(ctx, mx, my, rot, (c) => label(c, `${this.cm(d).toFixed(0)} cm`, 0, 0, { size: 26, color: TEAM[s.team].hex }));
       }
     }
     if (shot && this.state !== 'tally') {
-      const dir = this.deliverySide === 0 ? -1 : 1;
+      const dir = this.deliverySide === 0 ? 1 : -1; // on the far side of the stone, away from the measure line
       face(ctx, shot.x + dir * (this.cupR + 42), shot.y, rot, (c) => label(c, 'SHOT', 0, 0, { size: 30, color: '#fff', glow: TEAM[shot.team].hex }));
     }
   }
@@ -736,11 +744,11 @@ export default class CurlingScene {
   drawClear(ctx) {
     const t = this.time;
     for (const s of [0, 1]) {
-      const rot = this.endRot(s), mx = s === 0 ? this.W / 2 - 280 : this.W / 2 + 280;
+      const rot = this.endRot(s), mx = s === 0 ? this.W / 2 - 210 : this.W / 2 + 210;
       face(ctx, mx, this.H / 2, rot, (c) => {
-        shade(c, 0, 20, 760, 420, 0.8);
-        label(c, 'CLEAR THE ICE', 0, -40, { size: 56, color: '#fff', glow: '#7fb8ff' });
-        label(c, `take the cups off to start end ${this.end}`, 0, 25, { size: 28, weight: 700, color: '#d8e8ff' });
+        shade(c, 0, 0, 760, 420, 0.8);
+        label(c, 'CLEAR THE ICE', 0, -90, { size: 56, color: '#fff', glow: '#7fb8ff' });
+        label(c, `take the cups off to start end ${this.end}`, 0, -30, { size: 28, weight: 700, color: '#d8e8ff' });
       });
       drawBtn(ctx, this.btn.anyway[s], ['START', 'ANYWAY'], { rgb: '150,210,255', rot, t, size: 0.27 });
     }
@@ -749,23 +757,23 @@ export default class CurlingScene {
   drawEndOver(ctx) {
     const t = this.time, fin = this.state === 'final';
     for (const s of [0, 1]) {
-      const rot = this.endRot(s), mx = s === 0 ? this.W / 2 - 280 : this.W / 2 + 280;
+      const rot = this.endRot(s), mx = s === 0 ? this.W / 2 - 210 : this.W / 2 + 210;
       face(ctx, mx, this.H / 2, rot, (c) => {
-        shade(c, 0, -10, 820, 520, 0.85);
+        shade(c, 0, 0, 820, 560, 0.85);
         if (fin) {
           const w = TEAM[this.winner], l = TEAM[1 - this.winner];
-          label(c, `${w.name} WINS!`, 0, -120, { size: 76, color: w.hex, glow: w.hex });
-          label(c, `${this.score[this.winner]} – ${this.score[1 - this.winner]}`, 0, -50, { size: 44, color: '#fff' });
-          label(c, `${l.name}: FINISH YOUR DRINKS`, 0, 15, { size: 36, color: '#ffe7a3', glow: '#ff9f43' });
+          label(c, `${w.name} WINS!`, 0, -150, { size: 76, color: w.hex, glow: w.hex });
+          label(c, `${this.score[this.winner]} – ${this.score[1 - this.winner]}`, 0, -85, { size: 44, color: '#fff' });
+          label(c, `${l.name}: FINISH YOUR DRINKS`, 0, -25, { size: 36, color: '#ffe7a3', glow: '#ff9f43' });
         } else if (this.msg) {
           const pop = clamp(this.msg.t * 4, 0, 1);
           c.save();
           c.scale(0.6 + 0.4 * pop, 0.6 + 0.4 * pop);
-          label(c, this.msg.text, 0, -120, { size: 64, color: '#fff', glow: `rgb(${this.msg.rgb})` });
+          label(c, this.msg.text, 0, -150, { size: 64, color: '#fff', glow: `rgb(${this.msg.rgb})` });
           c.restore();
-          label(c, this.msg.sub, 0, -50, { size: 34, color: '#ffe7a3', glow: '#ff9f43' });
-          label(c, `${TEAM[0].name} ${this.score[0]}  ·  ${TEAM[1].name} ${this.score[1]}`, 0, 10, { size: 32, weight: 800, color: '#cfe0ff' });
-          if (this.stateT > 1.5) label(c, 'wrong colour? tap the ring around a cup', 0, 62, { size: 26, weight: 700, color: 'rgba(210,225,255,0.8)' });
+          label(c, this.msg.sub, 0, -85, { size: 34, color: '#ffe7a3', glow: '#ff9f43' });
+          label(c, `${TEAM[0].name} ${this.score[0]}  ·  ${TEAM[1].name} ${this.score[1]}`, 0, -32, { size: 32, weight: 800, color: '#cfe0ff' });
+          if (this.stateT > 1.5) label(c, 'wrong colour? tap the ring around a cup', 0, 14, { size: 26, weight: 700, color: 'rgba(210,225,255,0.8)' });
         }
       });
       const btn = this.btn.next[s];

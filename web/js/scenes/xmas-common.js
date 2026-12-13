@@ -176,12 +176,11 @@ void main(){
   vec2 dir = normalize(L.xy); float rise = L.z / length(L.xy);
   float sh = 0.;
   float j0 = hash(s * size) * 0.9;
-  for (int i = 1; i <= 14; i++) {
-    float d = (float(i) + j0) * 7.;
-    vec2 q = s + dir * d / size;
-    if (q.x < 0. || q.y < 0. || q.x > 1. || q.y > 1.) break;
+  for (int i = 1; i <= 20; i++) {
+    float d = (float(i) + j0) * 9.;
+    vec2 q = clamp(s + dir * d / size, vec2(0.), vec2(1.));
     float hh = texture(T0, q).b * hscale;
-    sh = max(sh, clamp((hh - (h + d * rise)) / 26., 0., 1.) * (1. - float(i) / 18.));
+    sh = max(sh, clamp((hh - (h + d * rise)) / 26., 0., 1.) * (1. - float(i) / 26.));
   }
   float diff = max(dot(n, L), 0.);
   vec3 H = normalize(L + vec3(0., 0., 1.));
@@ -332,6 +331,13 @@ export class Relief {
       }
     }
     this._dirty(Math.max(0, x0 - 1), Math.max(0, y0 - 1), Math.min(gw - 1, x1 + 1), Math.min(gh - 1, y1 + 1));
+  }
+
+  // Free the GL context when the scene goes away (browsers cap live WebGL contexts).
+  dispose() {
+    const ext = this.gl && this.gl.getExtension('WEBGL_lose_context');
+    if (ext) ext.loseContext();
+    this.gl = null;
   }
 
   touchAll() { this._dirty(0, 0, this.gw - 1, this.gh - 1); }

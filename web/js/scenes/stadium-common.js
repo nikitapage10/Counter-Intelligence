@@ -43,8 +43,8 @@ export function shadowSprite() {
 
 // Ground shadow for something at height z: grows, softens and fades as it rises.
 export function drawShadow(ctx, x, y, z, r) {
-  const k = 1 + z / 260, a = clamp(0.75 / k, 0.12, 0.75);
-  const s = r * 2.4 * k;
+  const k = 1 + z / 520, a = clamp(0.85 / k, 0.3, 0.85);
+  const s = r * 2.3 * k;
   ctx.globalAlpha = a;
   ctx.drawImage(shadowSprite(), x + z * 0.08 - s / 2, y + z * 0.05 - s / 2, s, s);
   ctx.globalAlpha = 1;
@@ -142,7 +142,7 @@ export class Fireworks3D {
   }
 
   _burst(s) {
-    const n = s.kind === 'ring' ? 60 : 90, v0 = rand(230, 300);
+    const n = s.kind === 'ring' ? 70 : 110, v0 = rand(300, 380);
     const c2 = s.color2 || '255,245,220';
     for (let i = 0; i < n; i++) {
       // random direction on a sphere (rings: a tilted circle)
@@ -220,13 +220,14 @@ export class Fireworks3D {
       ctx.drawImage(glowSprite('255,230,190', 64), h.x - 16, h.y - 16, 32, 32);
     }
     ctx.lineCap = 'round';
+    const streaks = this.sparks.length < 600; // keep big salvos cheap
     for (const p of this.sparks) {
       const q = proj(p.x, p.y, p.z);
       const k = p.life / p.max;
       const tw = p.life < 0.5 ? (Math.random() < 0.5 ? 0.3 : 1) : 1; // crackle as they die
       ctx.globalAlpha = Math.min(1, k * 1.6) * tw;
       const s = p.size * q.s * (0.5 + 0.5 * k);
-      if (p.px !== null) {
+      if (streaks && p.px !== null) {
         ctx.strokeStyle = `rgba(${p.c},${0.5 * k})`;
         ctx.lineWidth = 3 * q.s;
         ctx.beginPath();
@@ -257,10 +258,10 @@ export class Flames {
       j.t += dt;
       if (j.t < 0) continue;
       if (j.t > j.dur) { this.jets.splice(i, 1); continue; }
-      const n = Math.ceil(dt * 160);
+      const n = Math.ceil(dt * 200);
       for (let k = 0; k < n; k++) {
         const vz = j.height * rand(1.6, 2.1);
-        this.parts.push({ x: j.x + rand(-10, 10), y: j.y + rand(-10, 10), z: 0, vx: rand(-40, 40), vy: rand(-40, 40), vz, life: rand(0.55, 0.85), max: 0.85, size: rand(60, 100) });
+        this.parts.push({ x: j.x + rand(-10, 10), y: j.y + rand(-10, 10), z: 0, vx: rand(-40, 40), vy: rand(-40, 40), vz, life: rand(0.5, 0.8), max: 0.8, size: rand(38, 64) });
       }
     }
     for (let i = this.parts.length - 1; i >= 0; i--) {
