@@ -149,6 +149,36 @@ def reject_reason(q, cat_keep_hard):
     return None
 
 
+def write(bank, args, api, stats, added, final=False):
+    order = {'e': 0, 'm': 1, 'h': 2}
+    qs = sorted(bank.values(), key=lambda q: (q['c'], order[q['d']], q['id']))
+    by_cat, by_diff = {}, {}
+    for q in qs:
+        by_cat[q['c']] = by_cat.get(q['c'], 0) + 1
+        by_diff[q['d']] = by_diff.get(q['d'], 0) + 1
+    if final:
+        print(f'\n{api.requests} requests · filter results: {stats}')
+        print(f'bank: {len(qs)} questions (+{added} new) · by difficulty {by_diff}')
+        for c, n in sorted(by_cat.items(), key=lambda kv: -kv[1]):
+            print(f'  {c:18s} {n}')
+    if args.dry_run:
+        return
+    os.makedirs(os.path.dirname(args.out), exist_ok=True)
+    out = {
+        'source': 'Open Trivia Database (opentdb.com)',
+        'license': 'CC BY-SA 4.0',
+        'attribution': 'Questions from the Open Trivia Database (opentdb.com), CC BY-SA 4.0',
+        'fetched': time.strftime('%Y-%m-%d'),
+        'count': len(qs),
+        'questions': qs,
+    }
+    tmp = args.out + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(out, f, ensure_ascii=False, separators=(',', ':'))
+    os.replace(tmp, args.out)
+    print(f'wrote {args.out} ({len(qs)} questions, {os.path.getsize(args.out) // 1024} KB)', flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--dry-run', action='store_true')
@@ -222,33 +252,9 @@ def main():
                     added += 1
                 bank[q['id']] = {'id': q['id'], 'c': q['c'], 'd': q['d'], 'q': q['q'], 'a': q['a'], 'w': q['w']}
             print(f'  fetched {got}/{total} · bank {len(bank)}', flush=True)
+        write(bank, args, api, stats, added)  # checkpoint after every category
 
-    order = {'e': 0, 'm': 1, 'h': 2}
-    qs = sorted(bank.values(), key=lambda q: (q['c'], order[q['d']], q['id']))
-    by_cat, by_diff = {}, {}
-    for q in qs:
-        by_cat[q['c']] = by_cat.get(q['c'], 0) + 1
-        by_diff[q['d']] = by_diff.get(q['d'], 0) + 1
-    print(f'\n{api.requests} requests · filter results: {stats}')
-    print(f'bank: {len(qs)} questions (+{added} new) · by difficulty {by_diff}')
-    for c, n in sorted(by_cat.items(), key=lambda kv: -kv[1]):
-        print(f'  {c:18s} {n}')
-    if args.dry_run:
-        return
-    os.makedirs(os.path.dirname(args.out), exist_ok=True)
-    out = {
-        'source': 'Open Trivia Database (opentdb.com)',
-        'license': 'CC BY-SA 4.0',
-        'attribution': 'Questions from the Open Trivia Database (opentdb.com), CC BY-SA 4.0',
-        'fetched': time.strftime('%Y-%m-%d'),
-        'count': len(qs),
-        'questions': qs,
-    }
-    tmp = args.out + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(out, f, ensure_ascii=False, separators=(',', ':'))
-    os.replace(tmp, args.out)
-    print(f'wrote {args.out} ({os.path.getsize(args.out) // 1024} KB)')
+    write(bank, args, api, stats, added, final=True)
 
 
 if __name__ == '__main__':
