@@ -141,6 +141,14 @@ class Bank {
   }
 
   draw(cat = null) {
+    // no category asked for: pick one first (weighted by sqrt of its size), so the huge
+    // categories (video games, general knowledge) don't swamp the small fun ones
+    if (!cat) {
+      const n = new Map();
+      for (const q of this.qs) if (!this.asked.has(q.id)) n.set(q.c, (n.get(q.c) || 0) + 1);
+      let r = Math.random() * [...n.values()].reduce((a, k) => a + Math.sqrt(k), 0);
+      for (const [c, k] of n) { r -= Math.sqrt(k); if (r <= 0) { cat = c; break; } }
+    }
     let pool = this.unasked(cat);
     if (!pool.length && cat) pool = this.unasked();
     if (!pool.length) { this.asked.clear(); saveJSON(ASKED_KEY, []); pool = this.unasked(cat); if (!pool.length) pool = this.qs; }
