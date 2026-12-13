@@ -66,7 +66,7 @@ Fireside, Snow Globe, Ice Fishing, Santa's Workshop, Hot Springs, Fireworks, Sta
 Après Disco, Coors Field, Mile High, Union Station, Laser Rave, Red Rocks. Several are build-and-create
 (gingerbread decorating, snowmen, workshop presents, stone cairns, firework shows, constellations,
 disco beat loops, filling the stadium).
-Games: Mile High Pong, Kings, Higher or Lower, Party Prompts, Spin the Snowflake, Drinking Dice,
+Games: Mile High Pong, Kings, Card Table (Poker Night, Blackjack, Ride the Bus, Beat the Dealer), Stack Cup, Party Trivia, Higher or Lower, Party Prompts, Spin the Snowflake, Drinking Dice,
 Snow Hockey, Catch the Snowflake, Flip Cup Race, Colorado Trivia, Drop Pad, Present Hunt,
 Cup Curling, Reaction Slam, Hot Potato.
 

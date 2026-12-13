@@ -149,8 +149,14 @@ export const RULES = {
     ],
   },
   cards: {
-    goal: 'A card table: pick a game from the menu in the middle.',
-    lines: ['Each game shows its own rules when it starts'],
+    goal: 'Four card games: pick one from the tiles in the middle. ◀ GAMES goes back.',
+    lines: [
+      'Hold the top of your name plate to type your name',
+      'Poker Night: deal real cards for your hand; the table runs the dealer button, blinds, bets and pot. Lay the flop, turn and river on the glowing outlines. At showdown tap the winner(s), then AWARD POT',
+      'Blackjack: HIT / STAND / DOUBLE. Bust or lose: drink your stake · win: hand it out · blackjack: hand out 1.5×',
+      'Ride the Bus: red or black, higher or lower, inside or outside, suit. Wrong: drink the round number and start over',
+      'Beat the Dealer: guess the rank, the dealer says higher or lower, guess again. Miss twice: drink the difference. Dealer drinks 5 (first try) or 3 (second)',
+    ],
   },
 };
 

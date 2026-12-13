@@ -33,6 +33,7 @@ import FlakesScene from './scenes/flakes.js';
 import FlipCupScene from './scenes/flipcup.js';
 import StackCupScene from './scenes/stackcup.js';
 import PartyTriviaScene from './scenes/partytrivia.js';
+import CardTableScene from './scenes/cards.js';
 import RaveScene from './scenes/rave.js';
 import RedRocksScene from './scenes/redrocks.js';
 import LaunchpadScene from './scenes/launchpad.js';
@@ -58,7 +59,7 @@ import WorkshopScene from './scenes/workshop.js';
 // ---- Scene registry: add new scenes here (number keys 1-9 pick the first nine).
 const SCENES = [
   SnowScene, PondScene, VillageScene, MountainScene, AuroraScene,
-  PresentsScene, KingsScene, HigherLowerScene, PartyCardsScene, SpinnerScene, DiceScene,
+  PresentsScene, KingsScene, CardTableScene, HigherLowerScene, PartyCardsScene, SpinnerScene, DiceScene,
   PongScene, HockeyScene, FlakesScene, FlipCupScene, StackCupScene, TriviaScene, PartyTriviaScene, UnionStationScene, RaveScene, RedRocksScene, LaunchpadScene,
   GingerbreadScene, HearthScene, SnowGlobeScene, IceFishingScene, WorkshopScene,
   HotSpringsScene, FireworksScene, StargazeScene, ChampagneScene, DiscoScene,
