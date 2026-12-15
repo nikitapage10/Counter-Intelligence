@@ -282,6 +282,7 @@ export default class HockeyScene {
     if (this.score[team] >= WIN) {
       this.state = 'won';
       this.winner = team;
+      this.app.stats && this.app.stats.event('game-end', { game: 'hockey', winner: TEAMS[team].name, detail: `${this.score[0]}-${this.score[1]}` });
       this.confetti.burst(W / 2, H / 2, 300, 1300);
       this.app.backdrop?.splash(0.5, 0.5, 2, 5);
       sfx.play('win');

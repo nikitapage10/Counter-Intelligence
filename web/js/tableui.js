@@ -261,11 +261,17 @@ export class TableUI {
     ]);
     row('PARTY TOOLS', T + 654, [
       { id: 'calm', label: party.calm ? 'Calm: on' : 'Calm mode', on: !!party.calm, press: () => party.toggleCalm() },
-      { id: 'amb', label: 'Ambient sounds', on: c.ambience !== false, press: () => { c.ambience = c.ambience === false; app.saveConfig(); } },
+      { id: 'amb', label: 'Ambience', on: c.ambience !== false, press: () => { c.ambience = c.ambience === false; app.saveConfig(); } },
       { id: 'bud', label: 'Cup buddies', on: c.cupBuddies !== false, press: () => { c.cupBuddies = c.cupBuddies === false; app.saveConfig(); } },
       { id: 'bench', label: 'Speed check', press: () => { this.close(); party.startBench(); } },
       { id: 'kin', label: 'Kinect setup', press: () => { this.close(); if (app.calib) app.calib.start(); } },
       { id: 'reh', label: 'Rehearsal', press: () => { this.close(); app.rehearsal.start(); } },
+      { id: 'stats', label: 'Stats', press: () => { this.close(); app.remoteCommand('stats'); } },
+      { id: 'rstats', label: 'Clear stats', press: () => {
+        // two taps, so a stray finger can't wipe the night
+        if (performance.now() - (this._clearAsk || -1e9) < 4000) { if (app.stats) app.stats.reset(); this._clearAsk = 0; app.ui.toast('Party stats cleared'); }
+        else { this._clearAsk = performance.now(); app.ui.toast('Tap Clear stats again to wipe tonight\'s stats'); }
+      } },
     ]);
   }
 

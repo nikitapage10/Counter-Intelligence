@@ -232,6 +232,7 @@ export default class FlakesScene {
     this._go('end');
     const [a, b] = this.score;
     this.winner = a === b ? -1 : a > b ? 0 : 1;
+    this.app.stats && this.app.stats.event('game-end', { game: 'flakes', winner: this.winner < 0 ? 'tie' : TEAMS[this.winner].name, detail: `${a}-${b}` });
     for (const f of this.flakes) f.life = Math.min(f.life, f.t);
     this.confetti.burst(this.W / 2, this.H / 2, 250, 1300);
     this.app.backdrop?.splash(0.5, 0.5, 3, 8);

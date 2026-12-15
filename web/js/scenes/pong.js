@@ -180,6 +180,7 @@ export default class PongScene {
     const shooterName = this.players[shooter][who];
     this.shooter[shooter] = 1 - who;
     if (this.counts[side] <= 1) this.lastSinker = { side: shooter, name: shooterName };
+    this.app.stats && this.app.stats.event('score', { game: 'pong', who: shooterName, n: 1 });
     // the cup-hit moment: team logo pops out of the cup, geyser of team colour, double ring
     this.hitPops.push({ x, y, side: shooter, t: 0 });
     this.fx.burst(x, y, { count: 40, color: '255,255,255', speed: 260, life: 0.8, size: 14 });
@@ -196,6 +197,7 @@ export default class PongScene {
     this.streakPop = 0;
     if (n === 2) sfx.play('whoosh', { x: e.x, pitch: 0.8 });
     if (n >= 3) sfx.play('fire', { x: e.x });
+    if (n === 3) this.app.stats && this.app.stats.event('highlight', { game: 'pong', text: `${this.name(shooter)} went ON FIRE: 3 cups in a row` });
     if (n < 2) {
       const text = ['SPLASH!', 'SUNK IT!', 'DRINK!', 'CASH!'][Math.floor(Math.random() * 4)];
       // shown on the half that was hit, facing the shooter at the far end
@@ -380,6 +382,8 @@ export default class PongScene {
     this.banners = [];
     this.winner = side;
     this.wonAt = this.time;
+    this.app.stats && this.app.stats.event('game-end', { game: 'pong', winner: this.name(side), detail: `${this.counts[side]} cups left` });
+    if (this.lastSinker) this.app.stats && this.app.stats.event('highlight', { game: 'pong', text: `${this.lastSinker.name} sank the last cup for ${this.name(this.lastSinker.side)}` });
     this.stable = 0;
     const [r, g, b] = this.rgb[side].split(',').map((v) => 0.55 + (v / 255) * 0.6);
     this.app.backdrop.tweak({ tint: [r, g, b] });

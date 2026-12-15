@@ -308,6 +308,7 @@ export default class HotPotatoScene {
 
   explode(b) {
     b.alive = false;
+    this.app.stats && this.app.stats.event('count', { key: 'boom', label: 'Hot Potato explosions', n: 1 });
     const { W, H } = this, nx = b.x / W, ny = b.y / H;
     sfx.play('boom', { x: nx });
     sfx.play('fire', { x: nx, vol: 0.7 });

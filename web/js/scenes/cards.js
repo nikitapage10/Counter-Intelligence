@@ -977,6 +977,8 @@ class Blackjack extends Game {
       if (r[2] === 'lose') { s.drank += n; losses++; } else if (r[2] === 'win' || r[2] === 'bj') { s.gave += n; wins++; if (r[2] === 'bj') bjs++; }
     }
     st.phase = 'done';
+    this.app.stats && this.app.stats.event('count', { key: 'bj', label: 'blackjack hands dealt', n: Math.max(1, wins + losses) });
+    if (bjs) this.app.stats && this.app.stats.event('count', { key: 'bjs', label: 'blackjacks!', n: bjs });
     st.auto = 25;
     if (dbust) this.S.fx.ring(SHOE.x, SHOE.y, { color: '120,255,170', radius: 300 });
     if (bjs) sfx.play('win', { vol: 0.7 });

@@ -216,6 +216,7 @@ export default class TriviaScene {
       if (Math.max(a, b) >= WIN_SCORE && a !== b) {
         this.winner = a > b ? 0 : 1;
         this._go('win');
+        this.app.stats && this.app.stats.event('game-end', { game: 'trivia', winner: TEAMS[this.winner].short, detail: `${a}-${b}` });
         this._splash(COL_X[this.winner] + COL_W / 2, 491, 1.8, 3);
         sfx.play('win', { vol: 0.9 });
         sfx.play('cheer', { x: this.winner ? 0.85 : 0.15, vol: 0.8 });

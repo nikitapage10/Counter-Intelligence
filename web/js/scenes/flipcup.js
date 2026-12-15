@@ -214,6 +214,7 @@ export default class FlipCupScene {
     if (this.winner < 0) {
       this.winner = i;
       this.state = 'done';
+      this.app.stats && this.app.stats.event('game-end', { game: 'flipcup', winner: TEAMS[i].name, detail: `${this.raceT.toFixed(1)} s race` });
       this.stateT = 0;
       this.confetti.burst(this.W / 2, i === 0 ? this.H * 0.8 : this.H * 0.2, 220, 1400);
       this.fx.ring(this.W / 2, this.H / 2, { radius: 900, color: team.rgb, life: 1.3, width: 24 });

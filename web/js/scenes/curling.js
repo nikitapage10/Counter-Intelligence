@@ -205,6 +205,7 @@ export default class CurlingScene {
       const w = this.score[0] > this.score[1] ? 0 : 1;
       this.winner = w;
       this.go('final');
+      this.app.stats && this.app.stats.event('game-end', { game: 'curling', winner: TEAM[w].name, detail: `${this.score[0]}-${this.score[1]}` });
       const [r, g, b] = TEAM[w].rgb.split(',').map((v) => 0.6 + (v / 255) * 0.5);
       this.app.backdrop.tweak({ tint: [r, g, b] });
       setTimeout(() => sfx.play('win'), 700);

@@ -138,6 +138,7 @@ export default class KingsScene {
   }
 
   endGame() {
+    if (!this.over) this.app.stats && this.app.stats.event('count', { key: 'kings', label: 'Kings decks finished', n: 1 });
     this.over = true;
     this.overT = 0;
   }

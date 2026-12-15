@@ -97,6 +97,13 @@ or a photo from their phone. Nothing goes online: everything stays on the laptop
 - **The black start.bat window** shows the phone address and a 4-digit **PIN**.
 - **Guest Wall:** in party mode (autopilot on) new messages slide along the edge for a moment, and
   between games the wall comes up by itself for about a minute, then the rotation carries on.
+- **Party Photos:** photos guests send land as polaroids on the table (Party Photos scene). In party
+  mode it comes up by itself once a few new photos have arrived.
+- **Party Stats:** the night in numbers: time partied, games played, cups sunk, table taps, most
+  played scenes, champions, MVPs (named Pong shooters), best moments and the guest book. It comes up
+  by itself after 3 hours of party mode (every ~30 min), or open it any time (Party tab → Stats, or
+  the remote's Stats button). Stats start fresh each party night; Party tab → Clear stats (tap twice)
+  wipes them by hand. The rehearsal and speed check don't count.
 - **Phone remote:** open `http://<that address>/remote.html` on your phone and enter the PIN: change
   scene, next/previous, music, autopilot, calm, sound, welcome, border, rehearsal, and a Guests tab to
   hide anything you don't want on the table. Rude words are masked automatically.

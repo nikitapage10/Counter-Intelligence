@@ -19,6 +19,9 @@ import { Ambience } from './ambience.js';
 import { Calibrator } from './calibrate.js';
 import { Rehearsal } from './rehearsal.js';
 import { Net } from './net.js';
+import { Stats } from './stats.js';
+import PhotoGlobeScene from './scenes/photoglobe.js';
+import PartyStatsScene from './scenes/partystats.js';
 import GuestWallScene, { drawGuestTicker } from './scenes/guestwall.js';
 import SnowScene from './scenes/snow.js';
 import PondScene from './scenes/pond.js';
@@ -68,7 +71,7 @@ const SCENES = [
   HotSpringsScene, FireworksScene, StargazeScene, ChampagneScene, DiscoScene,
   CoorsFieldScene, MileHighScene,
   CurlingScene, SlamScene, HotPotatoScene,
-  GuestWallScene,
+  GuestWallScene, PhotoGlobeScene, PartyStatsScene,
 ];
 
 class Events {
@@ -145,6 +148,7 @@ class App {
     this.rehearsal = new Rehearsal(this);
     // Guests' phones and the host's phone remote talk to the table through the bridge (app.net).
     this.net = new Net(this);
+    this.stats = new Stats(this);
     this.guestPending = 0; // new messages the guest wall hasn't shown yet
     this.photoPending = 0;
     this.guestTicker = 0; // seconds left for the slim "latest message" ribbon
@@ -300,6 +304,7 @@ class App {
       this.party.update(dt, f);
       this.ambience.update(dt);
       try { this.net.update(dt); } catch (e) { /* the party goes on without phones */ }
+      this.stats.update(dt);
       const sid = this.scene.constructor.id;
       if (sid === 'guestwall') { this.guestPending = 0; this.guestTicker = 0; }
       if (sid === 'photoglobe') this.photoPending = 0;

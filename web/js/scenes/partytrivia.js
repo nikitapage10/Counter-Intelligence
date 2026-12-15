@@ -337,6 +337,7 @@ export default class PartyTriviaScene {
     const n = this.nTeams, best = Math.max(...this.score.slice(0, n));
     this.winners = [...Array(n).keys()].filter((t) => this.score[t] === best);
     this.go('final');
+    this.app.stats && this.app.stats.event('game-end', { game: 'partytrivia', winner: this.winners.map((t) => TEAMS[t].name).join(' & '), detail: this.score.slice(0, n).join('-') });
     sfx.play('win', { vol: 0.9 });
     setTimeout(() => sfx.play('cheer', { vol: 0.8 }), 300);
     const w = TEAMS[this.winners[0]].rgb.split(',').map((v) => 0.65 + (v / 255) * 0.45);

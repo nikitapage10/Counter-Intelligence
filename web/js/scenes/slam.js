@@ -170,6 +170,7 @@ export default class SlamScene {
     this.go('result');
     if (drinkers.length) sfx.play('splash', { vol: 0.6 });
     const champ = this.p.find((p) => p.joined && p.score >= WIN);
+    if (champ && this.winner !== champ) this.app.stats && this.app.stats.event('game-end', { game: 'slam', winner: (PLAYERS[this.p.indexOf(champ)] || {}).name || 'Winner', detail: `first to ${WIN}` });
     if (champ) this.winner = champ;
   }
 

@@ -301,6 +301,7 @@ export default class StackCupScene {
     sfx.play('win', { vol: 0.8 });
     if (this.mode === 'race') {
       this.winner = side;
+      this.app.stats && this.app.stats.event('game-end', { game: 'stackcup', winner: team.name, detail: `${this.raceT.toFixed(1)} s` });
       const [r, g, b] = team.rgb.split(',').map((v) => 0.65 + (v / 255) * 0.45);
       this.app.backdrop?.tweak?.({ tint: [r, g, b] });
       this.go('result');
