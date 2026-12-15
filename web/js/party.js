@@ -11,6 +11,9 @@
 import { sfx } from './sfx.js';
 import { glowSprite, rand, textBothSides, loadImage, groove } from './fx.js';
 
+// Scenes the autopilot only shows on cue (new guest posts, end of night), never in the normal rotation.
+export const SPECIAL = new Set(['guestwall', 'photoglobe', 'partystats']);
+
 export const TRANSITIONS = { dissolve: 'Dissolve', frost: 'Frost wipe', blizzard: 'Blizzard', random: 'Random', off: 'Cut' };
 export const BORDERS = { off: 'No border', glow: 'Edge glow', lights: 'String lights', frost: 'Frost', gold: 'Gold frame', neon: 'Neon' };
 const TRANS_TIME = 1.3;
@@ -57,6 +60,19 @@ export class Party {
     if (!c.autopilot || this.bench || this.welcome || app.tableui.open || (app.calib && app.calib.open)) return;
     const kind = app.scene.constructor.kind || 'ambient';
     const every = (c.autopilotMin || 4) * 60;
+    const id = app.scene.constructor.id;
+    // guest scenes (wall, photos, stats) come up on their own, stay about a minute, then the rotation goes on
+    if (SPECIAL.has(id)) {
+      if (this.sceneTime > (id === 'partystats' ? 120 : 75) && this.idle > 10) this.nextAmbient();
+      return;
+    }
+    if (kind === 'ambient' && !this.trans && this.sceneTime > 15 && this.idle > 8 && this.time - (this.lastGuestShow || -1e9) > 150) {
+      const pick = (sid) => app.sceneList.findIndex((S) => S.id === sid);
+      const wall = pick('guestwall'), photos = pick('photoglobe');
+      const p = app.guestPending || 0, ph = app.photoPending || 0;
+      const target = ph >= 3 && photos >= 0 ? photos : p > 0 && wall >= 0 ? wall : ph > 0 && photos >= 0 && this.time - (this.lastGuestShow || -1e9) > 600 ? photos : -1;
+      if (target >= 0) { this.lastGuestShow = this.time; this.lastAmbient = app.sceneIndex; app.setScene(target); return; }
+    }
     if (kind === 'ambient' && this.sceneTime > every && this.idle > 20) this.nextAmbient();
     // a game nobody has touched for 10 minutes goes back to the ambient rotation
     if (kind === 'game' && this.idle > 600 && this.sceneTime > 600) this.nextAmbient();
@@ -64,9 +80,10 @@ export class Party {
 
   nextAmbient() {
     const app = this.app, list = app.sceneList, perf = this.cfg.perf || {};
-    const ok = list.map((S, i) => i).filter((i) => (list[i].kind || 'ambient') === 'ambient' && !(perf[list[i].id] < 24));
+    const ok = list.map((S, i) => i).filter((i) => (list[i].kind || 'ambient') === 'ambient' && !SPECIAL.has(list[i].id) && !(perf[list[i].id] < 24));
     if (!ok.length) return;
-    const cur = ok.indexOf(app.sceneIndex);
+    let cur = ok.indexOf(app.sceneIndex);
+    if (cur < 0 && this.lastAmbient != null) cur = ok.indexOf(this.lastAmbient);
     app.setScene(ok[(cur + 1) % ok.length]);
   }
 

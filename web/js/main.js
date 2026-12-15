@@ -18,6 +18,8 @@ import { Party, TRANSITIONS, BORDERS } from './party.js';
 import { Ambience } from './ambience.js';
 import { Calibrator } from './calibrate.js';
 import { Rehearsal } from './rehearsal.js';
+import { Net } from './net.js';
+import GuestWallScene, { drawGuestTicker } from './scenes/guestwall.js';
 import SnowScene from './scenes/snow.js';
 import PondScene from './scenes/pond.js';
 import VillageScene from './scenes/village.js';
@@ -66,6 +68,7 @@ const SCENES = [
   HotSpringsScene, FireworksScene, StargazeScene, ChampagneScene, DiscoScene,
   CoorsFieldScene, MileHighScene,
   CurlingScene, SlamScene, HotPotatoScene,
+  GuestWallScene,
 ];
 
 class Events {
@@ -140,6 +143,17 @@ class App {
     this.ambience = new Ambience(this);
     this.calib = new Calibrator(this);
     this.rehearsal = new Rehearsal(this);
+    // Guests' phones and the host's phone remote talk to the table through the bridge (app.net).
+    this.net = new Net(this);
+    this.guestPending = 0; // new messages the guest wall hasn't shown yet
+    this.photoPending = 0;
+    this.guestTicker = 0; // seconds left for the slim "latest message" ribbon
+    const boot = Date.now() - 5000;
+    this.net.on('item', (it) => {
+      if (!it || (it.t && it.t < boot)) return; // old posts loaded at startup aren't news
+      if (it.type === 'photo') this.photoPending++;
+      else { this.guestPending++; this.guestTicker = 25; }
+    });
     this.applyLite();
     // A lost graphics context (driver hiccup) would freeze the photo layer: drop to the plain canvas.
     this.backdrop.canvas.addEventListener('webglcontextlost', (e) => {
@@ -177,6 +191,47 @@ class App {
   }
 
   get sceneList() { return SCENES; }
+
+  sceneIndexOf(id) { return SCENES.findIndex((S) => S.id === id); }
+
+  // Commands from the host's phone remote (web/remote.html, via net.js).
+  remoteCommand(cmd, arg) {
+    const go = (id) => { const i = this.sceneIndexOf(id); if (i >= 0) { this.party.lastAmbient = this.sceneIndex; this.setScene(i); } else this.ui.toast('Not available yet'); };
+    if (this.party.welcome && cmd !== 'welcome') this.party.hideWelcome();
+    switch (cmd) {
+      case 'scene': {
+        const i = Number.isFinite(+arg) && String(arg).trim() !== '' ? +arg : this.sceneIndexOf(arg);
+        if (i >= 0 && i < SCENES.length) this.setScene(i);
+        break;
+      }
+      case 'next': this.setScene(this.sceneIndex + 1); break;
+      case 'prev': this.setScene(this.sceneIndex - 1); break;
+      case 'music': this.toggleMusic(); break;
+      case 'autopilot': this.toggleAutopilot(); break;
+      case 'calm': this.party.toggleCalm(); break;
+      case 'sound': this.toggleSound(); break;
+      case 'welcome': this.toggleWelcome(); break;
+      case 'guestwall': go('guestwall'); break;
+      case 'photos': go('photoglobe'); break;
+      case 'stats': go('partystats'); break;
+      case 'reset': this.scene.reset && this.scene.reset(); this.ui.toast('Reset'); break;
+      case 'border': this.cycleOption('border', BORDERS, BORDERS[arg] ? arg : undefined); break;
+      case 'transition': this.cycleOption('transition', TRANSITIONS, TRANSITIONS[arg] ? arg : undefined); break;
+      case 'rehearsal': this.tableui.close(); this.rehearsal.start(); break;
+      default: break;
+    }
+  }
+
+  // Extra state for the phone remote (net.js adds scene, scenes, music, autopilot, sound...).
+  remoteState() {
+    const c = this.config, b = this.party.bench;
+    return {
+      calm: !!this.party.calm,
+      border: BORDERS[c.border || 'off'] || c.border,
+      transition: TRANSITIONS[c.transition || 'random'] || c.transition,
+      status: this.rehearsal.active ? 'Rehearsal running' : b ? 'Speed check running' : `${Math.round(this.fps)} fps`,
+    };
+  }
 
   screenToTable(cx, cy) { return this.warp.screenToTable(cx, cy); }
 
@@ -244,6 +299,11 @@ class App {
       this.rehearsal.update(dt);
       this.party.update(dt, f);
       this.ambience.update(dt);
+      try { this.net.update(dt); } catch (e) { /* the party goes on without phones */ }
+      const sid = this.scene.constructor.id;
+      if (sid === 'guestwall') { this.guestPending = 0; this.guestTicker = 0; }
+      if (sid === 'photoglobe') this.photoPending = 0;
+      if (this.guestTicker > 0) this.guestTicker -= dt;
       const p = this.party;
       if (p.bench && p.bench.done && f.touches.length && p.time - p.bench.shownAt > 1.5) p.closeBench();
       if (p.welcome || p.bench) { f.touches = []; f.touch.fill(0); }
@@ -262,6 +322,10 @@ class App {
       this.drawSimCups(ctx);
       const p = this.party;
       p.renderBuddies(ctx);
+      // party mode: a new guest message slides along the edge for a moment (the wall itself comes up between games)
+      if (this.guestTicker > 0 && this.config.autopilot && !p.welcome && !p.bench && this.scene.constructor.id !== 'photoglobe') {
+        try { drawGuestTicker(ctx, this, performance.now() / 1000); } catch (e) { /* ignore */ }
+      }
       if (this.music) this.drawMusic(ctx);
       p.renderBorder(ctx);
       p.renderTransition(ctx);

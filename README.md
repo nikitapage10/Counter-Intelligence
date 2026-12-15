@@ -87,6 +87,20 @@ four fingertip touches (plus an accuracy check), measure a hand and a cup to set
 heights, then a live test with swipe speeds. Without a Kinect it runs as mouse practice and saves
 nothing. If the Kinect stops sending, touches and cups are dropped instead of freezing.
 
+## Phones: guest wall, photos and the remote
+Guests on the party Wi-Fi scan the QR code on the table (Guest Wall scene) and send a short message
+or a photo from their phone. Nothing goes online: everything stays on the laptop in `party-data/`.
+
+- **One-time setup:** right-click `setup-party-wifi.bat` → Run as administrator (it lets phones reach
+  the laptop on port 8080, on Private networks only). Set the party Wi-Fi to **Private** in Windows.
+  Some guest/mesh networks block phones from reaching laptops: use the main Wi-Fi.
+- **The black start.bat window** shows the phone address and a 4-digit **PIN**.
+- **Guest Wall:** in party mode (autopilot on) new messages slide along the edge for a moment, and
+  between games the wall comes up by itself for about a minute, then the rotation carries on.
+- **Phone remote:** open `http://<that address>/remote.html` on your phone and enter the PIN: change
+  scene, next/previous, music, autopilot, calm, sound, welcome, border, rehearsal, and a Guests tab to
+  hide anything you don't want on the table. Rude words are masked automatically.
+
 ## Rehearsal (Y, or Party tab → Rehearsal)
 A ~10 minute dress rehearsal: every scene plays for 15 s with fake fingers and cups, the demo beat
 runs for part of it, and borders change along the way. A yellow caption bottom-left shows the time,

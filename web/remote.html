@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#090d1c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="format-detection" content="telephone=no">
+<title>Table remote</title>
+<style>
+  :root { --bg: #090d1c; --card: rgba(255,255,255,0.07); --line: rgba(255,255,255,0.14); --text: #f4f6ff; --dim: #9aa4c8;
+          --gold: #ffd479; --red: #ff5c7a; --green: #4be3a0; --ice: #8fd3ff; --violet: #b08cff; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; min-height: 100vh; min-height: 100dvh;
+         padding: max(12px, env(safe-area-inset-top)) 12px max(20px, env(safe-area-inset-bottom));
+         background: radial-gradient(120% 50% at 50% -10%, rgba(120,90,255,0.3), transparent 60%), radial-gradient(80% 40% at 100% 100%, rgba(255,80,140,0.14), transparent 60%), var(--bg);
+         background-attachment: fixed; user-select: none; -webkit-user-select: none; }
+  main { max-width: 560px; margin: 0 auto; }
+  .hidden { display: none !important; }
+  h1 { font-size: 22px; margin: 4px 0 12px; display: flex; align-items: center; gap: 10px; }
+  h1 .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--red); box-shadow: 0 0 10px var(--red); }
+  h1 .dot.on { background: var(--green); box-shadow: 0 0 10px var(--green); }
+  h1 .sp { flex: 1; }
+  h1 button.link { font-size: 14px; padding: 8px 12px; min-height: 0; }
+  button { font: inherit; font-weight: 700; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+           min-height: 64px; padding: 10px; cursor: pointer; touch-action: manipulation; }
+  button:active { transform: scale(.97); background: rgba(255,255,255,0.16); }
+  button.on { border-color: rgba(75,227,160,0.75); background: rgba(75,227,160,0.16); }
+  button.primary { color: #1b1300; background: linear-gradient(180deg, #ffe3a3, var(--gold)); border: 0; }
+  .em { display: block; font-size: 24px; margin-bottom: 2px; }
+  .now { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 14px 16px; margin-bottom: 12px; }
+  .now .k { font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: var(--dim); }
+  .now .t { font-size: 24px; font-weight: 800; margin-top: 2px; }
+  .now .s { font-size: 14px; color: var(--dim); margin-top: 4px; min-height: 1.2em; }
+  .nav { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+  .nav button { min-height: 78px; font-size: 20px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+  .grid button { font-size: 14px; min-height: 84px; }
+  .sec { font-size: 13px; letter-spacing: 1px; text-transform: uppercase; color: var(--dim); margin: 16px 4px 8px; }
+  .scenes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .scenes button { min-height: 58px; font-size: 15px; text-align: left; padding: 8px 12px; display: flex; flex-direction: column; justify-content: center; }
+  .scenes button small { color: var(--dim); font-weight: 500; font-size: 12px; }
+  .scenes button.cur { border-color: var(--gold); background: rgba(255,212,121,0.14); }
+  .tabs { position: sticky; top: 0; z-index: 5; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 6px 0 10px; background: linear-gradient(var(--bg) 80%, transparent); }
+  .tabs button { min-height: 50px; }
+  .tabs button.sel { border-color: var(--violet); background: rgba(176,140,255,0.2); }
+  .pin { text-align: center; padding-top: 10vh; }
+  .pin h2 { font-size: 26px; margin: 0 0 6px; }
+  .pin p { color: var(--dim); margin: 0 0 18px; }
+  .pin input { font: inherit; font-size: 40px; letter-spacing: 16px; text-align: center; width: 230px; padding: 12px; border-radius: 16px;
+               border: 1px solid var(--line); background: rgba(0,0,0,0.3); color: var(--text); outline: none; }
+  .pin input:focus { border-color: var(--gold); }
+  .pin button { display: block; width: 230px; margin: 14px auto 0; }
+  .pin .err { color: var(--red); min-height: 1.4em; margin-top: 12px; }
+  .feed { display: flex; flex-direction: column; gap: 8px; }
+  .item { display: flex; gap: 12px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 10px; }
+  .item.off { opacity: .45; }
+  .item .th { width: 64px; height: 64px; border-radius: 10px; object-fit: cover; background: #000; flex: none; }
+  .item .bub { width: 64px; height: 64px; border-radius: 10px; flex: none; display: grid; place-items: center; font-size: 28px; background: rgba(255,255,255,0.06); }
+  .item .tx { flex: 1; min-width: 0; }
+  .item .nm { font-weight: 700; }
+  .item .nm small { color: var(--dim); font-weight: 500; margin-left: 6px; }
+  .item .msg { color: #dfe4ff; word-wrap: break-word; overflow-wrap: anywhere; }
+  .item button { min-height: 48px; min-width: 84px; font-size: 14px; flex: none; }
+  .item button.hide { border-color: rgba(255,92,122,0.6); }
+  .empty { color: var(--dim); text-align: center; padding: 30px 10px; }
+  #toast { position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translate(-50%, 160%); padding: 12px 16px; border-radius: 14px;
+           background: #18203d; border: 1px solid var(--line); font-weight: 600; transition: transform .25s; z-index: 10; max-width: calc(100% - 24px); text-align: center; }
+  #toast.show { transform: translate(-50%, 0); }
+</style>
+</head>
+<body>
+<main>
+  <section id="pinView" class="pin hidden">
+    <h2>🎛️ Table remote</h2>
+    <p>Enter the 4-digit PIN shown in the bridge window on the laptop.</p>
+    <input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" placeholder="••••">
+    <button class="primary" id="pinGo">Connect</button>
+    <div class="err" id="pinErr"></div>
+  </section>
+
+  <section id="appView" class="hidden">
+    <h1><span class="dot" id="dot"></span><span>Table remote</span><span class="sp"></span><button class="link" id="logout">PIN</button></h1>
+    <div class="tabs"><button id="tabCtl" class="sel">🎛️ Control</button><button id="tabMod">🛡️ Guests <span id="modCount"></span></button></div>
+
+    <div id="ctlView">
+      <div class="now">
+        <div class="k">On the table now</div>
+        <div class="t" id="curTitle">…</div>
+        <div class="s" id="curInfo"></div>
+      </div>
+      <div class="nav">
+        <button data-cmd="prev"><span class="em">◀</span>Previous</button>
+        <button data-cmd="next"><span class="em">▶</span>Next</button>
+      </div>
+      <div class="grid">
+        <button data-cmd="music" data-flag="music"><span class="em">🎵</span>Music</button>
+        <button data-cmd="autopilot" data-flag="autopilot"><span class="em">🤖</span>Autopilot</button>
+        <button data-cmd="sound" data-flag="sound"><span class="em">🔔</span>Sound</button>
+        <button data-cmd="calm" data-flag="calm"><span class="em">🌌</span>Calm mode</button>
+        <button data-cmd="welcome" data-flag="welcome"><span class="em">👋</span>Welcome</button>
+        <button data-cmd="reset"><span class="em">↺</span>Reset scene</button>
+        <button data-cmd="guestwall"><span class="em">💬</span>Guest wall</button>
+        <button data-cmd="photos"><span class="em">📸</span>Photos</button>
+        <button data-cmd="stats"><span class="em">🏆</span>Party stats</button>
+        <button data-cmd="border"><span class="em">🖼️</span>Border<br><small id="borderName"></small></button>
+        <button data-cmd="transition"><span class="em">✨</span>Transition<br><small id="transName"></small></button>
+        <button data-cmd="rehearsal"><span class="em">🎬</span>Rehearsal</button>
+      </div>
+      <div class="sec">Scenes &amp; games</div>
+      <div class="scenes" id="scenes"></div>
+    </div>
+
+    <div id="modView" class="hidden">
+      <div class="sec">Newest first · tap Hide to take it off the table</div>
+      <div class="feed" id="feed"><div class="empty">No messages or photos yet.</div></div>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var KEY = 'ci-remote-pin';
+  var pin = '';
+  try { pin = localStorage.getItem(KEY) || ''; } catch (e) {}
+  var state = null, scenesSig = '', feedSeq = 0, items = {}, tab = 'ctl', online = false;
+
+  var toastTimer = 0;
+  function toast(msg) {
+    var t = $('toast'); t.textContent = msg; t.className = 'show';
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.className = ''; }, 1800);
+  }
+
+  function api(method, url, body) {
+    var opts = { method: method, cache: 'no-store', headers: { 'X-Pin': pin } };
+    if (body !== undefined) { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
+    return fetch(url, opts).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (d) { return { status: r.status, data: d }; });
+    }, function () { return { status: 0, data: null }; });
+  }
+
+  function showPin(msg) {
+    $('appView').classList.add('hidden');
+    $('pinView').classList.remove('hidden');
+    $('pinErr').textContent = msg || '';
+    $('pin').value = '';
+    setTimeout(function () { $('pin').focus(); }, 50);
+  }
+  function showApp() {
+    $('pinView').classList.add('hidden');
+    $('appView').classList.remove('hidden');
+  }
+
+  function tryPin(p) {
+    pin = p;
+    return api('GET', '/api/remote/state').then(function (r) {
+      if (r.status === 200) {
+        try { localStorage.setItem(KEY, pin); } catch (e) {}
+        showApp(); applyState(r.data); return true;
+      }
+      if (r.status === 403) showPin('That PIN didn’t work. (Too many tries locks you out for a minute.)');
+      else showPin('Can’t reach the table. Are you on the party Wi-Fi?');
+      return false;
+    });
+  }
+  $('pinGo').addEventListener('click', function () {
+    var p = $('pin').value.replace(/\D/g, '');
+    if (p.length !== 4) { $('pinErr').textContent = 'The PIN has 4 digits.'; return; }
+    tryPin(p);
+  });
+  $('pin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('pinGo').click(); });
+  $('pin').addEventListener('input', function () { if ($('pin').value.replace(/\D/g, '').length === 4) $('pinGo').click(); });
+  $('logout').addEventListener('click', function () { try { localStorage.removeItem(KEY); } catch (e) {} showPin(''); });
+
+  // ---- tabs
+  function setTab(t) {
+    tab = t;
+    $('tabCtl').classList.toggle('sel', t === 'ctl'); $('tabMod').classList.toggle('sel', t === 'mod');
+    $('ctlView').classList.toggle('hidden', t !== 'ctl'); $('modView').classList.toggle('hidden', t !== 'mod');
+    if (t === 'mod') loadFeed();
+  }
+  $('tabCtl').addEventListener('click', function () { setTab('ctl'); });
+  $('tabMod').addEventListener('click', function () { setTab('mod'); });
+
+  // ---- commands
+  function send(cmd, arg) {
+    if (navigator.vibrate) try { navigator.vibrate(12); } catch (e) {}
+    return api('POST', '/api/remote/cmd', { cmd: cmd, arg: arg === undefined ? null : arg }).then(function (r) {
+      if (r.status === 403) showPin('Please enter the PIN again.');
+      else if (r.status !== 200) toast('Couldn’t reach the table');
+      setTimeout(pollState, 700);
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-cmd]'), function (b) {
+    b.addEventListener('click', function () {
+      send(b.getAttribute('data-cmd'));
+      var label = b.textContent.replace(/\s+/g, ' ').trim();
+      toast(label.replace(/^\S+\s/, '') + ' ✓');
+    });
+  });
+
+  // ---- state
+  function applyState(d) {
+    var s = d && d.state;
+    var fresh = s && d.age >= 0 && d.age < 5000;
+    online = !!fresh;
+    $('dot').classList.toggle('on', online);
+    if (!s) { $('curTitle').textContent = 'Waiting for the table…'; $('curInfo').textContent = 'Is the app open on the laptop?'; return; }
+    state = s;
+    var list = Array.isArray(s.scenes) ? s.scenes : [];
+    var cur = null;
+    for (var i = 0; i < list.length; i++) if (list[i].id === s.scene || list[i].i === s.sceneIndex) { cur = list[i]; break; }
+    $('curTitle').textContent = s.title || (cur && cur.title) || s.scene || '—';
+    var info = [];
+    if (s.kind || (cur && cur.kind)) info.push((s.kind || cur.kind) === 'game' ? 'Game' : 'Scene');
+    if (s.status) info.push(String(s.status));
+    if (s.guests) { var nm = s.guests.messages || 0, np = s.guests.photos || 0; info.push(nm + (nm === 1 ? ' message · ' : ' messages · ') + np + (np === 1 ? ' photo' : ' photos')); }
+    if (!fresh) info.push('table not responding');
+    $('curInfo').textContent = info.join(' · ');
+    Array.prototype.forEach.call(document.querySelectorAll('[data-flag]'), function (b) {
+      b.classList.toggle('on', !!s[b.getAttribute('data-flag')]);
+    });
+    $('borderName').textContent = s.border ? String(s.border) : '';
+    $('transName').textContent = s.transition ? String(s.transition) : '';
+
+    var sig = list.map(function (x) { return x.i + ':' + x.title; }).join('|');
+    if (sig !== scenesSig) {
+      scenesSig = sig;
+      var box = $('scenes'); box.innerHTML = '';
+      list.forEach(function (x) {
+        var b = document.createElement('button');
+        b.setAttribute('data-i', x.i);
+        b.innerHTML = '<span></span><small></small>';
+        b.firstChild.textContent = x.title || x.id;
+        b.lastChild.textContent = x.kind === 'game' ? '🎲 game' : '❄️ scene';
+        b.addEventListener('click', function () { send('scene', x.i); toast((x.title || x.id) + ' ✓'); });
+        box.appendChild(b);
+      });
+    }
+    var curI = cur ? cur.i : s.sceneIndex;
+    Array.prototype.forEach.call($('scenes').children, function (b) { b.classList.toggle('cur', +b.getAttribute('data-i') === curI); });
+  }
+  function pollState() {
+    if ($('appView').classList.contains('hidden')) return;
+    api('GET', '/api/remote/state').then(function (r) {
+      if (r.status === 403) { showPin('Please enter the PIN again.'); return; }
+      if (r.status !== 200) { online = false; $('dot').classList.remove('on'); return; }
+      applyState(r.data);
+    });
+  }
+
+  // ---- moderation
+  function loadFeed() {
+    if ($('appView').classList.contains('hidden')) return;
+    api('GET', '/api/guest/feed?since=' + feedSeq).then(function (r) {
+      if (r.status === 403) { showPin('Please enter the PIN again.'); return; }
+      if (r.status !== 200 || !r.data) return;
+      if (r.data.seq < feedSeq) { feedSeq = 0; items = {}; return loadFeed(); }
+      (r.data.items || []).forEach(function (it) { items[it.id] = it; });
+      feedSeq = r.data.seq || feedSeq;
+      renderFeed();
+    });
+  }
+  function ago(t) {
+    var s = Math.max(0, (Date.now() - t) / 1000);
+    if (s < 60) return 'just now';
+    if (s < 3600) return Math.floor(s / 60) + ' min ago';
+    return Math.floor(s / 3600) + ' h ago';
+  }
+  function renderFeed() {
+    var list = Object.keys(items).map(function (k) { return items[k]; }).sort(function (a, b) { return b.t - a.t; });
+    var vis = list.filter(function (x) { return !x.hidden; }).length;
+    $('modCount').textContent = list.length ? '(' + vis + ')' : '';
+    var box = $('feed');
+    if (!list.length) { box.innerHTML = '<div class="empty">No messages or photos yet.</div>'; return; }
+    // reuse rows so thumbnails don't reload on every poll
+    var existing = {};
+    Array.prototype.forEach.call(box.querySelectorAll('.item'), function (el) { existing[el.getAttribute('data-id')] = el; });
+    box.innerHTML = '';
+    list.forEach(function (it) {
+      var el = existing[it.id];
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'item';
+        el.setAttribute('data-id', it.id);
+        var th;
+        if (it.type === 'photo') {
+          th = document.createElement('img'); th.className = 'th'; th.loading = 'lazy'; th.alt = '';
+          th.src = it.url;
+        } else { th = document.createElement('div'); th.className = 'bub'; th.textContent = '💬'; }
+        var tx = document.createElement('div'); tx.className = 'tx';
+        tx.innerHTML = '<div class="nm"><span></span><small></small></div><div class="msg"></div>';
+        var btn = document.createElement('button');
+        btn.addEventListener('click', function () {
+          var cur = items[it.id];
+          var next = !cur.hidden;
+          btn.disabled = true;
+          api('POST', '/api/host/hide', { id: it.id, hidden: next }).then(function (r) {
+            btn.disabled = false;
+            if (r.status === 200) { cur.hidden = next; renderFeed(); toast(next ? 'Hidden from the table' : 'Back on the table'); loadFeed(); }
+            else if (r.status === 403) showPin('Please enter the PIN again.');
+            else toast('Couldn’t change that');
+          });
+        });
+        el.appendChild(th); el.appendChild(tx); el.appendChild(btn);
+      }
+      el.querySelector('.nm span').textContent = it.name || 'Guest';
+      el.querySelector('.nm small').textContent = ago(it.t) + (it.hidden ? ' · hidden' : '');
+      el.querySelector('.msg').textContent = it.type === 'photo' ? '📸 photo' : (it.text || '');
+      var b = el.querySelector('button');
+      b.textContent = it.hidden ? 'Show' : 'Hide';
+      b.className = it.hidden ? '' : 'hide';
+      el.classList.toggle('off', !!it.hidden);
+      box.appendChild(el);
+    });
+  }
+
+  setInterval(pollState, 1500);
+  setInterval(function () { if (tab === 'mod' || Object.keys(items).length) loadFeed(); }, 4000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { pollState(); loadFeed(); } });
+
+  if (pin) tryPin(pin); else showPin('');
+  loadFeed();
+})();
+</script>
+</body>
+</html>
