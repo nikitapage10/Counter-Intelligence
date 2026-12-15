@@ -76,7 +76,10 @@ const SOLVER_SRC = solver.toString();
     const f = app.field, orig = f.finish.bind(f);
     f.finish = function () { orig(); f.touches = window.__touches.map((t) => ({ x: t.x / app.W, y: t.y / app.H })); };
     window.__events = [];
-    app.stats = { event: (n, d) => window.__events.push([n, d]) };
+    // record stats events without replacing the real stats object (main.js uses it every frame)
+    if (!app.stats) app.stats = { event() {}, update() {} };
+    const origEvent = app.stats.event.bind(app.stats);
+    app.stats.event = (n, d) => { if (window.__mute) return; window.__events.push([n, d]); return origEvent(n, d); };
   });
   // symbol drawings in the manual match the game's
   const pathDiff = await p.evaluate(async (paths) => {
@@ -88,6 +91,7 @@ const SOLVER_SRC = solver.toString();
   // 3. many bombs, solved directly through scene.press()
   const res = await p.evaluate(({ M, src }) => {
     const S = (0, eval)('(' + src + ')')(M);
+    window.__mute = true; // keep hundreds of test bombs out of the party stats
     const sc = window.app.scene, out = { ok: 0, bad: [], neg: 0 };
     const visible = () => ({ serial: sc.bomb.serial, bells: sc.bomb.bells, ribbon: sc.bomb.ribbon, wires: sc.bomb.wires, keypad: sc.bomb.keypad, flashes: sc.bomb.lights.seq, reading: sc.bomb.dial.reading });
     for (let i = 0; i < 400; i++) {
@@ -100,7 +104,8 @@ const SOLVER_SRC = solver.toString();
       if (mods.includes('keypad')) for (const k of S.keys(v)) sc.press(`key:${k}`);
       if (mods.includes('lights')) for (let st = 0; st < 3; st++) for (const c of S.lights(v, st)) sc.press(`light:${c}`);
       if (mods.includes('dial')) { const t = S.dial(v); let g = 0; while (sc.dialPos !== t && g++ < 10) sc.press('dial:right'); sc.press('dial:set'); }
-      if (sc.state === 'defused' && sc.strikes === 0) out.ok++; else out.bad.push(`${v.serial} ${sc.bomb.difficulty} state=${sc.state} strikes=${sc.strikes} solved=${JSON.stringify(sc.solved)}`);
+      const nWant = sc.bomb.difficulty === 'easy' ? 3 : 4;
+      if (sc.state === 'defused' && sc.strikes === 0 && mods.length === nWant) out.ok++; else out.bad.push(`${v.serial} ${sc.bomb.difficulty} modules=${mods.length} state=${sc.state} strikes=${sc.strikes} solved=${JSON.stringify(sc.solved)}`);
     }
     // a wrong answer is a strike
     for (let i = 0; i < 50; i++) {
@@ -110,6 +115,7 @@ const SOLVER_SRC = solver.toString();
       if (sc.strikes === 1 && !sc.solved.wires) out.neg++;
     }
     sc.reset();
+    window.__mute = false;
     return out;
   }, { M, src: SOLVER_SRC });
   console.log(`direct: ${res.ok}/400 bombs defused with 0 strikes; wrong wire -> strike ${res.neg}/50`);
@@ -123,7 +129,7 @@ const SOLVER_SRC = solver.toString();
     await p.evaluate((pos) => { window.__touches = [{ x: pos[0], y: pos[1] }]; }, pos);
     await p.waitForFunction((n) => (window.app.scene.presses || 0) > n || window.app.scene.state !== 'live', before, { timeout: 60000, polling: 30 });
     await p.evaluate(() => { window.__touches = []; });
-    await p.waitForFunction((id) => { const c = window.app.scene.controls.find((q) => q.id === id); return !c || c.free > 0.2; }, id, { timeout: 60000, polling: 30 });
+    await p.waitForFunction((id) => { const c = window.app.scene.controls.find((q) => q.id === id); return !c || c.free > 0.2 || window.app.scene.state !== 'live'; }, id, { timeout: 60000, polling: 30 });
   };
   for (const [side, diff] of [[1, 'normal'], [0, 'easy']]) {
     await p.evaluate((d) => { window.app.scene.reset(); window.app.scene.difficulty = d; }, diff);
@@ -161,7 +167,7 @@ const SOLVER_SRC = solver.toString();
   await p.waitForTimeout(1200);
   await p.screenshot({ path: `${OUT}/bomb-boom.png` });
   const ev = await p.evaluate(() => window.__events.map((e) => e[0] + ':' + (e[1].winner || e[1].text || '')));
-  console.log('stats events:', ev.join(' | '));
+  console.log('stats events:', ev.slice(-8).join(' | '));
   if (errs.length) { fails++; console.log('page errors:\n' + errs.join('\n')); }
   console.log(fails ? `${fails} FAILURE(S)` : 'ALL BOMB TESTS PASSED');
   await b.close();

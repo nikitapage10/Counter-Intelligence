@@ -75,6 +75,7 @@ export default class PictionaryScene {
     this.timerPos = { x: 1400, y: H - 100, r: 62 };
     this.drawRect = { x0: 150, y0: 150, x1: W - 30, y1: H - 200 };
     this.startBtns = [new TouchButton(W / 2 - 420, H / 2 + 150, 85), new TouchButton(W / 2 + 420, H / 2 - 150, 85)];
+    this.againBtns = [new TouchButton(W - 140, H / 2 + 160, 80), new TouchButton(140, H / 2 - 160, 80)];
     this.nextBtns = [new TouchButton(W / 2 + 600, H / 2 + 175, 70), new TouchButton(W / 2 - 600, H / 2 - 175, 70)];
     this.layer = document.createElement('canvas');
     this.layer.width = W;
@@ -185,7 +186,7 @@ export default class PictionaryScene {
       sfx.play('win');
       sfx.play('cheer', { vol: 0.7 });
       this.app.stats && this.app.stats.event('score', { game: 'pictionary', who: TEAMS[t].name, n: 1 });
-      if (secs <= 12) this.app.stats && this.app.stats.event('highlight', { game: 'pictionary', text: `${TEAMS[t].name} guessed "${this.word.word}" from a drawing in ${Math.max(1, secs)} seconds` });
+
     } else {
       sfx.play('buzz');
     }
@@ -201,6 +202,8 @@ export default class PictionaryScene {
       sfx.play('win');
       sfx.play('cheer');
       this.confetti.burst(this.W / 2, this.H / 2, 260, 1500);
+      const fast = this.gallery.filter((g) => g.got).sort((x, y) => x.secs - y.secs)[0];
+      if (fast && fast.secs <= 20) this.app.stats && this.app.stats.event('highlight', { game: 'pictionary', text: `${TEAMS[fast.team].name} guessed "${fast.word}" from a drawing in ${Math.max(1, fast.secs)} seconds` });
       this.app.stats && this.app.stats.event('game-end', {
         game: 'pictionary', winner: this.winner < 0 ? 'tie' : TEAMS[this.winner].name, detail: `${a}-${b} after ${this.gallery.length} drawings`,
       });
@@ -325,12 +328,16 @@ export default class PictionaryScene {
     g.fillStyle = '#1c2422';
     g.fillRect(0, 0, tw, th);
     g.save();
-    if (this.team === 1) { g.translate(tw, th); g.rotate(Math.PI); }
-    const r = this.drawRect, s = Math.min(tw / (r.x1 - r.x0 + 40), th / (r.y1 - r.y0 + 40));
+    // frame the drawing itself (screen coords), padded, at least a third of the table wide
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const st of this.strokes) for (const p of st.pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+    if (!isFinite(x0)) { x0 = W / 2; x1 = W / 2; y0 = H / 2; y1 = H / 2; }
+    const bw = Math.max(W / 3, x1 - x0 + 80), bh = Math.max(H / 3, y1 - y0 + 80);
+    const s = Math.min(tw / bw, th / bh), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     g.translate(tw / 2, th / 2);
+    if (this.team === 1) g.rotate(Math.PI);
     g.scale(s, s);
-    const cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
-    g.translate(-(this.team === 0 ? cx : W - cx), -(this.team === 0 ? cy : H - cy));
+    g.translate(-cx, -cy);
     g.drawImage(this.layer, 0, 0);
     for (const l of this.live) paintStroke(g, l.s);
     g.restore();
@@ -347,7 +354,7 @@ export default class PictionaryScene {
 
     if (this.state === 'title' || this.state === 'over') {
       const ok = this.state === 'title' || this.stateT > 3;
-      for (const b of this.startBtns) {
+      for (const b of this.state === 'title' ? this.startBtns : this.againBtns) {
         b.enabled = ok;
         if (b.update(dt, field, W, H)) { sfx.play('click'); this.startGame(); return; }
       }
@@ -654,7 +661,7 @@ export default class PictionaryScene {
       ctx.restore();
     }
     this.confetti.render(ctx);
-    for (const b of this.startBtns) drawButton(ctx, b, 'AGAIN', { rgb: '255,215,90', t, size: 0.34, alpha: clamp(this.stateT - 3, 0, 1) });
+    for (const b of this.againBtns) drawButton(ctx, b, 'AGAIN', { rgb: '255,215,90', t, size: 0.34, alpha: clamp(this.stateT - 3, 0, 1) });
   }
 
   // Bottom half of the table, as seen from the bottom edge: title + the drawings with their words.

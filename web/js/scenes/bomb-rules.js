@@ -74,7 +74,8 @@ export function generate(serial, difficulty = 'normal') {
   const pick = (a) => a[Math.floor(r() * a.length)];
   const shuffle = (a) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const b = { serial, difficulty, bells: Math.floor(r() * 4), ribbon: pick(Object.keys(RIBBONS)) };
-  b.modules = difficulty === 'easy' ? MODULES.filter((m) => m !== pick(MODULES)) : MODULES.slice();
+  const drop = pick(MODULES);
+  b.modules = difficulty === 'easy' ? MODULES.filter((m) => m !== drop) : MODULES.slice();
   const n = 3 + Math.floor(r() * 4);
   b.wires = Array.from({ length: n }, () => pick(Object.keys(WIRE_COLORS)));
   b.keypad = shuffle(SYMBOLS.map((s) => s.id)).slice(0, 4);

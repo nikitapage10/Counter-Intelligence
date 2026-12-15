@@ -399,8 +399,8 @@ export default class BombScene {
     shade(ctx, W / 2, H / 2, 1600, 700, 0.7);
     for (const rot of [0, Math.PI]) {
       face(ctx, W / 2, H / 2, rot, (g) => {
-        label(g, 'BOMB DEFUSAL', 0, 300, { size: 74, color: '#fff', glow: '#ff5a3a' });
-        label(g, 'Defusers touch DEFUSE FROM HERE on their side. Experts read the manual.', 0, 220, { size: 28, weight: 700, color: '#ffe3c8' });
+        label(g, 'BOMB DEFUSAL', 0, 322, { size: 74, color: '#fff', glow: '#ff5a3a' });
+        label(g, 'Defusers touch DEFUSE FROM HERE on their side. Experts read the manual.', 0, 252, { size: 28, weight: 700, color: '#ffe3c8' });
       });
     }
     this.drawManualCode(ctx, W / 2, H / 2, 230, [0, Math.PI]);
@@ -796,7 +796,8 @@ export default class BombScene {
 
   drawDefused(ctx) {
     const { W, H } = this, t = this.time, k = clamp(this.stateT * 2, 0, 1);
-    shade(ctx, W / 2, H / 2, 1400, 700, 0.5 * k);
+    ctx.fillStyle = `rgba(4,10,6,${0.6 * k})`;
+    ctx.fillRect(0, 0, W, H);
     for (const rot of [0, Math.PI]) {
       face(ctx, W / 2, H / 2, rot, (g) => {
         g.save();
