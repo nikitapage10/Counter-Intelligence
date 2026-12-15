@@ -17,6 +17,7 @@ import { MusicViz, STYLES, RANDOM_MODES } from './musicviz.js';
 import { Party, TRANSITIONS, BORDERS } from './party.js';
 import { Ambience } from './ambience.js';
 import { Calibrator } from './calibrate.js';
+import { Rehearsal } from './rehearsal.js';
 import SnowScene from './scenes/snow.js';
 import PondScene from './scenes/pond.js';
 import VillageScene from './scenes/village.js';
@@ -138,6 +139,7 @@ class App {
     this.party = new Party(this);
     this.ambience = new Ambience(this);
     this.calib = new Calibrator(this);
+    this.rehearsal = new Rehearsal(this);
     this.applyLite();
     // A lost graphics context (driver hiccup) would freeze the photo layer: drop to the plain canvas.
     this.backdrop.canvas.addEventListener('webglcontextlost', (e) => {
@@ -238,6 +240,8 @@ class App {
       return;
     }
     if (this.mode !== 'fit') {
+      this.rehearsal.inject(f, dt);
+      this.rehearsal.update(dt);
       this.party.update(dt, f);
       this.ambience.update(dt);
       const p = this.party;
@@ -263,7 +267,9 @@ class App {
       p.renderTransition(ctx);
       p.renderWelcome(ctx);
       p.renderBench(ctx);
+      this.rehearsal.afterRender();
       this.tableui.render(ctx);
+      this.rehearsal.render(ctx);
       if (this.debug) this.drawDebug(ctx);
       // a scene change asked for this frame: snapshot what's on screen now, then switch
       if (this._pendingScene != null) { p.capture(); this._applyScene(this._pendingScene, true); }
@@ -476,6 +482,7 @@ class App {
       case 'x': this.cycleOption('transition', TRANSITIONS); break;
       case 'v': this.party.startBench(); break;
       case 'u': this.tableui.close(); this.calib.start(); break;
+      case 'y': this.rehearsal.start(); break;
     }
   }
 

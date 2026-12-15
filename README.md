@@ -87,6 +87,15 @@ four fingertip touches (plus an accuracy check), measure a hand and a cup to set
 heights, then a live test with swipe speeds. Without a Kinect it runs as mouse practice and saves
 nothing. If the Kinect stops sending, touches and cups are dropped instead of freezing.
 
+## Rehearsal (Y, or Party tab → Rehearsal)
+A ~10 minute dress rehearsal: every scene plays for 15 s with fake fingers and cups, the demo beat
+runs for part of it, and borders change along the way. A yellow caption bottom-left shows the time,
+scene and fps, so you can film it. At the end it puts back what you had and downloads
+`rehearsal-report-….html` (fps per scene, slowest frames, any errors, a picture of each scene).
+Press Y again to stop early. Send the report (and the video) to Claude.
+
+When the Kinect arrives, follow [KINECT-DAY-ONE.md](KINECT-DAY-ONE.md) step by step.
+
 ## Mile High Pong
 Pick a college team for each end with the on-table arrows or SEARCH (all ~1,200 NCAA schools,
 on-table keyboard). Line cups up on the rack template; sinking a cup = lifting it out. Rule buttons

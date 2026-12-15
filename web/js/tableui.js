@@ -265,6 +265,7 @@ export class TableUI {
       { id: 'bud', label: 'Cup buddies', on: c.cupBuddies !== false, press: () => { c.cupBuddies = c.cupBuddies === false; app.saveConfig(); } },
       { id: 'bench', label: 'Speed check', press: () => { this.close(); party.startBench(); } },
       { id: 'kin', label: 'Kinect setup', press: () => { this.close(); if (app.calib) app.calib.start(); } },
+      { id: 'reh', label: 'Rehearsal', press: () => { this.close(); app.rehearsal.start(); } },
     ]);
   }
 
