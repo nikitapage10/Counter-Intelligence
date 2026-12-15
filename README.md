@@ -70,6 +70,8 @@ Games: Mile High Pong, Kings, Card Table (Poker Night, Blackjack, Ride the Bus, 
 Snow Hockey, Catch the Snowflake, Flip Cup Race, Colorado Trivia, Drop Pad, Present Hunt,
 Cup Curling, Reaction Slam, Hot Potato, Hand Twister (keep a hand on every dot the spinner calls),
 Heads Up (describe / act / hum the word for your guesser, 8 decks).
+Cup Shuffle (follow the gold ornament: the table shuffles the cup spots, or a Shuffle Master slides the
+real cups), Pictionary (draw with a finger on the table, 327 words, a gallery of the night's drawings).
 Bomb Defusal (co-op: the defusers touch the cracker bomb, the experts read the manual on their phones
 by scanning the code on the table, or open `manual.html` on the laptop; you can also print it).
 Guest scenes: Guest Wall, Party Photos, Party Stats.
