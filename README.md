@@ -68,7 +68,9 @@ Après Disco, Coors Field, Mile High, Union Station, Laser Rave, Red Rocks. Seve
 disco beat loops, filling the stadium).
 Games: Mile High Pong, Kings, Card Table (Poker Night, Blackjack, Ride the Bus, Beat the Dealer), Stack Cup, Party Trivia, Higher or Lower, Party Prompts, Spin the Snowflake, Drinking Dice,
 Snow Hockey, Catch the Snowflake, Flip Cup Race, Colorado Trivia, Drop Pad, Present Hunt,
-Cup Curling, Reaction Slam, Hot Potato.
+Cup Curling, Reaction Slam, Hot Potato, Hand Twister (keep a hand on every dot the spinner calls),
+Heads Up (describe / act / hum the word for your guesser, 8 decks).
+Guest scenes: Guest Wall, Party Photos, Party Stats.
 
 ## Look
 Every scene is a hybrid: a generated photo-real image (`web/assets/bg-*.jpg`) under live GPU

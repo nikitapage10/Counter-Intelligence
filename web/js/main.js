@@ -22,6 +22,8 @@ import { Net } from './net.js';
 import { Stats } from './stats.js';
 import PhotoGlobeScene from './scenes/photoglobe.js';
 import PartyStatsScene from './scenes/partystats.js';
+import HandTwisterScene from './scenes/handtwister.js';
+import HeadsUpScene from './scenes/headsup.js';
 import GuestWallScene, { drawGuestTicker } from './scenes/guestwall.js';
 import SnowScene from './scenes/snow.js';
 import PondScene from './scenes/pond.js';
@@ -70,7 +72,7 @@ const SCENES = [
   GingerbreadScene, HearthScene, SnowGlobeScene, IceFishingScene, WorkshopScene,
   HotSpringsScene, FireworksScene, StargazeScene, ChampagneScene, DiscoScene,
   CoorsFieldScene, MileHighScene,
-  CurlingScene, SlamScene, HotPotatoScene,
+  CurlingScene, SlamScene, HotPotatoScene, HandTwisterScene, HeadsUpScene,
   GuestWallScene, PhotoGlobeScene, PartyStatsScene,
 ];
 
