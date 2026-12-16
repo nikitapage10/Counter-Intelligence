@@ -1,5 +1,5 @@
 // GUEST WALL
-// Messages guests send from their phones (web/guest.html, through the bridge: app.net) float over
+// Messages guests send from their phones (docs/guest.html over the internet: app.net) float over
 // a night lake as glowing paper lanterns. Two lanes drift in opposite directions: the lane near the
 // bottom edge reads upright for that side, the lane near the top edge is turned for the other side.
 // Each message visits both lanes over time; newest messages come round more often. A brand-new
@@ -26,7 +26,7 @@ const CARD = { w: 300, h: 410, m: 22 }; // QR card size and margin from the corn
 const RELEASE = CARD.m + CARD.w + 30; // lanterns float away before reaching the QR card
 
 const PLACEHOLDERS = [
-  { id: 'ph1', name: 'The Table', text: 'Happy holidays! 🎄', ph: true },
+  { id: 'ph1', name: 'The Table', text: 'Happy New Year! 🥂', ph: true },
   { id: 'ph2', name: 'The Table', text: 'Scan the code in the corner and send a message to the table!', ph: true },
   { id: 'ph3', name: 'The Table', text: 'Cheers to good friends ✨', ph: true },
 ];
@@ -98,7 +98,6 @@ function rrect(ctx, x, y, w, h, r) {
 }
 
 const msgItems = (net) => (net && Array.isArray(net.messages) ? net.messages.filter((m) => m && !m.hidden && m.text) : []);
-const displayUrl = (u) => String(u).replace(/^https?:\/\//, '');
 
 // ------------------------------------------------------------------------------- QR card
 
@@ -136,7 +135,7 @@ function drawCard(ctx, app, title, t) {
   tb.lines.forEach((l, i) => ctx.fillText(l, w / 2, ty + i * tb.lh));
   // QR area
   const q = 216, qx = (w - q) / 2, qy = 100;
-  const url = net && net.lanUrl ? net.lanUrl.replace(/\/?$/, '/') + 'guest.html' : null;
+  const url = net && net.guestUrl ? net.guestUrl : null;
   const qr = net && net.available && url && typeof net.qr === 'function' ? qrFor(net, url) : null;
   if (qr) {
     ctx.fillStyle = '#fff';
@@ -146,13 +145,11 @@ function drawCard(ctx, app, title, t) {
     ctx.drawImage(qr, qx + 12, qy + 12, q - 24, q - 24);
     ctx.imageSmoothingEnabled = true;
     ctx.fillStyle = '#bfe3ff';
-    const u = displayUrl(url);
-    let s = 22;
-    do { ctx.font = `700 ${s}px ${TEXT_FONT}`; s -= 1; } while (ctx.measureText(u).width > w - 24 && s > 13);
-    ctx.fillText(u, w / 2, qy + q + 36);
+    ctx.font = `700 24px ${TEXT_FONT}`;
+    ctx.fillText('Scan with your camera', w / 2, qy + q + 36);
     ctx.font = `600 20px ${TEXT_FONT}`;
     ctx.fillStyle = 'rgba(255,240,215,0.8)';
-    ctx.fillText('On the party Wi-Fi? Scan!', w / 2, qy + q + 70);
+    ctx.fillText('Wi-Fi or mobile data', w / 2, qy + q + 70);
   } else {
     rrect(ctx, qx - 10, qy, q + 20, q + 70, 14);
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
@@ -162,9 +159,9 @@ function drawCard(ctx, app, title, t) {
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.setLineDash([]);
-    const msg = !net || !net.available
-      ? 'Open the app with start.bat on the laptop to let guests send messages'
-      : 'Run setup-party-wifi.bat once (as admin) so phones can connect';
+    const msg = !net || !net.enabled
+      ? 'Guest messages are switched off'
+      : 'No internet right now. Guest posts paused';
     const b = fitBlock(ctx, msg, q - 10, q + 40, { max: 26, min: 18, weight: 700 });
     ctx.font = b.font;
     ctx.fillStyle = '#dcefff';

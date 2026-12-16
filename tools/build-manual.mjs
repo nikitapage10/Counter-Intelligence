@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import * as R from '../web/js/scenes/bomb-rules.js';
 
 const out = fileURLToPath(new URL('../web/manual.html', import.meta.url));
+const outDocs = fileURLToPath(new URL('../docs/manual.html', import.meta.url)); // the copy phones open online
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const sym = (s, size = 44, color = '#3a1d12') => s.stroke
   ? `<svg viewBox="0 0 100 100" width="${size}" height="${size}" aria-hidden="true"><path d="${s.stroke}" fill="none" stroke="${color}" stroke-width="${s.id === 'CANDY CANE' ? 13 : 7}" stroke-linecap="round" stroke-linejoin="round"/></svg>`
@@ -197,4 +198,5 @@ ${lightRows}
 </html>
 `;
 writeFileSync(out, html);
+writeFileSync(outDocs, html);
 console.log('wrote', out, html.length, 'bytes');

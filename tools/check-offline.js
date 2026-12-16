@@ -10,8 +10,9 @@ const { chromium } = require('playwright');
 
 const WEB = path.join(__dirname, '..', 'web');
 const BASE = process.env.BASE || 'http://localhost:8765/index.html';
-// Optional online extras that degrade gracefully when offline (trivia top-up). Listed so they're visible.
-const OPTIONAL = [/opentdb\.com/];
+// Optional online extras that degrade gracefully when offline: trivia top-up, and the guest wall /
+// phone remote relay (ntfy.sh) + phone pages (GitHub Pages, only used in QR codes). Listed so they're visible.
+const OPTIONAL = [/opentdb\.com/, /ntfy\.sh/, /github\.io/];
 
 function scan(dir, out = []) {
   for (const f of fs.readdirSync(dir)) {

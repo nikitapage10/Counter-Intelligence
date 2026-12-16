@@ -55,6 +55,9 @@ import HotSpringsScene from './scenes/hotsprings.js';
 import FireworksScene from './scenes/fireworks.js';
 import StargazeScene from './scenes/stargaze.js';
 import ChampagneScene from './scenes/champagne.js';
+import MidnightScene from './scenes/midnight.js';
+import HitMidnightScene from './scenes/hitmidnight.js';
+import BallDropScene from './scenes/balldrop.js';
 import DiscoScene from './scenes/disco.js';
 import CurlingScene from './scenes/curling.js';
 import SlamScene from './scenes/slam.js';
@@ -71,9 +74,9 @@ import WorkshopScene from './scenes/workshop.js';
 const SCENES = [
   SnowScene, PondScene, VillageScene, MountainScene, AuroraScene,
   PresentsScene, KingsScene, CardTableScene, HigherLowerScene, PartyCardsScene, SpinnerScene, DiceScene,
-  PongScene, HockeyScene, FlakesScene, FlipCupScene, StackCupScene, TriviaScene, PartyTriviaScene, UnionStationScene, RaveScene, RedRocksScene, LaunchpadScene,
+  PongScene, HockeyScene, FlakesScene, FlipCupScene, StackCupScene, HitMidnightScene, TriviaScene, PartyTriviaScene, UnionStationScene, RaveScene, RedRocksScene, LaunchpadScene,
   GingerbreadScene, HearthScene, SnowGlobeScene, IceFishingScene, WorkshopScene,
-  HotSpringsScene, FireworksScene, StargazeScene, ChampagneScene, DiscoScene,
+  HotSpringsScene, FireworksScene, StargazeScene, ChampagneScene, BallDropScene, MidnightScene, DiscoScene,
   CoorsFieldScene, MileHighScene,
   CurlingScene, SlamScene, HotPotatoScene, HandTwisterScene, HeadsUpScene, BombScene, CupShuffleScene, PictionaryScene,
   GuestWallScene, PhotoGlobeScene, PartyStatsScene,
@@ -151,7 +154,7 @@ class App {
     this.ambience = new Ambience(this);
     this.calib = new Calibrator(this);
     this.rehearsal = new Rehearsal(this);
-    // Guests' phones and the host's phone remote talk to the table through the bridge (app.net).
+    // Guests' phones and the phone remote talk to the table over the internet (ntfy.sh, app.net).
     this.net = new Net(this);
     this.stats = new Stats(this);
     this.guestPending = 0; // new messages the guest wall hasn't shown yet
@@ -203,7 +206,7 @@ class App {
 
   sceneIndexOf(id) { return SCENES.findIndex((S) => S.id === id); }
 
-  // Commands from the host's phone remote (web/remote.html, via net.js).
+  // Commands from the host's phone remote (docs/remote.html via ntfy.sh, through net.js).
   remoteCommand(cmd, arg) {
     const go = (id) => { const i = this.sceneIndexOf(id); if (i >= 0) { this.party.lastAmbient = this.sceneIndex; this.setScene(i); } else this.ui.toast('Not available yet'); };
     if (this.party.welcome && cmd !== 'welcome') this.party.hideWelcome();

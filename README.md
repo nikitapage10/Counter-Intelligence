@@ -1,7 +1,8 @@
 # Counter Intelligence
 
 Interactive projection for the kitchen island: a projector + Kinect turn the countertop into
-winter scenes you can touch. Everything runs locally on one Windows laptop - no internet needed.
+winter and New Year's Eve scenes you can touch. Everything runs on one Windows laptop with no internet,
+except the phone features (guest wall, photos, phone remote), which need it.
 
 ## Run it (Windows)
 1. On GitHub: **Code -> Download ZIP**. Right-click the ZIP -> Properties -> tick **Unblock** -> OK, then extract.
@@ -71,14 +72,16 @@ drops". Characters hop, lights chase and cups pulse on the beat; drops crack the
 ## Scenes and games
 Scenes: Snow Field, Frozen Pond, Winter Village, Ski Mountain, Northern Lights, Gingerbread Bakery,
 Fireside, Snow Globe, Ice Fishing, Santa's Workshop, Hot Springs, Fireworks, Stargazing, Champagne,
-Après Disco, Coors Field, Mile High, Union Station, Laser Rave, Red Rocks. Several are build-and-create
+Ball Drop (a crystal ball that drops with the real clock from 11 PM to midnight), Midnight Countdown
+(the last minute of the year, then HAPPY NEW YEAR 2027), Après Disco, Coors Field, Mile High, Union Station, Laser Rave, Red Rocks. Several are build-and-create
 (gingerbread decorating, snowmen, workshop presents, stone cairns, firework shows, constellations,
 disco beat loops, filling the stadium).
-Games: Mile High Pong, Kings, Card Table (Poker Night, Blackjack, Ride the Bus, Beat the Dealer), Stack Cup, Party Trivia, Higher or Lower, Party Prompts, Spin the Snowflake, Drinking Dice,
+Games: Hit Midnight (tap your pad at exactly 0:00 after the clock vanishes; closest scores, furthest
+drinks), Mile High Pong, Kings, Card Table (Poker Night, Blackjack, Ride the Bus, Beat the Dealer), Stack Cup, Party Trivia, Higher or Lower, Party Prompts, Spin the Snowflake, Drinking Dice,
 Snow Hockey, Catch the Snowflake, Flip Cup Race, Colorado Trivia, Drop Pad, Present Hunt,
 Cup Curling, Reaction Slam, Hot Potato, Hand Twister (keep a hand on every dot the spinner calls),
 Heads Up (describe / act / hum the word for your guesser, 8 decks).
-Cup Shuffle (follow the gold ornament: the table shuffles the cup spots, or a Shuffle Master slides the
+Cup Shuffle (follow the gold disco ball, or the ornament in the Christmas theme: the table shuffles the cup spots, or a Shuffle Master slides the
 real cups), Pictionary (draw with a finger on the table, 327 words, a gallery of the night's drawings).
 Bomb Defusal (co-op: the defusers touch the cracker bomb, the experts read the manual on their phones
 by scanning the code on the table, or open `manual.html` on the laptop; you can also print it).
@@ -102,25 +105,32 @@ heights, then a live test with swipe speeds. Without a Kinect it runs as mouse p
 nothing. If the Kinect stops sending, touches and cups are dropped instead of freezing.
 
 ## Phones: guest wall, photos and the remote
-Guests on the party Wi-Fi scan the QR code on the table (Guest Wall scene) and send a short message
-or a photo from their phone. Nothing goes online: everything stays on the laptop in `party-data/`.
+Guests scan the QR code on the table and send a message or a photo from their phone. It works on the
+Wi-Fi or on mobile data. Nothing to install and no Wi-Fi setup, but the laptop needs internet.
 
-- **One-time setup:** right-click `setup-party-wifi.bat` → Run as administrator (it lets phones reach
-  the laptop on port 8080, on Private networks only). Set the party Wi-Fi to **Private** in Windows.
-  Some guest/mesh networks block phones from reaching laptops: use the main Wi-Fi.
-- **The black start.bat window** shows the phone address and a 4-digit **PIN**.
-- **Guest Wall:** in party mode (autopilot on) new messages slide along the edge for a moment, and
-  between games the wall comes up by itself for about a minute, then the rotation carries on.
-- **Party Photos:** photos guests send land as polaroids on the table (Party Photos scene). In party
+- **One-time setup (2 minutes):** on GitHub open the Counter-Intelligence repo → Settings → Pages →
+  "Deploy from a branch" → branch `main`, folder `/docs` → Save. After a minute the phone pages are at
+  https://nikitapage10.github.io/Counter-Intelligence/ . That's it.
+- **Guest Wall:** messages float up as lanterns; the QR code in the corners opens the guest page. In
+  party mode (autopilot on) new messages slide along the edge for a moment, and between games the wall
+  comes up by itself for about a minute. With no internet the corner says so and the table carries on;
+  posts sent meanwhile arrive when it's back (messages within 12 h, photos within 3 h).
+- **Party Photos:** photos land as polaroids (phones shrink them first, so they send fast). In party
   mode it comes up by itself once a few new photos have arrived.
 - **Party Stats:** the night in numbers: time partied, games played, cups sunk, table taps, most
   played scenes, champions, MVPs (named Pong shooters), best moments and the guest book. It comes up
   by itself after 3 hours of party mode (every ~30 min), or open it any time (Party tab → Stats, or
   the remote's Stats button). Stats start fresh each party night; Party tab → Clear stats (tap twice)
   wipes them by hand. The rehearsal and speed check don't count.
-- **Phone remote:** open `http://<that address>/remote.html` on your phone and enter the PIN: change
-  scene, next/previous, music, autopilot, calm, sound, welcome, border, rehearsal, and a Guests tab to
-  hide anything you don't want on the table. Rude words are masked automatically.
+- **Phone remote:** menu → Party → **Phone remote**, scan that code with your phone and bookmark it.
+  Change scenes, start the midnight countdown, music, autopilot, calm mode, theme and more, and on the
+  Guests tab hide anything that shouldn't be on the table. Keep that link to yourself: it controls the
+  table. Rude words are masked automatically.
+- **How it works / privacy:** posts travel through ntfy.sh, a free public message relay, protected by
+  the long random code in the QR link (anyone with the guest link can post, and could read posts).
+  ntfy deletes messages after 12 h and photos after 3 h; the laptop keeps its own copy for the night.
+  ntfy allows about 250 posts a day per home internet connection (guest messages, photos and remote
+  taps together). If it runs out, the guest page tells people to send on mobile data instead.
 
 ## Rehearsal (Y, or Party tab → Rehearsal)
 A ~10 minute dress rehearsal: every scene plays for 15 s with fake fingers and cups, the demo beat

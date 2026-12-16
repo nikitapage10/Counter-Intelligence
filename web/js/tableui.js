@@ -138,6 +138,11 @@ export class TableUI {
     sfx.play('whoosh', { vol: 0.5 });
   }
 
+  // The host's phone remote: a big QR code (it controls the table, so it lives in the menu, not on the wall).
+  openQr(facing) {
+    this.panel = { kind: 'qr', facing, title: 'Your phone remote' };
+  }
+
   close() {
     this.panel = null;
     this.prev = [];
@@ -188,6 +193,10 @@ export class TableUI {
       add({ type: 'chip', id: 'freset', icon: '↺', label: 'Reset scene', x: L + 2 * (fw + 14), y, w: fw, h: 70, press: () => { app.scene.reset && app.scene.reset(); this.close(); } });
       if (hasRules) add({ type: 'chip', id: 'frules', icon: '?', label: 'Rules', x: L + 3 * (fw + 14), y, w: fw, h: 70, press: () => this.openRules(p.facing) });
       add({ type: 'chip', id: 'fclose', icon: '✓', label: 'Done', x: L + (nF - 1) * (fw + 14), y, w: fw, h: 70, accent: true, press: () => this.close() });
+    }
+
+    if (p.kind === 'qr') {
+      add({ type: 'chip', id: 'qdone', icon: '✓', label: 'Done', x: R - 260, y: PH / 2 - 104, w: 260, h: 70, accent: true, press: () => this.close() });
     }
 
     if (p.kind === 'rules') {
@@ -247,9 +256,10 @@ export class TableUI {
       items.forEach((it, i) => add({ type: 'chip', h: 62, small: items.length > 4, ...it, x: L + i * (w + 12), y: y + 22, w }));
     };
     const mins = c.autopilotMin || 4;
-    row('AUTOPILOT · rotates scenes when nobody is touching', T + 222, [
+    row('AUTOPILOT · rotates scenes when nobody is touching · PHONE REMOTE', T + 222, [
       { id: 'ap', label: c.autopilot ? 'Autopilot on' : 'Autopilot off', on: !!c.autopilot, accent: !c.autopilot, press: () => app.toggleAutopilot() },
       ...[2, 4, 8].map((m) => ({ id: 'apm' + m, label: `Every ${m} min`, on: mins === m, press: () => { c.autopilotMin = m; app.saveConfig(); } })),
+      { id: 'phone', label: 'Phone remote', accent: true, press: () => this.openQr(facing) },
     ]);
     row('BORDER', T + 330, Object.entries(BORDERS).map(([k, v]) => ({ id: 'bd' + k, label: v, on: (c.border || 'off') === k, press: () => app.cycleOption('border', BORDERS, k) })));
     row('SCENE TRANSITIONS', T + 438, Object.entries(TRANSITIONS).map(([k, v]) => ({ id: 'tr' + k, label: v, on: (c.transition || 'random') === k, press: () => app.cycleOption('transition', TRANSITIONS, k) })));
@@ -325,7 +335,7 @@ export class TableUI {
     ctx.fillText(p.kind === 'menu' ? 'Counter Intelligence' : p.title, L, T + 74);
     ctx.fillStyle = 'rgba(200,214,240,0.55)';
     ctx.font = `500 21px ${FONT}`;
-    const sub = p.kind === 'rules' ? p.rules.goal : p.kind === 'text' ? 'Type, then tap Done' : p.kind === 'search' ? 'Type a school · 1,200 NCAA teams'
+    const sub = p.kind === 'qr' ? 'Scan with your phone camera. Keep it to yourself: it controls the table.' : p.kind === 'rules' ? p.rules.goal : p.kind === 'text' ? 'Type, then tap Done' : p.kind === 'search' ? 'Type a school · 1,200 NCAA teams'
       : p.tab === 'music' ? 'Make every scene react to the music'
         : p.tab === 'party' ? 'Keep the night running by itself'
         : `Now playing: ${this.app.scene.constructor.title}`;
@@ -337,9 +347,31 @@ export class TableUI {
       ctx.fill();
     }
 
+    if (p.kind === 'qr') this.drawQr(ctx, T);
     if (p.kind === 'rules') this.drawRules(ctx, p.rules.lines, L, T + 160, PW - 80);
     for (const b of this.buttons()) this.drawButton(ctx, b);
     ctx.restore();
+  }
+
+  drawQr(ctx, T) {
+    const net = this.app.net, url = net && net.remoteUrl;
+    ctx.textAlign = 'center';
+    if (!url) {
+      ctx.fillStyle = '#fff'; ctx.font = `600 30px ${FONT}`;
+      ctx.fillText('Phone remote is not available', 0, 0);
+      return;
+    }
+    if (!this._qr || this._qrUrl !== url) { this._qr = net.qr(url); this._qrUrl = url; }
+    const S = 440, y = T + 150;
+    ctx.fillStyle = '#fff';
+    rr(ctx, -S / 2 - 24, y - 24, S + 48, S + 48, 28);
+    ctx.fill();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this._qr, -S / 2, y, S, S);
+    ctx.imageSmoothingEnabled = true;
+    ctx.fillStyle = net.available ? 'rgba(140,240,170,0.9)' : 'rgba(255,190,120,0.9)';
+    ctx.font = `600 22px ${FONT}`;
+    ctx.fillText(net.available ? 'Connected · works on Wi-Fi or mobile data' : 'No internet on the laptop right now', 0, y + S + 62);
   }
 
   // numbered rule lines, wrapped to the panel width, shrinking the font if there are many
