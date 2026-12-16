@@ -190,6 +190,16 @@ export const RULES = {
       'Cups are defenders: they can tip, pick off and tackle',
     ],
   },
+  hotsprings: {
+    goal: 'Relax by the hot springs: drop river stones, make splashes, build cairns.',
+    lines: [
+      'Hover a hand to pick up a stone (pebble, palm stone or the odd boulder); touch to drop it',
+      'Into a pool: a big splash and waves. Drag a hand through the water to stir it',
+      'Drop gently on a stone to stack a cairn; hold your hand still to keep stacking',
+      'Drop hard or off-centre to knock it over; flick a flat pebble sideways to skip it',
+      'Set a cup down: it becomes a bubbling jet',
+    ],
+  },
   balldrop: {
     goal: 'Watch the crystal ball drop from 11 PM to midnight.',
     lines: [

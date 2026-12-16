@@ -12,6 +12,8 @@
 // Options (all optional): dim (overall brightness, 1 = full), tint [r,g,b] multiplier,
 // snow (falling-snow amount 0..1, default 0.3), night (lantern darkness 0..1, default 0.12),
 // frost (frost cover 0..1, default 1), refract (ripple strength, default 1), glow [r,g,b] light colour,
+// pools (ripple only: up to 4 ellipses [cx, cy, rx, ry] in 0..1 table coords; waves live and refract only
+// inside them and die out on the surrounding ground; default null = the whole picture is water),
 // veil (atmosphere mist over the photo 0..1, default 0; ~0.3-0.6 makes foreground pop), atmos [r,g,b]
 // (mist colour, default icy blue-grey; use dark colours for a smoky veil), edgeFrost (0..1 frost at the rim).
 // Ambient motion (on by default, scaled by app.backdrop.motion, off in lite mode):
@@ -33,6 +35,7 @@ uniform float t, aspect;
 uniform sampler2D s, mask, img;
 uniform vec2 px;
 uniform vec4 spl[8];
+uniform vec4 pools[4]; uniform float npools;
 vec3 mod289(vec3 x){return x-floor(x*(1./289.))*289.;} vec2 mod289(vec2 x){return x-floor(x*(1./289.))*289.;}
 vec3 perm(vec3 x){return mod289(((x*34.)+1.)*x);}
 float snoise(vec2 v){const vec4 C=vec4(.211324865405187,.366025403784439,-.577350269189626,.024390243902439);
@@ -49,6 +52,9 @@ vec2 hash2(vec2 p){return vec2(hash(p),hash(p+19.19));}
 vec2 asp(vec2 u){return vec2(u.x*aspect,u.y);}
 vec3 M(){ return texture(mask, vec2(uv.x, 1.-uv.y)).rgb; }   // r touch, g hover, b object
 float splash(){ float a=0.; for(int k=0;k<8;k++){ vec2 d=asp(uv-spl[k].xy); a+=spl[k].z*exp(-dot(d,d)/max(spl[k].w,1e-5)); } return a; }
+// optional water mask (spec.pools): 1 inside the listed ellipses, 0 outside; 1 everywhere when none are set
+float water(){ if(npools<.5) return 1.; float w=0.; for(int k=0;k<4;k++){ if(float(k)>=npools) break;
+  vec2 d=(vec2(uv.x,1.-uv.y)-pools[k].xy)/pools[k].zw; w=max(w,1.-smoothstep(.85,1.1,length(d))); } return w; }
 float snow(vec2 u, float tt){
   float s=0.;
   for(int l=0;l<3;l++){ float fl=float(l); vec2 q=asp(u)*(9.+fl*6.)+vec2(tt*(.25+fl*.1),tt*(.12+fl*.05));
@@ -99,6 +105,7 @@ const SIM = {
     vec2 dp=vec2(fract(sin(floor(t*.6)*12.9)*437.5), fract(sin(floor(t*.6)*78.2)*143.7));
     float dd=length(asp(uv-dp)); n -= .2*exp(-dd*dd/.0002)*step(fract(t*.6),.03);   // ambient drips
     n *= 1.-smoothstep(.3,.7,m.b);            // cups are rigid: waves reflect off them
+    if(npools>.5) n *= mix(.8,1.,water());    // with pools set, the rocks around them soak up waves
     o=vec4(n,h,m.r,1); }`,
   // r = light / melt (accumulates under hands, diffuses, decays); g = object halo
   heat: LIB + `uniform float decay, gain;
@@ -138,7 +145,8 @@ const DISP = {
   ripple: LIB + DUNI + `
   void main(){
     float hl=texture(s,uv-vec2(px.x,0)).r, hr=texture(s,uv+vec2(px.x,0)).r, hd=texture(s,uv-vec2(0,px.y)).r, hu=texture(s,uv+vec2(0,px.y)).r;
-    vec3 n=normalize(vec3((hl-hr)*3., (hd-hu)*3., 1.));
+    float wm=water();
+    vec3 n=normalize(vec3((hl-hr)*3.*wm, (hd-hu)*3.*wm, 1.));
     iu=cam(uv);
     vec3 col=texture(img, iu+n.xy*.03*refract).rgb;
     vec3 L=normalize(vec3(-.4,.5,.75)); float spec=pow(max(dot(reflect(-L,n),vec3(0,0,1)),0.),50.);
@@ -181,7 +189,7 @@ const DISP = {
 
 const SIM_OF = { ripple: 'wave', lantern: 'heat', frost: 'heat', still: 'heat' };
 const HEAT = { lantern: [0.994, 0.06], frost: [0.9985, 0.05], still: [0.97, 0.03] };
-const DEFAULTS = { dim: 1, tint: [1, 1, 1], snow: 0.3, night: 0.12, frost: 1, refract: 1, vignette: 0.35, glow: null, veil: 0, atmos: [0.55, 0.66, 0.8], edgeFrost: 0, drift: 1, twinkle: 1, bokeh: 1 };
+const DEFAULTS = { dim: 1, tint: [1, 1, 1], snow: 0.3, night: 0.12, frost: 1, refract: 1, vignette: 0.35, glow: null, veil: 0, atmos: [0.55, 0.66, 0.8], edgeFrost: 0, drift: 1, twinkle: 1, bokeh: 1, pools: null };
 const GLOW = { ripple: [0.85, 0.93, 1], lantern: [1.25, 1.05, 0.85], frost: [0.7, 0.85, 1], still: [1, 0.85, 0.6] };
 
 export class Backdrop {
@@ -316,6 +324,12 @@ export class Backdrop {
     gl.uniform1f(u('t'), now); gl.uniform1f(u('aspect'), this.W / this.H);
     gl.uniform2f(u('px'), 1 / this.SW, 1 / this.SH);
     gl.uniform4fv(u('spl'), this.splU);
+    const pools = this.spec.pools;
+    if (!this.poolU) this.poolU = new Float32Array(16);
+    this.poolU.fill(0);
+    if (pools) pools.slice(0, 4).forEach((q, k) => this.poolU.set(q, k * 4));
+    gl.uniform4fv(u('pools'), this.poolU);
+    gl.uniform1f(u('npools'), pools ? Math.min(4, pools.length) : 0);
     gl.uniform1i(u('s'), 0); gl.uniform1i(u('mask'), 1); gl.uniform1i(u('img'), 2);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.imgTex);
