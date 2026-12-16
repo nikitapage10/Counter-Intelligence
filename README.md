@@ -36,11 +36,18 @@ Everything here is also on the on-table menu's **Party** tab.
 - **Theme**: **New Year's Eve** (the default) or **Christmas**, on the Party tab. New Year's changes the
   welcome, gold and silver string lights, the cards, words and prizes in the games, and the autopilot
   skips the Christmas-only scenes (Santa, Gingerbread Bakery); they're still in the menu.
-- **Midnight**: from 23:45 on Dec 31 the autopilot puts up the **Ball Drop**, from 23:50 a small
-  "min to midnight" clock shows on both sides whatever is playing, and at **23:59:00 everything hands
-  over to the Midnight Countdown** (big numbers, then HAPPY NEW YEAR 2027 with fireworks), even mid-game.
-  About four minutes later the night goes on. **Test countdown** runs it a minute from now; **Midnight
-  auto** turns the automatic switch off. Check the laptop's clock is right on the day.
+- **Ball Drop show (New Year's Eve)**: from **11:00 PM** a small "BALL DROP IN mm:ss" pill sits on
+  both sides over whatever is playing; from 11:30 a reminder pops up every few minutes, and in the last
+  minute a big "TABLE LOCKS IN 0:43 · WRAP UP YOUR GAME!" banner. At **11:45 the table locks** into the
+  Ball Drop show: a crystal ball over the city with a soundtrack, the night's photos and notes, party
+  stats and a "send a photo" QR, then the final-minute countdown at 11:59 and HAPPY NEW YEAR 2027
+  with fireworks (tap the table for more). The menu and the remote's scene buttons are locked until
+  ~12:06, then the party stats come up and the night goes on.
+  - **Unlock early**: the phone remote's **Unlock table** button, or Shift+U on the laptop.
+  - **Try it any time**: Party tab → **Preview** (jumps to 70 s before the 11:45 lock, so you see the
+    warning banner, the lock and the show) or **Last 90 s** (straight to the final countdown and
+    midnight). **End preview** puts everything back. The phone remote has the same buttons.
+  - **Midnight auto** turns the whole thing off. Check the laptop's clock is right on the day.
 - **Welcome screen**: "HAPPY NEW YEAR / from Nikita" (or "HAPPY HOLIDAYS" in the Christmas theme)
   spelled in twinkling lights, readable from both sides; touch to start. The message and the
   signature can be edited on the table; it shows at start unless you turn that off.

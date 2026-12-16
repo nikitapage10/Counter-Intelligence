@@ -174,6 +174,14 @@ export const RULES = {
       'Set a cup down to light a sparkler',
     ],
   },
+  balldropshow: {
+    goal: 'Ring in 2027 together: watch the ball drop at midnight.',
+    lines: [
+      'Tap the table for glitter, and for fireworks after midnight',
+      'Set a cup down: it becomes a sparkler',
+      'Send a photo or a note with the QR code; it shows up in the show',
+    ],
+  },
 };
 
 export function rulesFor(S) {

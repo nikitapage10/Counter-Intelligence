@@ -103,7 +103,8 @@ export function sectionAt(s) {
 }
 
 export class NyeScore {
-  // opts (tests): { ac, out } render into another context (e.g. OfflineAudioContext) / node.
+  // opts (tests only): { ac, out } render into another context (e.g. OfflineAudioContext) / node;
+  // { solo: 'drumBus' } one stem; { noRev: true } no reverb; { log: [] } collects note events.
   constructor(app, opts = {}) {
     this.app = app;
     this.opts = opts;
@@ -113,7 +114,6 @@ export class NyeScore {
     this.nextStep = null;      // next 16th to schedule (song steps)
     this.off = 0;              // AudioContext time = song time + off
     this.maxDt = 0.016;
-    this._lastNow = 0;
     this._voices = { bell: [], lead: [], bass: [], pad: [] };
     this._duck = null;
     this._file = null;
@@ -214,10 +214,10 @@ export class NyeScore {
     sh.curve = curve;
     out.connect(sh).connect(this.opts.out || sfx.master || ac.destination);
     this.mix = G(1); this.mix.connect(out);
-    // reverb (generated impulse response: 2.6 s decorrelated noise, darkening as it decays)
+    // reverb (generated impulse response: 2 s decorrelated noise, darkening as it decays)
     this.rev = ac.createConvolver(); nodes.push(this.rev);
-    this.rev.buffer = this._impulse(ac, 2.6);
-    this.revIn = G(1); this.revIn.connect(this.rev);
+    this.rev.buffer = this._impulse(ac, 2.0);
+    this.revIn = G(1); if (!this.opts.noRev) this.revIn.connect(this.rev);
     const revOut = G(0.55); this.rev.connect(revOut).connect(this.mix);
     // ping-pong delay (dotted eighths) with a dark feedback loop
     const merger = ac.createChannelMerger(2); nodes.push(merger);
@@ -385,11 +385,10 @@ export class NyeScore {
     yield;
     S.heart = yield* mk(0.65, 1, (d, c, n) => {
       const nz = new Float32Array(n); for (let i = 0; i < n; i++) nz[i] = r() * 2 - 1; lp(nz, 180); lp(nz, 180);
-      let ph = 0;
       for (let i = 0; i < n; i++) {
         const t = i / sr; let v = 0;
         for (const [t0, f, a] of [[0, 50, 1], [0.24, 60, 0.7]]) if (t >= t0) { const u = t - t0; v += a * Math.min(1, u / 0.012) * Math.exp(-u * 16) * (Math.sin(2 * Math.PI * f * u * (1 + 0.3 * Math.exp(-u * 30))) + nz[i] * 3); }
-        ph += 0; d[i] = Math.tanh(1.5 * v);
+        d[i] = Math.tanh(1.5 * v);
       }
     });
     yield;
@@ -487,7 +486,7 @@ export class NyeScore {
   }
 
   bell(t, m, vel, dur = 1.3, ratio = 3.5, pan = -1) {
-    if (!this._canVoice('bell', t, t + dur, 14)) return;
+    if (!this._canVoice('bell', t, t + dur, 10)) return;
     if (this.opts.log) this.opts.log.push(['bell', t, m, vel]);
     const ac = this.ac, f = mtof(m), c = ac.createOscillator(), mo = ac.createOscillator(), mg = ac.createGain(), g = ac.createGain();
     c.frequency.value = f; mo.frequency.value = f * ratio;
@@ -499,7 +498,7 @@ export class NyeScore {
   }
 
   pad(t, notes, dur, vel, fadeIn = 0.9, wave = this.warm, out = this.padIn) {
-    const ac = this.ac, g = ac.createGain(), rel = 1.4;
+    const ac = this.ac, g = ac.createGain(), rel = dur < 2.5 ? 0.5 : 1.1;
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vel, t + fadeIn);
     g.gain.setValueAtTime(vel, t + Math.max(fadeIn, dur - 0.2)); g.gain.linearRampToValueAtTime(0.0001, t + dur + rel);
     g.connect(out);
@@ -635,13 +634,11 @@ export class NyeScore {
   }
 
   _pump(sEnd, now) {
-    const ac = this.ac;
     while (this.nextStep * STEP < sEnd) {
       const k = this.nextStep++, t = k * STEP + this.off;
       if (t < now - 0.03) continue;              // missed (shouldn't happen with the adaptive lookahead)
-      try { this._step(k, Math.max(t, now), now); } catch (e) { /* never let the score break the show */ if (this.opts.ac) throw e; if (!this._warned) { this._warned = 1; console.warn('NyeScore:', e); } }
+      try { this._step(k, Math.max(t, now)); } catch (e) { /* never let the score break the show */ if (this.opts.ac) throw e; if (!this._warned) { this._warned = 1; console.warn('NyeScore:', e); } }
     }
-    void ac;
   }
 
   _chordAt(b) {
@@ -651,13 +648,12 @@ export class NyeScore {
   }
   _padVel(s) { return 0.05 + 0.02 * clamp(s / FINAL, 0, 1); }
 
-  _step(k, t, now) {
+  _step(k, t) {
     const s = k * STEP;
     if (s < FINAL) this._stepBuild(k, s, t);
     else if (s < MID) this._stepFinal(k, s, t);
     else if (s < CELEB - 1) this._stepMidnight(k, s, t);
     if (s >= CELEB - 1) this._stepCelebrate(k, s, t);
-    void now;
   }
 
   // ---------------------------------------------- 15:00 -> 1:00
@@ -683,7 +679,7 @@ export class NyeScore {
       if (idx >= 0 && (st % 2 === 0 || r(1) < dens)) {
         const tones = [...ch.tones.map((n) => n + 12), ...ch.tones.map((n) => n + 24)];
         const accent = st % 4 === 0 ? 1 : 0.7;
-        this.bell(t, tones[idx], (0.035 + 0.04 * I) * accent * (brkQuiet ? 0.8 : 1), 0.7 + 0.6 * (1 - I), st % 2 ? 2 : 3.5);
+        this.bell(t, tones[idx], (0.035 + 0.04 * I) * accent * (brkQuiet ? 0.8 : 1), 0.6 + 0.5 * (1 - I), st % 2 ? 2 : 3.5);
       }
     }
     // hook (progression A phrases) on bells, doubled by the pluck lead once the build starts
@@ -888,8 +884,7 @@ export class NyeScore {
     const light = ps.kind === 'light';
     if (chChange) {
       const len = ALS_CH[inPass % 16].length > 1 ? 1 : 2;
-      this.strings(t, ch.pad.map((n) => n + 12), len - 0.05, light ? 0.06 : 0.045);
-      this.pad(t, ch.pad, len, 0.045, 0.05);
+      this.strings(t, ch.pad.map((n) => n + 12), len - 0.05, light ? 0.07 : 0.055, 0.08);
     }
     if (inPass === 0 && st === 0) this._smp('crash', t, 0.35);
     if (st % 4 === 0) { this._smp('kick', t, light ? 0.7 : 0.9); this._duckPad(t, 0.45); }

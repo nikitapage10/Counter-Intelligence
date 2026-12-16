@@ -56,6 +56,7 @@ import FireworksScene from './scenes/fireworks.js';
 import StargazeScene from './scenes/stargaze.js';
 import ChampagneScene from './scenes/champagne.js';
 import MidnightScene from './scenes/midnight.js';
+import BallDropShowScene from './scenes/balldropshow.js';
 import HitMidnightScene from './scenes/hitmidnight.js';
 import BallDropScene from './scenes/balldrop.js';
 import DiscoScene from './scenes/disco.js';
@@ -76,7 +77,7 @@ const SCENES = [
   PresentsScene, KingsScene, CardTableScene, HigherLowerScene, PartyCardsScene, SpinnerScene, DiceScene,
   PongScene, HockeyScene, FlakesScene, FlipCupScene, StackCupScene, HitMidnightScene, TriviaScene, PartyTriviaScene, UnionStationScene, RaveScene, RedRocksScene, LaunchpadScene,
   GingerbreadScene, HearthScene, SnowGlobeScene, IceFishingScene, WorkshopScene,
-  HotSpringsScene, FireworksScene, StargazeScene, ChampagneScene, BallDropScene, MidnightScene, DiscoScene,
+  HotSpringsScene, FireworksScene, StargazeScene, ChampagneScene, BallDropScene, MidnightScene, BallDropShowScene, DiscoScene,
   CoorsFieldScene, MileHighScene,
   CurlingScene, SlamScene, HotPotatoScene, HandTwisterScene, HeadsUpScene, BombScene, CupShuffleScene, PictionaryScene,
   PhotoGlobeScene, PartyStatsScene,
@@ -210,6 +211,11 @@ class App {
   remoteCommand(cmd, arg) {
     const go = (id) => { const i = this.sceneIndexOf(id); if (i >= 0) { this.party.lastAmbient = this.sceneIndex; this.setScene(i); } else this.ui.toast('Not available yet'); };
     if (this.party.welcome && cmd !== 'welcome') this.party.hideWelcome();
+    // during the Ball Drop lock only the host's unlock / preview controls change scenes
+    if (this.party.locked && ['scene', 'next', 'prev', 'guestwall', 'photos', 'stats', 'reset', 'rehearsal', 'midnight'].includes(cmd)) {
+      this.ui.toast('Locked for the Ball Drop (unlock it from the remote)');
+      return;
+    }
     switch (cmd) {
       case 'scene': {
         const i = Number.isFinite(+arg) && String(arg).trim() !== '' ? +arg : this.sceneIndexOf(arg);
@@ -231,6 +237,8 @@ class App {
       case 'transition': this.cycleOption('transition', TRANSITIONS, TRANSITIONS[arg] ? arg : undefined); break;
       case 'rehearsal': this.tableui.close(); this.rehearsal.start(); break;
       case 'midnight': this.party.startMidnight(); break;
+      case 'unlock': this.party.unlock(); break;
+      case 'preview': this.party.startPreview(arg === 'final' || arg === 'end' ? arg : 'lock'); break;
       case 'theme': this.setTheme(arg === 'christmas' || arg === 'newyear' ? arg : isNye(this.config) ? 'christmas' : 'newyear'); break;
       default: break;
     }
@@ -250,6 +258,7 @@ class App {
     const c = this.config, b = this.party.bench;
     return {
       calm: !!this.party.calm,
+      locked: !!this.party.locked,
       theme: isNye(c) ? 'newyear' : 'christmas',
       border: BORDERS[c.border || 'off'] || c.border,
       transition: TRANSITIONS[c.transition || 'random'] || c.transition,
@@ -548,6 +557,7 @@ class App {
     }
     if (this.party.bench && this.party.bench.done) { this.party.closeBench(); return; }
     if (this.party.welcome && k.toLowerCase() !== 'w' && !e.ctrlKey) this.party.hideWelcome();
+    if (k === 'U' && e.shiftKey) { this.party.unlock(); return; } // Shift+U: unlock the Ball Drop lock
     if (k >= '1' && k <= '9') { const i = +k - 1; if (i < SCENES.length) this.setScene(i); return; }
     switch (k.toLowerCase()) {
       case 'n': case 'arrowright': this.setScene(this.sceneIndex + 1); break;

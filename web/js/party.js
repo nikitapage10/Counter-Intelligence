@@ -1,11 +1,14 @@
+import { beat } from './scenes/audio-common.js';
 // Party features that keep the night running by itself:
 // - Autopilot: rotates ambient scenes every few minutes, never while people are touching or playing a game.
 // - Transitions between scenes (dissolve, frost wipe, blizzard, random).
 // - Border styles around the table (edge glow, string lights, frost frame, gold frame, neon).
 // - Welcome screen ("Happy New Year / from Nikita", or "Happy Holidays" in the Christmas theme) made of
 //   twinkling lights; touch to start.
-// - New Year's Eve: the Ball Drop comes up for the last quarter hour, a small "min to midnight" clock
-//   shows on both sides from 23:50, and at 23:59:00 everything hands over to the Midnight Countdown.
+// - New Year's Eve: from 23:00 a "Ball Drop in MM:SS" timer shows on both sides over whatever is playing,
+//   with warnings from 23:30 that the table locks at 23:45. At 23:45 the table LOCKS into the Ball Drop
+//   Show (menu, autopilot and phone-remote scene changes blocked) through midnight; ~6 min after midnight
+//   it unlocks and shows the Party Stats. Preview it any time from the Party tab (fakes the clock).
 // - Cup buddies: little characters that keep cups company in ambient scenes that don't use cups.
 // - Speed check: runs every scene, measures fps, and switches slow ones to a lighter mode.
 // - Watchdog: a scene that keeps running slowly is made lighter automatically; a scene that throws
@@ -15,7 +18,9 @@ import { sfx } from './sfx.js';
 import { glowSprite, rand, textBothSides, loadImage, groove } from './fx.js';
 
 // Scenes the autopilot only shows on cue (new guest posts, end of night), never in the normal rotation.
-export const SPECIAL = new Set(['guestwall', 'photoglobe', 'partystats', 'midnight']);
+export const SPECIAL = new Set(['guestwall', 'photoglobe', 'partystats', 'midnight', 'balldropshow']);
+const LOCK_AT = 15 * 60e3;      // the table locks this long before midnight
+const UNLOCK_AFTER = 6 * 60e3;  // ...and opens again this long after
 
 // Scenes that only make sense in the Christmas theme: still in the menu, but the autopilot skips them on New Year's.
 export const XMAS_ONLY = new Set(['workshop', 'gingerbread', 'presents']);
@@ -68,6 +73,7 @@ export class Party {
   // ---------------------------------------------------------------- autopilot
   updateAutopilot() {
     const app = this.app, c = this.cfg;
+    if (this.locked) return;
     if (!c.autopilot || this.bench || this.welcome || app.tableui.open || (app.calib && app.calib.open)) return;
     const kind = app.scene.constructor.kind || 'ambient';
     const every = (c.autopilotMin || 4) * 60;
@@ -95,13 +101,6 @@ export class Party {
       const target = photos < 0 ? -1 : p > 0 || ph >= 3 ? photos : ph > 0 && this.time - (this.lastGuestShow || -1e9) > 600 ? photos : -1;
       if (target >= 0) { this.lastGuestShow = this.time; this.lastAmbient = app.sceneIndex; app.setScene(target); return; }
     }
-    // the last quarter hour of the year belongs to the Ball Drop (once; people can still pick something else)
-    const toMid = this.msToMidnight();
-    if (toMid != null && toMid < 15 * 60e3 && toMid > 70e3 && !this.ballShown && kind === 'ambient' && id !== 'balldrop' && this.idle > 8 && !this.trans) {
-      const b = app.sceneIndexOf('balldrop');
-      this.ballShown = true;
-      if (b >= 0) { app.setScene(b); return; }
-    }
     if (kind === 'ambient' && this.sceneTime > every && this.idle > 20) this.nextAmbient();
     // a game nobody has touched for 10 minutes goes back to the ambient rotation
     if (kind === 'game' && this.idle > 600 && this.sceneTime > 600) this.nextAmbient();
@@ -123,9 +122,12 @@ export class Party {
   msToMidnight() {
     if (!isNye(this.cfg)) return null;
     const now = Date.now();
+    if (this.preview && this._fakeMid) return this._fakeMid - now;
     if (this._fakeMid == null) { const q = new URLSearchParams(location.search).get('midnight'); this._fakeMid = q != null && q !== '' ? now + +q * 60e3 : 0; }
     if (this._fakeMid) return this._fakeMid - now;
     const d = new Date(now);
+    // just after midnight on Jan 1 the countdown is negative (the show and the unlock need that)
+    if (d.getMonth() === 0 && d.getDate() === 1 && d.getHours() === 0) return -(d.getMinutes() * 60e3 + d.getSeconds() * 1e3 + d.getMilliseconds());
     if (d.getMonth() !== 11 || d.getDate() !== 31) return null;
     return new Date(d.getFullYear() + 1, 0, 1).getTime() - now;
   }
@@ -134,16 +136,65 @@ export class Party {
   // to a couple of minutes after midnight) still shows the celebration.
   updateMidnight() {
     const app = this.app;
-    if (this.cfg.midnightOn === false || this.bench || (app.calib && app.calib.open) || (app.rehearsal && app.rehearsal.active)) return;
-    let to = this.msToMidnight();
-    if (to == null) {
-      const d = new Date();
-      if (isNye(this.cfg) && d.getMonth() === 0 && d.getDate() === 1 && d.getHours() === 0 && d.getMinutes() < 2) to = -(d.getMinutes() * 60e3 + d.getSeconds() * 1e3);
+    const to = this.msToMidnight();
+    const show = app.sceneIndexOf('balldropshow');
+    // unlock ~6 min after midnight: Party Stats if there's anything to show, else the rotation
+    if (this.locked && (to == null || to < -UNLOCK_AFTER)) {
+      this.locked = false;
+      if (this.preview) { this.preview = false; this._fakeMid = 0; }
+      const st = app.stats, ps = app.sceneIndexOf('partystats');
+      if (ps >= 0 && st && !st.empty) { this.lastStatsShow = this.time; app.setScene(ps); } else this.nextAmbient();
+      return;
     }
-    if (to == null || to > 60e3 || to < -150e3) return;
+    if (this.cfg.midnightOn === false || this.bench || (app.calib && app.calib.open) || (app.rehearsal && app.rehearsal.active)) return;
+    if (to == null) return;
     const target = Math.round((Date.now() + to) / 1000) * 1000;
-    if (this.midnightDone === target) return;
+    if (show >= 0) {
+      // 23:45 (or a late start, up to 2.5 min after midnight): lock into the Ball Drop Show
+      if (to <= LOCK_AT && to > -150e3 && this.lockDone !== target && !this.unlockedBy) {
+        this.lockDone = target;
+        this.locked = true;
+        app.midnightTarget = target;
+        if (this.welcome) this.welcome = null;
+        if (app.tableui.open) app.tableui.close();
+        if (this.calm) this.toggleCalm();
+        // a song file played from the laptop would talk over the show's own soundtrack
+        if (app.config.musicMode && beat.want === 'file') app.setMusicSource('off');
+        if (app.scene.constructor.id !== 'balldropshow') { this.lastAmbient = app.sceneIndex; app.setScene(show); }
+        app.ui.toast('Ball Drop: the table is locked until after midnight');
+      }
+      // the host unlocked by hand: still bring the show back for the last minute
+      if (this.unlockedBy && to <= 60e3 && to > 0 && app.scene.constructor.id !== 'balldropshow' && this.lastMinute !== target) {
+        this.lastMinute = target; app.midnightTarget = target; app.setScene(show);
+      }
+      return;
+    }
+    // no Ball Drop Show (older setup): the Midnight Countdown takes the last minute
+    if (to > 60e3 || to < -150e3 || this.midnightDone === target) return;
     this.startMidnight(target);
+  }
+
+  // Host override (phone remote 'unlock', or L on the keyboard): the table works normally again.
+  unlock() {
+    if (!this.locked) return;
+    this.locked = false;
+    this.unlockedBy = true;
+    this.app.ui.toast('Table unlocked');
+  }
+
+  // Preview the whole New Year's sequence by faking the clock: 'lock' starts 70 s before the 23:45 lock
+  // (warnings, lock, the show from its start); 'final' starts 90 s before midnight. 'end' stops it.
+  startPreview(mode) {
+    if (mode === 'end') {
+      this._fakeMid = 0; this.preview = false; this.unlockedBy = false; this.lockDone = null;
+      if (this.locked) { this.locked = false; this.nextAmbient(); }
+      this.app.ui.toast('Preview ended');
+      return;
+    }
+    this.preview = true; this.unlockedBy = false; this.lockDone = null; this.locked = false;
+    this._fakeMid = Date.now() + (mode === 'final' ? 90e3 : LOCK_AT + 70e3);
+    if (this.app.tableui.open) this.app.tableui.close();
+    this.app.ui.toast(mode === 'final' ? 'Preview: the last 90 seconds of 2026' : 'Preview: 70 s before the 11:45 lock');
   }
 
   // Also the "Test countdown" button and the remote's 'midnight' command (a minute from now).
@@ -158,28 +209,57 @@ export class Party {
     app.setScene(i);
   }
 
-  // From 23:50 a small clock on both long sides, so people mid-game know midnight is coming.
+  // 23:00-23:45: a "BALL DROP IN" timer on both long sides over whatever is playing; from 23:30 a warning
+  // that the table locks at 23:45 (every 2 min), and in the last minute before the lock a big banner.
   renderMidnightClock(ctx) {
     const to = this.msToMidnight();
-    if (to == null || to > 10 * 60e3 || to < 60e3 || this.welcome) return;
+    if (to == null || this.locked || this.welcome || this.unlockedBy) return;
+    const toLock = to - LOCK_AT;
+    if (to > 60 * 60e3 || toLock <= 0) return;
     const id = this.app.scene.constructor.id;
-    if (id === 'midnight' || id === 'balldrop') return;
-    const m = Math.floor(to / 60e3), sec = Math.floor(to / 1000) % 60;
-    const txt = m >= 1 ? `${m}:${String(sec).padStart(2, '0')} TO MIDNIGHT` : `${sec}s TO MIDNIGHT`;
-    const { W, H } = this;
+    if (id === 'midnight' || id === 'balldropshow') return;
+    const { W, H } = this, t = this.time;
+    const mm = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+    const final = toLock <= 60e3, warn = toLock <= 15 * 60e3;
     for (const top of [false, true]) {
       ctx.save();
       if (top) { ctx.translate(W, H); ctx.rotate(Math.PI); }
-      const x = 300, y = H - 46;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      if (final) {
+        // last minute before the lock: a wide pulsing banner along each long edge
+        const pulse = 0.75 + 0.25 * Math.sin(t * 6);
+        const y = H - 150, w = 1180, h = 92;
+        ctx.fillStyle = `rgba(14,8,24,${0.86})`;
+        ctx.strokeStyle = `rgba(255,205,90,${pulse})`; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.roundRect(W / 2 - w / 2, y - h / 2, w, h, 46); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffd67a'; ctx.font = '900 44px system-ui, sans-serif';
+        ctx.fillText(`TABLE LOCKS IN ${mm(toLock)} · WRAP UP YOUR GAME!`, W / 2, y + 2);
+        ctx.restore();
+        continue;
+      }
+      // the timer pill (left of each side's menu pill)
+      const txt = `BALL DROP IN ${mm(toLock)}`;
       ctx.font = '800 26px system-ui, sans-serif';
-      const w = ctx.measureText(txt).width + 44;
-      ctx.fillStyle = 'rgba(10,8,20,0.78)';
-      ctx.strokeStyle = 'rgba(255,205,90,0.9)';
-      ctx.lineWidth = 2;
+      const x = 330, y = H - 46, w = ctx.measureText(txt).width + 48;
+      ctx.fillStyle = 'rgba(10,8,20,0.8)';
+      ctx.strokeStyle = 'rgba(255,205,90,0.9)'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.roundRect(x - w / 2, y - 24, w, 48, 24); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#ffd67a';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(txt, x, y + 1);
+      // every 2 minutes from 23:30: a 12-second warning slides up above the pill
+      if (warn) {
+        const ph = (toLock / 1000) % 120;
+        if (ph > 108) {
+          const k = Math.min(1, (120 - ph) / 0.6, (ph - 108) / 0.6);
+          const msg = `At 11:45 the table locks for the Ball Drop. Finish your game!`;
+          ctx.globalAlpha = k;
+          ctx.font = '800 30px system-ui, sans-serif';
+          const mw = ctx.measureText(msg).width + 60, my = H - 120 + (1 - k) * 30;
+          ctx.fillStyle = 'rgba(40,10,30,0.9)'; ctx.strokeStyle = 'rgba(255,140,170,0.9)';
+          ctx.beginPath(); ctx.roundRect(W / 2 - mw / 2, my - 30, mw, 60, 30); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#fff'; ctx.fillText(msg, W / 2, my + 1);
+        }
+      }
       ctx.restore();
     }
   }

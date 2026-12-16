@@ -91,7 +91,10 @@
         <button data-cmd="next"><span class="em">▶</span>Next</button>
       </div>
       <div class="grid">
-        <button data-cmd="midnight" class="gold"><span class="em">🎆</span>Midnight countdown</button>
+        <button data-cmd="preview" data-arg="lock" class="gold"><span class="em">🪩</span>Preview ball drop</button>
+        <button data-cmd="preview" data-arg="final"><span class="em">🎆</span>Preview last 90 s</button>
+        <button data-cmd="preview" data-arg="end"><span class="em">⏹</span>End preview</button>
+        <button data-cmd="unlock"><span class="em">🔓</span>Unlock table</button>
         <button data-cmd="music" data-flag="music"><span class="em">🎵</span>Music</button>
         <button data-cmd="autopilot" data-flag="autopilot"><span class="em">🤖</span>Autopilot</button>
         <button data-cmd="sound" data-flag="sound"><span class="em">🔔</span>Sound</button>
@@ -245,7 +248,7 @@
   Array.prototype.forEach.call(document.querySelectorAll('[data-cmd]'), function (b) {
     b.addEventListener('click', function () {
       var label = b.textContent.replace(/\s+/g, ' ').trim().replace(/^\S+\s/, '');
-      send(b.getAttribute('data-cmd'), undefined, label);
+      send(b.getAttribute('data-cmd'), b.getAttribute('data-arg') || undefined, label);
     });
   });
 

@@ -89,7 +89,11 @@ export class TableUI {
         const on = pts.some(([x, y]) => Math.hypot(x - b.x, y - b.y) < 80);
         this.hold[i] = on ? this.hold[i] + dt : 0;
         holding ||= on;
-        if (this.hold[i] >= HOLD) { this.hold[i] = 0; this.openMenu(b.facing); }
+        if (this.hold[i] >= HOLD) {
+          this.hold[i] = 0;
+          if (this.app.party.locked && !this.app.party.preview) this.app.ui.toast('The table is locked for the Ball Drop. Back after midnight!');
+          else this.openMenu(b.facing);
+        }
       });
       for (const b of this.rulesButtons()) {
         if (fresh.some(([x, y]) => Math.abs(x - b.x) < 70 && Math.abs(y - b.y) < 38)) { this.openRules(b.facing); return true; }
@@ -264,13 +268,14 @@ export class TableUI {
     ]);
     row('BORDER', T + 330, Object.entries(BORDERS).map(([k, v]) => ({ id: 'bd' + k, label: v, on: (c.border || 'off') === k, press: () => app.cycleOption('border', BORDERS, k) })));
     row('SCENE TRANSITIONS', T + 438, Object.entries(TRANSITIONS).map(([k, v]) => ({ id: 'tr' + k, label: v, on: (c.transition || 'random') === k, press: () => app.cycleOption('transition', TRANSITIONS, k) })));
-    row("WELCOME · THEME · MIDNIGHT (at 23:59 the countdown takes over)", T + 546, [
+    row("WELCOME · THEME · BALL DROP (the table locks at 11:45 for the show)", T + 546, [
       { id: 'wshow', label: 'Show it now', press: () => { this.close(); party.showWelcome(); } },
       { id: 'theme', label: isNye(c) ? "New Year's" : 'Christmas', on: true, press: () => app.setTheme(isNye(c) ? 'christmas' : 'newyear') },
       { id: 'wtext', label: 'Edit message', press: () => this.openTextInput(facing, 'Welcome message', welcomeText(c), (v) => { c.welcomeText = v; app.saveConfig(); party.showWelcome(); }) },
       { id: 'wfrom', label: 'Edit "from"', press: () => this.openTextInput(facing, 'Signed', c.welcomeFrom || 'FROM NIKITA', (v) => { c.welcomeFrom = v; app.saveConfig(); party.showWelcome(); }) },
       { id: 'mid', label: c.midnightOn === false ? 'Midnight: off' : 'Midnight auto', on: c.midnightOn !== false, press: () => { c.midnightOn = c.midnightOn === false; app.saveConfig(); } },
-      { id: 'midt', label: 'Test countdown', press: () => { this.close(); app.party.startMidnight(); } },
+      { id: 'prev1', label: app.party.preview ? 'End preview' : 'Preview', accent: !app.party.preview, press: () => app.party.startPreview(app.party.preview ? 'end' : 'lock') },
+      { id: 'prev2', label: 'Last 90 s', press: () => app.party.startPreview('final') },
       { id: 'won', label: 'Show at start', on: c.welcomeOn !== false, press: () => { c.welcomeOn = c.welcomeOn === false; app.saveConfig(); } },
     ]);
     row('PARTY TOOLS', T + 654, [
