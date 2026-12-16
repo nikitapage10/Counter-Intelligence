@@ -14,7 +14,7 @@ import { drawQrCards, qrCardRects, HAND_FONT, TEXT_FONT, fitBlock } from './gues
 const MAX_ON_TABLE = 40;
 const HOLD = 9; // seconds a tapped photo stays expanded (tap it again to close)
 const MOVE = 0.9; // glide in / out time
-const BIG = 500; // featured photo square size (px)
+const BIG = 590; // featured photo square size (px)
 
 const isReady = (img) => !!(img && img.complete && img.naturalWidth > 0);
 const isNote = (item) => item && item.type === 'message';
@@ -329,12 +329,14 @@ export default class PhotoGlobeScene {
     this.fx.burst(card.x, side ? 40 : this.H - 40, { count: 36, color: '255,250,230', speed: 380, life: 0.9, size: 26 });
   }
 
-  _feature(card, from = null) {
+  _feature(card, from = null, by = null) {
     if (this.feat && this.feat.card === card) return;
     if (this.feat) this.returning.push({ ...this._featPose(), t: 0, back: this.feat.card });
     this.returning = this.returning.filter((r) => r.back !== card);
-    const rot = this.side === 0 ? 0 : Math.PI;
-    this.side ^= 1;
+    // face whoever tapped it (the hand's side of the table); new arrivals alternate sides
+    let rot;
+    if (by) rot = by.y >= this.H / 2 ? 0 : Math.PI;
+    else { rot = this.side === 0 ? 0 : Math.PI; this.side ^= 1; }
     const s0 = (card.size || this._cardSize()) / BIG;
     this.feat = { card, t: 0, rot, from: from || { x: card.x, y: card.y, rot: card.rot, s: s0 } };
     this.lastFeat.set(card.id, this.time);
@@ -420,12 +422,16 @@ export default class PhotoGlobeScene {
         }
       }
       c.dwell = hit ? c.dwell + dt : Math.max(0, c.dwell - dt * 2);
-      if (c.dwell > 0.18 && this.touchCool <= 0 && (!this.feat || this.feat.card !== c)) {
-        this.touchCool = 1.5;
+      if (hit && !c.tapBy) c.tapBy = touches.reduce((m, b) => ((b.x - c.x) ** 2 + (b.y - c.y) ** 2 < (m.x - c.x) ** 2 + (m.y - c.y) ** 2 ? b : m));
+      if (!hit && c.dwell <= 0) c.tapBy = null;
+      // a quick tap is enough (a click or a fingertip touch lasts ~0.1 s)
+      if (c.dwell > 0.05 && this.touchCool <= 0 && (!this.feat || this.feat.card !== c)) {
+        this.touchCool = 1.0;
+        const by = c.tapBy; c.tapBy = null;
         c.dwell = 0;
         sfx.play('pop', { x: c.x / W, vol: 0.7 });
         this.fx.burst(c.x, c.y, { count: 24, color: '255,230,170', speed: 260, life: 0.9, size: 24 });
-        this._feature(c);
+        this._feature(c, null, by);
       }
     }
 

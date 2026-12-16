@@ -185,6 +185,19 @@ export class Net {
     this._nextConnect = 0;
   }
 
+  // Clear the photo wall: hides every photo and note received so far (same QR code keeps working;
+  // anything sent after this still shows up). Undo with unhideAll().
+  clearWall() {
+    const n = this.photos.length + this.messages.length;
+    for (const id of [...this.items.keys()]) this._setHidden(id, true);
+    this._emit('cleared', n);
+    return n;
+  }
+
+  unhideAll() {
+    for (const id of [...this.hidden]) this._setHidden(id, false);
+  }
+
   on(name, fn) { (this._handlers[name] ||= []).push(fn); return () => this.off(name, fn); }
   off(name, fn) { const l = this._handlers[name]; if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } }
   _emit(name, data) {
