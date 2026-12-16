@@ -1,0 +1,13 @@
+{
+  "globalHeaders": {
+    "Cache-Control": "no-cache"
+  },
+  "routes": [
+    { "route": "/assets/*", "headers": { "Cache-Control": "public, max-age=86400" } }
+  ],
+  "mimeTypes": {
+    ".webp": "image/webp",
+    ".json": "application/json",
+    ".js": "text/javascript"
+  }
+}
