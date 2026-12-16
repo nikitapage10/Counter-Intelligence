@@ -1,9 +1,10 @@
 // PARTY PHOTOS
 // Photos guests send from their phones (docs/guest.html over the internet: app.net) become
-// polaroids drifting slowly over a warm, dim wooden table among ribbons and ornaments. About every
-// 8 s one photo is featured: it glides to the middle and grows, facing one long side and then the
-// other in turn, with the sender's name handwritten on the strip. New photos arrive with a flash
-// bulb pop and are featured straight away. Touch a polaroid (hold briefly) to feature it.
+// polaroids circling the table on two slow carousels that turn opposite ways, each photo slowly
+// spinning, bobbing and tilting, so everyone round the island sees every photo come past. No
+// slideshow: a NEW photo arrives with a flash-bulb pop, shows big in the middle for a few seconds
+// (sender's name handwritten on the strip), then flies out to join the rings. Touch a polaroid (hold
+// briefly) to lift it up big for a moment.
 // QR cards in two corners invite guests to send photos. Up to 40 polaroids stay on the table.
 
 import { Sparkles, glowSprite, textBothSides, clamp, rand, groove } from '../fx.js';
@@ -11,7 +12,7 @@ import { sfx } from '../sfx.js';
 import { drawQrCards, qrCardRects, HAND_FONT, TEXT_FONT, fitBlock } from './guestwall.js';
 
 const MAX_ON_TABLE = 40;
-const CYCLE = 8; // seconds per featured photo
+const HOLD = 4.5; // seconds a new / touched photo stays big in the middle
 const MOVE = 0.9; // glide in / out time
 const BIG = 500; // featured photo square size (px)
 
@@ -123,6 +124,13 @@ export default class PhotoGlobeScene {
   }
 
   reset() {
+    // New Year's: photos circle over a night-sky fireworks backdrop instead of the gift-wrap table.
+    const nye = (this.app.config.theme || 'newyear') !== 'christmas';
+    if (nye !== this.nye) {
+      this.nye = nye;
+      const B = PhotoGlobeScene.backdrop;
+      this.app.backdrop?.tweak?.(nye ? { image: 'bg-fireworks.jpg', dim: 0.5, veil: 0.35, atmos: [0.08, 0.06, 0.1] } : { image: B.image, dim: B.dim, veil: B.veil, atmos: B.atmos });
+    }
     this.time = 0;
     this.cards = [];
     this.known = null;
@@ -130,7 +138,6 @@ export default class PhotoGlobeScene {
     this.returning = []; // featured cards gliding back
     this.side = 0;
     this.flash = 0;
-    this.nextFeat = 2.5;
     this.touchCool = 0;
     this.placeholders = [];
     this.lastFeat = new Map();
@@ -141,7 +148,7 @@ export default class PhotoGlobeScene {
 
   _cardSize() {
     const n = Math.max(1, this.cards.length);
-    return clamp(Math.sqrt((this.W * this.H * 0.42) / (n * 1.25)), 150, 250);
+    return clamp(Math.sqrt((this.W * this.H * 0.3) / (n * 1.25)), 130, 215);
   }
 
   _spawnPos() {
@@ -230,6 +237,17 @@ export default class PhotoGlobeScene {
   }
 
   _arrive(card) {
+    // several photos at once shouldn't turn into a slideshow: only one shows big every ~25 s;
+    // the rest pop in at the edge with a flash and fly straight into the rings
+    if (this.time - (this.lastBig ?? -1e9) < 25 || this.queue.some((q) => q.fresh)) {
+      const side = Math.random() < 0.5 ? 0 : 1;
+      card.x = rand(400, this.W - 400); card.y = side ? -120 : this.H + 120; card.vx = 0; card.vy = 0;
+      this.flash = Math.max(this.flash, 0.5);
+      sfx.play('pop', { x: card.x / this.W, vol: 0.6, pitch: 1.6 });
+      this.fx.burst(card.x, side ? 40 : this.H - 40, { count: 30, color: '255,250,230', speed: 360, life: 0.9, size: 26 });
+      return;
+    }
+    this.lastBig = this.time;
     this.flash = 1;
     sfx.play('pop', { x: 0.5, vol: 0.9, pitch: 1.6 });
     sfx.play('sparkle', { x: 0.5, vol: 0.7 });
@@ -249,18 +267,6 @@ export default class PhotoGlobeScene {
     const s0 = (card.size || this._cardSize()) / BIG;
     this.feat = { card, t: 0, rot, from: from || { x: card.x, y: card.y, rot: card.rot, s: s0 } };
     this.lastFeat.set(card.id, this.time);
-    this.nextFeat = CYCLE;
-  }
-
-  _pickNext() {
-    const ready = this.cards.filter((c) => !this.feat || c !== this.feat.card);
-    if (!ready.length) return null;
-    const when = (c) => this.lastFeat.get(c.id) ?? -1e9;
-    if (Math.random() < 0.35) {
-      const newest = ready.slice(-4).sort((a, b) => when(a) - when(b))[0];
-      if (newest && this.time - when(newest) > CYCLE * 3) return newest;
-    }
-    return ready.slice().sort((a, b) => when(a) - when(b))[0];
   }
 
   // Current pose of the featured photo (centre, scale relative to BIG, rotation).
@@ -303,15 +309,13 @@ export default class PhotoGlobeScene {
     if (!empty && this.placeholders.every((p) => p.a <= 0)) this.placeholders = [];
 
     // featured cycle
+    // a featured photo (new arrival or touched) stays big for a moment, then flies back to its ring
     if (this.feat) {
       this.feat.t += dt;
-      if (this.feat.t > CYCLE - MOVE && this.cards.length > 1) {
-        const next = this._pickNext();
-        if (next) this._feature(next);
+      if (this.feat.t > HOLD) {
+        this.returning.push({ ...this._featPose(), t: 0, back: this.feat.card });
+        this.feat = null;
       }
-    } else if (this.cards.length) {
-      this.nextFeat -= dt;
-      if (this.nextFeat <= 0) { const n = this._pickNext(); if (n) this._feature(n); }
     }
     for (let i = this.returning.length - 1; i >= 0; i--) {
       this.returning[i].t += dt;
@@ -342,8 +346,12 @@ export default class PhotoGlobeScene {
       }
     }
 
+    // carousels: every photo has a slot on one of two rings that turn opposite ways; it springs
+    // toward its moving slot, spins slowly and bobs. (Placeholders below keep the old gentle drift.)
+    this._orbit(dt, size);
+
     // drift: gentle wander, spread apart, stay on the table and off the QR cards
-    const all = this.cards.concat(this.placeholders);
+    const all = this.placeholders;
     for (const c of all) {
       c.vx += Math.sin(this.time * 0.13 + c.ph * 3) * 4 * dt;
       c.vy += Math.cos(this.time * 0.11 + c.ph * 5) * 4 * dt;
@@ -384,6 +392,33 @@ export default class PhotoGlobeScene {
       c.y += c.vy * dt;
       c.rot += c.spinV * dt;
     }
+  }
+
+  _orbit(dt, size) {
+    const { W, H } = this, n = this.cards.length;
+    if (!n) return;
+    this.spinA = (this.spinA || 0) + dt * 0.045;
+    this.spinB = (this.spinB || 0) - dt * 0.07;
+    // outer ring takes most photos; the inner ring starts once there are 5+
+    const inner = n >= 5 ? Math.round(n * 0.35) : 0, outer = n - inner;
+    const breathe = 1 + 0.03 * Math.sin(this.time * 0.2);
+    this.cards.forEach((c, i) => {
+      const onInner = i >= outer, k = onInner ? i - outer : i, m = onInner ? inner : outer;
+      const a = (k / m) * Math.PI * 2 + (onInner ? this.spinB + 0.5 : this.spinA);
+      const rx = (onInner ? W * 0.19 : W * 0.38) * breathe, ry = (onInner ? H * 0.14 : H * 0.31) * breathe;
+      const bob = Math.sin(this.time * 0.6 + c.ph) * 10;
+      const tx = W / 2 + Math.cos(a) * rx, ty = H / 2 + Math.sin(a) * ry + bob;
+      // spring toward the slot (so new or returning photos fly in smoothly)
+      const kx = tx - c.x, ky = ty - c.y;
+      c.vx += (kx * 2.2 - c.vx * 2.4) * dt;
+      c.vy += (ky * 2.2 - c.vy * 2.4) * dt;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      // a slow full turn now and then, so both sides of the table get the right way up
+      c.spin = c.spin || (Math.random() < 0.5 ? -1 : 1) * rand(0.12, 0.22);
+      c.rot += c.spin * dt;
+      if (c.appear !== undefined && c.appear < 1) c.appear = Math.min(1, c.appear + dt / 1.2);
+    });
   }
 
   // ---------------------------------------------------------------- render

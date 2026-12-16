@@ -1,10 +1,17 @@
 {
+  "routes": [
+    { "route": "/.auth/login/aad", "statusCode": 404 },
+    { "route": "/denied.html", "allowedRoles": ["anonymous", "authenticated"] },
+    { "route": "/assets/*", "allowedRoles": ["host"], "headers": { "Cache-Control": "private, max-age=86400" } },
+    { "route": "/*", "allowedRoles": ["host"] }
+  ],
+  "responseOverrides": {
+    "401": { "statusCode": 302, "redirect": "/.auth/login/github?post_login_redirect_uri=/" },
+    "403": { "statusCode": 403, "rewrite": "/denied.html" }
+  },
   "globalHeaders": {
     "Cache-Control": "no-cache"
   },
-  "routes": [
-    { "route": "/assets/*", "headers": { "Cache-Control": "public, max-age=86400" } }
-  ],
   "mimeTypes": {
     ".webp": "image/webp",
     ".json": "application/json",
