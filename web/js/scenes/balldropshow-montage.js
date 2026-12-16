@@ -124,8 +124,28 @@ export function polaroidFrame(name) {
   return c;
 }
 
+// Photos are downscaled once to a small canvas, so the per-frame draws never touch a full-size
+// phone photo (4000 px sources are slow to resample every frame).
+const thumbs = new WeakMap();
+export function thumb(img, max = 480) {
+  if (!img) return null;
+  let c = thumbs.get(img);
+  if (c) return c;
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return null;
+  const k = Math.min(1, max / Math.max(iw, ih));
+  c = canvas(Math.max(1, Math.round(iw * k)), Math.max(1, Math.round(ih * k)));
+  const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, 0, 0, c.width, c.height);
+  thumbs.set(img, c);
+  return c;
+}
+
 // cover-crop with a slow Ken Burns drift (k = 0..1 through the item's life, seed varies the path)
 export function drawKenBurns(ctx, img, x, y, w, h, k, seed = 0) {
+  img = thumb(img);
+  if (!img) return;
   const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
   if (!iw || !ih) return;
   const zoom = 1.04 + 0.14 * k;

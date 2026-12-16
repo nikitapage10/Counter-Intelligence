@@ -122,12 +122,14 @@ export class NyeScore {
   // ------------------------------------------------------------------ public API
   update(ms) {
     if (this.stopped) return;
-    const s = MID - ms / 1000;
+    const tIn = performance.now();
+    let s = MID - ms / 1000;
     this._fields(s);
     const want = this.opts.ac || (sfx.enabled && sfx.ensure() && sfx.ac);
     if (want && !this.opts.ac && want.state !== 'running') { want.resume && want.resume().catch(() => {}); this._mute(); return; }
     if (!want) { this._mute(); return; }
     if (!this.ac) this._build(want);
+    s += (performance.now() - tIn) / 1000;   // building buffers can take a few ms: keep the clock exact
     this._duckOthers();
     const ac = this.ac, now = ac.currentTime;
     const wall = performance.now() / 1000, dt = this._lastWall ? wall - this._lastWall : 0.016;
@@ -594,11 +596,16 @@ export class NyeScore {
   _macro(s, now) {
     const T = MID - s, I = clamp(s / FINAL, 0, 1);
     const target = T > 300 ? 0.62 + 0.1 * I : T > 60 ? 0.74 + 0.08 * (300 - T) / 240 : T > 0 ? 0.84 : T > -20 ? 0.95 : 0.85;
-    const g = this.outGain.gain;
-    if (this._outT !== target) { g.setTargetAtTime(target, now, this._outT == null ? 0.25 : 1.5); this._outT = target; }
+    const g = this.outGain.gain, q = Math.round(target * 100) / 100;
+    if (this._outT !== q) {
+      g.cancelScheduledValues(now); g.setValueAtTime(g.value, now);
+      g.setTargetAtTime(q, now, this._outT == null ? 0.25 : 1.5); this._outT = q;
+    }
     // pad filter opens with intensity (stepped every 0.5 s of song time to keep automation light)
     const cut = T > 60 ? 600 + 3600 * Math.pow(I, 1.6) : T > 0 ? 1200 : 3000;
-    if (!this._cutT || Math.abs(this._cutT - cut) > 30) { this.padLP.frequency.setTargetAtTime(cut, now, 0.8); this._cutT = cut; }
+    if (!this._cutT || Math.abs(this._cutT - cut) > 30) {
+      const f = this.padLP.frequency; f.cancelScheduledValues(now); f.setValueAtTime(f.value, now); f.setTargetAtTime(cut, now, 0.8); this._cutT = cut;
+    }
   }
 
   _resync(s, k) {

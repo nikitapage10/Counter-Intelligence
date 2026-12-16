@@ -832,7 +832,6 @@ export default class BallDropShowScene {
     const old = String(this.year - 1);
     const a = env(t, 0, 60, 1.2, 1.5);
     const bye = glowText('GOODBYE', 92, { top: '#ffffff', bottom: '#ffd890', glow: 'rgba(255,200,120,0.6)' });
-    const yr = glowText(old, 150);
     const say = SAYINGS[Math.floor(t / 7) % SAYINGS.length];
     const sk = ((t % 7) / 7);
     bothSides(ctx, W, H, () => {
@@ -848,7 +847,6 @@ export default class BallDropShowScene {
         const glint = 0.5 + 0.5 * Math.sin(this.time * 2 + i);
         drawSprite(ctx, spr, cx + (i - 1.5) * adv, y - (1 - ease.out(k)) * 120, 1.4 - 0.4 * ease.back(k), a * k * (0.85 + 0.15 * glint));
       });
-      void yr;
       plainText(ctx, say, PANEL_X[0] - 60, SLOT_Y - 150, 34, { color: '#ffe7b8', alpha: a * env(sk, 0, 1, 0.15, 0.15) * 0.95 });
       plainText(ctx, say, PANEL_X[1] + 60, SLOT_Y - 150, 34, { color: '#ffe7b8', alpha: a * env(sk, 0, 1, 0.15, 0.15) * 0.95 });
     });
