@@ -158,6 +158,22 @@ export const RULES = {
       'Beat the Dealer: guess the rank, the dealer says higher or lower, guess again. Miss twice: drink the difference. Dealer drinks 5 (first try) or 3 (second)',
     ],
   },
+  midnight: {
+    goal: 'Count down to midnight together and ring in 2027.',
+    lines: [
+      'The gold clock counts the last minute; shout the big numbers from 10!',
+      'At midnight: HAPPY NEW YEAR. Grab a drink, clink, kiss, cheer',
+      'Tap anywhere to launch fireworks and confetti',
+    ],
+  },
+  balldrop: {
+    goal: 'Watch the crystal ball drop from 11 PM to midnight.',
+    lines: [
+      'The ball slides down the pole with the real clock; the readout shows time left to 2027',
+      'Tap the table for glitter and to spin the ball faster',
+      'Set a cup down to light a sparkler',
+    ],
+  },
 };
 
 export function rulesFor(S) {

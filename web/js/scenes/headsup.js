@@ -9,7 +9,7 @@ import { Sparkles, glowSprite, clamp } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { Confetti, TouchButton, drawButton, drawTimerRing, popText, shade, font } from './games-common.js';
 import { face, label, panel, Btn, drawBtn, Shake, roundRect } from './arcade-common.js';
-import { DECKS, MODES } from './headsup-decks.js';
+import { DECKS, MODES, modesFor } from './headsup-decks.js';
 
 const TURN_S = 60;
 const TURNS_EACH = 3;
@@ -17,6 +17,7 @@ const TEAMS = [
   { name: 'TEAM HOLLY', rgb: '255,80,100', hex: '#ff5064' },
   { name: 'TEAM IVY', rgb: '70,230,140', hex: '#46e68c' },
 ];
+const TEAM_NAMES = { christmas: ['TEAM HOLLY', 'TEAM IVY'], newyear: ['TEAM POP', 'TEAM FIZZ'] };
 const USED = new Set(); // words already shown this session (survives switching scenes)
 
 // Text that shrinks to fit a width.
@@ -86,7 +87,8 @@ export default class HeadsUpScene {
     this.deckChips = [];
     this.guessBtns = [new Btn(W / 2 + 620, H - 175, 88, { cooldown: 1 }), new Btn(W / 2 - 620, 175, 88, { cooldown: 1 })];
     this.goBtn = new TouchButton(W / 2, H / 2, 100, { cooldown: 1 });
-    this.mode = MODES[0];
+    this.modes = modesFor(app.config.theme);
+    this.mode = this.modes[0];
     this.deck = this.mode.decks[0];
     this.guesser = 0; // 0 = bottom long side, 1 = top
     this.layoutDecks();
@@ -99,6 +101,23 @@ export default class HeadsUpScene {
   }
 
   reset() {
+    // Theme is read here (it can change between games): NYE swaps the Holiday / Songs / Mix decks.
+    const modes = modesFor(this.app.config.theme);
+    const nye = (this.app.config.theme || 'newyear') !== 'christmas';
+    TEAM_NAMES[nye ? 'newyear' : 'christmas'].forEach((n, i) => { TEAMS[i].name = n; });
+    // NYE: a disco dance floor instead of the candy-cane backdrop
+    if (nye !== this.nye) {
+      this.nye = nye;
+      const B = HeadsUpScene.backdrop;
+      this.app.backdrop?.tweak?.(nye ? { image: 'bg-disco.jpg', dim: 0.6, veil: 0.32, atmos: [0.06, 0.03, 0.08] } : { image: B.image, dim: B.dim, veil: B.veil, atmos: B.atmos });
+    }
+    if (modes !== this.modes) {
+      const mi = this.modes.indexOf(this.mode), di = this.mode.decks.indexOf(this.deck);
+      this.modes = modes;
+      this.mode = modes[Math.max(0, mi)];
+      this.deck = this.mode.decks[Math.max(0, di)];
+      this.layoutDecks();
+    }
     this.state = 'setup'; // setup | ready | count | play | summary | final
     this.stateT = 0;
     this.scores = [0, 0];
@@ -200,8 +219,8 @@ export default class HeadsUpScene {
 
     if (this.state === 'setup') {
       this.modeChips.forEach((c, i) => {
-        if (c.update(dt, field, W, H) && this.mode !== MODES[i]) {
-          this.mode = MODES[i];
+        if (c.update(dt, field, W, H) && this.mode !== this.modes[i]) {
+          this.mode = this.modes[i];
           this.deck = this.mode.decks[0];
           this.layoutDecks();
           sfx.play('click');
@@ -285,7 +304,7 @@ export default class HeadsUpScene {
         label(g, 'Pick a mode and a deck (top row: mode)', 0, 200, { size: 28, weight: 700, color: '#dff' });
       });
     }
-    this.modeChips.forEach((c, i) => c.draw(ctx, MODES[i].title, { rgb: '255,190,80', on: this.mode === MODES[i] }));
+    this.modeChips.forEach((c, i) => c.draw(ctx, this.modes[i].title, { rgb: '255,190,80', on: this.mode === this.modes[i] }));
     this.deckChips.forEach((c, i) => { const d = DECKS[this.mode.decks[i]]; c.draw(ctx, d.title, { rgb: d.rgb, on: this.deck === this.mode.decks[i] }); });
     for (let s = 0; s < 2; s++) {
       const b = this.guessBtns[s];

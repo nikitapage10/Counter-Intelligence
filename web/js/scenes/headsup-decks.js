@@ -71,6 +71,34 @@ export const DECKS = {
   },
 };
 
+// New Year's Eve decks (used when config.theme is not 'christmas', see modesFor below).
+DECKS.newyear = {
+  title: 'New Year', rgb: '255,210,90',
+  words: ['Ball Drop', 'Resolution', 'Confetti', 'Midnight Kiss', 'Champagne', 'Auld Lang Syne', 'Party Hat', 'Noisemaker', 'Countdown',
+    'Hangover', 'Fireworks', 'New Year\'s Day Brunch', 'Gym Membership', 'Dry January', 'Times Square', 'Sparkler', 'Disco Ball',
+    'Champagne Toast', 'Cork Popping', 'Glitter', 'Sequin Dress', 'Bow Tie', 'Tuxedo', 'Year in Review', 'New Year, New Me', 'Diet Starts Monday',
+    'Black-Eyed Peas', 'Twelve Grapes', 'Polar Bear Plunge', 'First Sunrise', 'Rose Parade', 'Father Time', 'Baby New Year', 'Clock Striking Twelve',
+    'Kazoo', 'Streamers', 'Balloon Drop', 'Photo Booth', 'Slow Dance', 'Designated Driver', 'Taxi Line', 'Afterparty', 'Hot Tub',
+    'Fresh Start', 'Vision Board', 'Calendar', 'Ten Seconds Left', 'Group Hug', 'Selfie at Midnight', 'Kiss Cam', 'Bubbly', 'Mimosa',
+    'Sleeping Through Midnight', 'Pajamas by 12:05', 'Headache', 'Aspirin', 'Greasy Breakfast', 'Couch Day', 'Football on TV', 'Bucket List',
+    'Time Zone', 'Fake Champagne', 'Ex Texting at Midnight'],
+};
+DECKS.songsNye = {
+  title: 'Songs', rgb: '200,140,255',
+  words: ['Auld Lang Syne', 'Celebration', 'The Final Countdown', 'Happy New Year', '1999', 'I Gotta Feeling', 'Party in the U.S.A.', 'Firework',
+    'Party Rock Anthem', 'Mr. Brightside', 'September', 'Hey Ya!', 'Cha Cha Slide', 'Cupid Shuffle', 'Gangnam Style', 'Footloose', 'Shout',
+    'Twist and Shout', 'Don\'t Stop Me Now', 'I Wanna Dance with Somebody', 'Rock Around the Clock', 'Happy Birthday', 'Twinkle Twinkle Little Star',
+    'Old MacDonald', 'Bohemian Rhapsody', 'Sweet Caroline', 'Don\'t Stop Believin\'', 'Let It Go', 'We Will Rock You', 'YMCA', 'Hey Jude',
+    'Shake It Off', 'Billie Jean', 'Thriller', 'Dancing Queen', 'Livin\' on a Prayer', 'I Will Always Love You', 'Single Ladies', 'Baby Shark',
+    'Macarena', 'Take Me Home, Country Roads', 'Rocky Mountain High', 'Yellow Submarine', 'Hotel California', 'Imagine', 'Respect', 'Wonderwall',
+    'Uptown Funk', 'Happy', 'Under the Sea', 'Star Wars Theme', 'Jaws Theme', 'Mission Impossible Theme', 'Wedding March', 'Let It Snow'],
+};
+// Party Mix without its two Christmas words.
+DECKS.mixNye = {
+  ...DECKS.mix,
+  words: DECKS.mix.words.filter((w) => w !== 'Ugly Christmas Sweater' && w !== 'Kissing Under Mistletoe').concat(['Midnight Kiss', 'Glitter Bomb']),
+};
+
 // Play modes: which decks each one offers and the instruction line for the describers.
 export const MODES = [
   { id: 'describe', title: 'DESCRIBE IT', how: 'Describe it. Don\'t say the word!', decks: ['holiday', 'movies', 'celebrities', 'animals', 'mix'] },
@@ -78,3 +106,9 @@ export const MODES = [
   { id: 'hum', title: 'HUM IT', how: 'Hum the song. No words!', decks: ['songs'] },
   { id: 'colorado', title: 'COLORADO', how: 'Describe it like a true Coloradan!', decks: ['colorado'] },
 ];
+
+// The modes for the current theme: New Year's Eve (default) swaps the Holiday deck for New Year,
+// Christmas songs for party songs and the Party Mix for its Christmas-free version.
+const NYE_SWAP = { holiday: 'newyear', songs: 'songsNye', mix: 'mixNye' };
+const NYE_MODES = MODES.map((m) => ({ ...m, decks: m.decks.map((d) => NYE_SWAP[d] || d) }));
+export const modesFor = (theme) => ((theme || 'newyear') !== 'christmas' ? NYE_MODES : MODES);

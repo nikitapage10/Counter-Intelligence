@@ -12,7 +12,7 @@
 import { sfx } from '../sfx.js';
 import { Sparkles, glowSprite, textBothSides, clamp } from '../fx.js';
 import { font, TouchButton, drawButton, Confetti, roundRect, popText, dim } from './games-common.js';
-import { WORDS } from './pictionary-words.js';
+import { wordsFor } from './pictionary-words.js';
 
 const TEAMS = [
   { name: 'RED', rgb: '255,95,110', hex: '#ff5f6e' },
@@ -91,6 +91,7 @@ export default class PictionaryScene {
     this.turn = 0;        // turn number; team = turn % 2
     this.gallery = [];    // { img, word, cat, team, got, secs }
     this.lastCat = null;
+    this.words = wordsFor(this.app.config.theme); // theme read per game: NYE uses 'New Year' instead of 'Holiday'
     this.clearDrawing();
   }
 
@@ -108,8 +109,9 @@ export default class PictionaryScene {
 
   pickWord() {
     const used = this.loadUsed();
-    let pool = WORDS.filter((w) => !used.has(w.word));
-    if (pool.length < 10) { used.clear(); pool = WORDS.slice(); }
+    const words = this.words || wordsFor(this.app.config.theme);
+    let pool = words.filter((w) => !used.has(w.word));
+    if (pool.length < 10) { used.clear(); pool = words.slice(); }
     const cats = [...new Set(pool.map((w) => w.cat))].filter((c) => c !== this.lastCat);
     const cat = cats.length ? cats[(Math.random() * cats.length) | 0] : pool[0].cat;
     const diff = Math.random() < 0.6 ? 'easy' : 'medium';

@@ -12,6 +12,8 @@
 //   Reveal: lift the cups. The ornament bursts out of the right one; wrong cups hide a lump of coal.
 // Cups that get moved after the shuffle are followed by their tracker id, so the pads and the ornament
 // move with them. Best of 5 rounds; a point per correct guess.
+// New Year's Eve mode (config.theme !== 'christmas', read in reset()): the prize is a glowing gold disco
+// ball and wrong cups hide a fizzled "DUD!" party popper instead of the ornament and coal.
 
 import { sfx } from '../sfx.js';
 import { Sparkles, glowSprite, textBothSides, clamp, lerp } from '../fx.js';
@@ -41,13 +43,13 @@ export default class CupShuffleScene {
   static ownSounds = true;
   static backdrop = { image: 'bg-felt.jpg', fx: 'still', dim: 0.78, snow: 0.12, vignette: 0.4, veil: 0.3, atmos: [0.2, 0.13, 0.07], edgeFrost: 0.35 };
   static rules = {
-    goal: 'Follow the gold ornament as the cups shuffle, then guess which cup hides it.',
+    goal: 'Follow the gold prize as the cups shuffle, then guess which cup hides it.',
     lines: [
       'Put 3 real cups on the glowing spots, pick a mode and tap START',
-      'TABLE SHUFFLES: the cup spots swap around in light, faster every round. Follow the ornament!',
-      'YOU SHUFFLE: a Shuffle Master slides the cups by hand; the table keeps track of the ornament',
+      'TABLE SHUFFLES: the cup spots swap around in light, faster every round. Follow the prize!',
+      'YOU SHUFFLE: a Shuffle Master slides the cups by hand; the table keeps track of the prize',
       'RED taps a pad on the near side, GREEN on the far side, in front of the cup they pick',
-      'Lift the cups to reveal: ornament = a point, coal = wrong guessers drink!',
+      'Lift the cups to reveal: gold prize = a point, a dud = wrong guessers drink!',
       'Best of 5 rounds',
     ],
   };
@@ -70,6 +72,8 @@ export default class CupShuffleScene {
   }
 
   reset() {
+    this.nye = (this.app.config.theme || 'newyear') !== 'christmas';
+    this.prize = this.nye ? 'disco ball' : 'ornament';
     this.state = 'setup'; // setup | hide | shuffle | guess | lift | reveal | lost | over
     this.stateT = 0;
     this.round = 0;
@@ -198,7 +202,7 @@ export default class CupShuffleScene {
   lose() {
     this.go('lost');
     sfx.play('buzz');
-    this.app.stats && this.app.stats.event('highlight', { game: 'cupshuffle', text: 'The Shuffle Master shuffled so hard the table lost the ornament' });
+    this.app.stats && this.app.stats.event('highlight', { game: 'cupshuffle', text: `The Shuffle Master shuffled so hard the table lost the ${this.prize}` });
   }
 
   startReveal(first = -1) {
@@ -219,7 +223,7 @@ export default class CupShuffleScene {
       }
     });
     const lv = this.level;
-    if (lv && lv === LEVELS[2] && this.result.every((r) => r === 'right')) this.app.stats && this.app.stats.event('highlight', { game: 'cupshuffle', text: 'Both teams followed the ornament through the BLUR shuffle' });
+    if (lv && lv === LEVELS[2] && this.result.every((r) => r === 'right')) this.app.stats && this.app.stats.event('highlight', { game: 'cupshuffle', text: `Both teams followed the ${this.prize} through the BLUR shuffle` });
     else if (lv && lv === LEVELS[2] && this.result.every((r) => r !== 'right')) this.app.stats && this.app.stats.event('highlight', { game: 'cupshuffle', text: 'The Cup Shuffle fooled everyone at top speed' });
     this.history.push(this.result.slice());
   }
@@ -526,8 +530,8 @@ export default class CupShuffleScene {
       s = 1 - 0.55 * ee;
     }
     const a = k > 2.0 ? clamp(1 - (k - 2.0) / 0.3, 0, 1) : 1;
-    drawOrnament(ctx, x, y, 46 * s, this.time, a);
-    textBothSides(ctx, 'Watch the ornament…', W / 2, H / 2, 345, { font: font(40), color: '#fff', glow: '#ffcf5a' });
+    this.drawPrize(ctx, x, y, 46 * s, this.time, a);
+    textBothSides(ctx, `Watch the ${this.prize}…`, W / 2, H / 2, 345, { font: font(40), color: '#fff', glow: '#ffcf5a' });
   }
 
   drawShuffle(ctx) {
@@ -611,7 +615,8 @@ export default class CupShuffleScene {
       this.drawSpot(ctx, tg.x, tg.y, { rgb: k >= 0 && i === this.orn.target ? '255,215,90' : '160,160,170', pulse: false, alpha: 0.8 });
       if (k < 0) return;
       const pop = Math.min(1, k / 0.3), s = pop < 1 ? 0.3 + pop * 0.9 : 1.2 - Math.min(0.2, (k - 0.3) * 0.4);
-      if (i === this.orn.target) drawOrnament(ctx, tg.x, tg.y, 52 * s, t, 1);
+      if (i === this.orn.target) this.drawPrize(ctx, tg.x, tg.y, 52 * s, t, 1);
+      else if (this.nye) drawDud(ctx, tg.x, tg.y, 44 * s, t, k);
       else drawCoal(ctx, tg.x, tg.y, 44 * s, t);
       // who guessed this one
       for (let team = 0; team < 2; team++) {
@@ -637,7 +642,7 @@ export default class CupShuffleScene {
     const { W, H } = this, t = this.time;
     this.drawCupRings(ctx);
     textBothSides(ctx, 'Lost it! Re-shuffle', W / 2, H / 2, 300, { font: font(60), color: '#fff', glow: '#ff6040' });
-    textBothSides(ctx, 'The tracker lost the ornament cup. Keep the cups on the table and slide a bit slower', W / 2, H / 2, 230, { font: font(24, 800), color: '#ffe7a3' });
+    textBothSides(ctx, `The tracker lost the ${this.prize} cup. Keep the cups on the table and slide a bit slower`, W / 2, H / 2, 230, { font: font(24, 800), color: '#ffe7a3' });
     if (this.stateT > 1.5) this.sideBtns.forEach((b) => drawButton(ctx, b, 'RETRY', { rgb: '255,215,90', t, size: 0.3, alpha: this.cupsPx().length >= 3 ? 1 : 0.35 }));
   }
 
@@ -647,9 +652,14 @@ export default class CupShuffleScene {
     const head = this.winner < 0 ? `IT'S A TIE!` : `${TEAMS[this.winner].name} WINS!`;
     textBothSides(ctx, head, W / 2, H / 2, 160, { font: font(84), color: '#fff', glow: this.winner < 0 ? '#ffcf5a' : TEAMS[this.winner].hex });
     textBothSides(ctx, `RED ${this.score[0]}  ·  GREEN ${this.score[1]}`, W / 2, H / 2, 72, { font: font(40), color: '#ffe7a3' });
-    drawOrnament(ctx, W / 2 - 520, H / 2, 50, t, 1);
-    drawOrnament(ctx, W / 2 + 520, H / 2, 50, t, 1);
+    this.drawPrize(ctx, W / 2 - 520, H / 2, 50, t, 1);
+    this.drawPrize(ctx, W / 2 + 520, H / 2, 50, t, 1);
     if (this.stateT > 3) this.startBtns.forEach((b) => drawButton(ctx, b, 'AGAIN', { rgb: '255,215,90', t, size: 0.34 }));
+  }
+
+  drawPrize(ctx, x, y, r, t, alpha) {
+    if (this.nye) drawDiscoBall(ctx, x, y, r, t, alpha);
+    else drawOrnament(ctx, x, y, r, t, alpha);
   }
 
   onEvent(name, e) {
@@ -746,3 +756,109 @@ function drawCoal(ctx, x, y, r, t) {
   textBothSides(ctx, 'COAL!', x, y, r + 40, { font: font(28), color: '#ffb080', glow: '#ff5020' });
 }
 
+
+// New Year's Eve prize: a glowing gold mirror ball, tiles in latitude rows that glint as it turns.
+function drawDiscoBall(ctx, x, y, r, t, alpha = 1) {
+  if (alpha <= 0 || r <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.85;
+  ctx.globalCompositeOperation = 'lighter';
+  const g = r * (5.2 + Math.sin(t * 4) * 0.4);
+  ctx.drawImage(glowSprite('255,205,90', 128), x - g / 2, y - g / 2, g, g);
+  // light beams spinning off it
+  for (let i = 0; i < 6; i++) {
+    const a = t * 0.9 + (i * Math.PI) / 3, len = r * (2.6 + 0.5 * Math.sin(t * 3 + i));
+    const bx = x + Math.cos(a) * len, by = y + Math.sin(a) * len, s = r * 0.9;
+    ctx.globalAlpha = alpha * (0.35 + 0.25 * Math.sin(t * 5 + i * 1.3));
+    ctx.drawImage(glowSprite(i % 2 ? '255,240,200' : '255,190,90', 64), bx - s / 2, by - s / 2, s, s);
+  }
+  ctx.restore();
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283);
+  const base = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r);
+  base.addColorStop(0, '#fff1c0');
+  base.addColorStop(0.45, '#d9a640');
+  base.addColorStop(1, '#5a3806');
+  ctx.fillStyle = base;
+  ctx.fill();
+  ctx.clip();
+  // mirror tiles: rows of latitude, each row's tiles squeezed by the sphere's width there
+  const rows = 9, spin = t * 0.6;
+  for (let j = 0; j < rows; j++) {
+    const v0 = -1 + (2 * j) / rows, v1 = -1 + (2 * (j + 1)) / rows;
+    const vm = (v0 + v1) / 2, w = Math.sqrt(Math.max(0, 1 - vm * vm));
+    const n = Math.max(3, Math.round(12 * w));
+    for (let i = 0; i < n; i++) {
+      const u0 = ((i + spin) % n) / n * Math.PI, u1 = u0 + Math.PI / n;
+      if (u1 > Math.PI + 0.001) continue;
+      const xa = -Math.cos(u0) * w, xb = -Math.cos(Math.min(Math.PI, u1)) * w;
+      const lum = 0.5 + 0.5 * Math.sin(i * 2.3 + j * 1.7 + t * 5);
+      const shade = 0.55 + 0.45 * (1 - Math.hypot((xa + xb) / 2 + 0.35, vm + 0.35) / 1.6);
+      const c = Math.round(120 + 135 * lum * shade);
+      ctx.fillStyle = `rgba(${Math.min(255, c + 40)},${Math.round(c * 0.82)},${Math.round(c * 0.38)},0.9)`;
+      ctx.fillRect(x + xa * r + 1, y + v0 * r + 1, Math.max(1, (xb - xa) * r - 2), (v1 - v0) * r - 2);
+    }
+  }
+  ctx.restore();
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = 'rgba(255,235,170,0.9)';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.stroke();
+  // hanging cap
+  ctx.fillStyle = '#e8d9a8';
+  ctx.fillRect(x - r * 0.18, y - r * 1.14, r * 0.36, r * 0.2);
+  // twinkles
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 3; i++) {
+    const k = 0.5 + 0.5 * Math.sin(t * 6 + i * 2.1);
+    const sx = x + Math.cos(i * 2.4 + 0.6) * r * 0.55, sy = y + Math.sin(i * 2.4 + 0.6) * r * 0.55, s = r * (0.5 + 0.5 * k);
+    ctx.globalAlpha = alpha * k;
+    ctx.strokeStyle = '#fffbe8';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(sx - s, sy); ctx.lineTo(sx + s, sy); ctx.moveTo(sx, sy - s); ctx.lineTo(sx, sy + s); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// New Year's Eve dud: a party popper that fizzled: drooping streamer, a puff of grey smoke.
+function drawDud(ctx, x, y, r, t, k = 1) {
+  ctx.save();
+  // smoke puffs drifting up and fading
+  for (let i = 0; i < 4; i++) {
+    const p = ((k * 0.6 + i * 0.25) % 1);
+    ctx.globalAlpha = 0.35 * (1 - p);
+    ctx.fillStyle = '#9aa0aa';
+    ctx.beginPath(); ctx.arc(x + r * 0.55 + Math.sin(i * 2 + t) * r * 0.2, y - r * 0.7 - p * r * 1.1, r * (0.22 + p * 0.35), 0, 6.283); ctx.fill();
+  }
+  ctx.restore();
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-0.6);
+  // cone
+  const cone = ctx.createLinearGradient(-r * 0.5, 0, r * 0.5, 0);
+  cone.addColorStop(0, '#6a2a5a');
+  cone.addColorStop(0.5, '#c25a9a');
+  cone.addColorStop(1, '#5a2050');
+  ctx.fillStyle = cone;
+  ctx.beginPath(); ctx.moveTo(0, r * 1.05); ctx.lineTo(-r * 0.5, -r * 0.55); ctx.lineTo(r * 0.5, -r * 0.55); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,215,90,0.75)';
+  ctx.lineWidth = 3;
+  for (const f of [0.25, 0.6]) {
+    const yy = -r * 0.55 + f * r * 1.6, hw = r * 0.5 * (1 - f);
+    ctx.beginPath(); ctx.moveTo(-hw, yy); ctx.lineTo(hw, yy); ctx.stroke();
+  }
+  // rim and a sad, limp grey streamer
+  ctx.fillStyle = '#3a3a44';
+  ctx.beginPath(); ctx.ellipse(0, -r * 0.55, r * 0.5, r * 0.14, 0, 0, 6.283); ctx.fill();
+  ctx.strokeStyle = '#8c8c96';
+  ctx.lineWidth = Math.max(3, r * 0.09);
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(r * 0.1, -r * 0.6);
+  ctx.bezierCurveTo(r * 0.3, -r * 1.1, r * 0.9, -r * 0.9, r * 0.8, -r * 0.3);
+  ctx.bezierCurveTo(r * 0.75, r * 0.1, r * 1.1, r * 0.2, r * 1.05, r * 0.5);
+  ctx.stroke();
+  ctx.restore();
+  textBothSides(ctx, 'DUD!', x, y, r + 46, { font: font(32), color: '#d8d8e0', glow: '#8c6cff' });
+}
