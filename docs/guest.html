@@ -3,108 +3,206 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#07091a">
+<meta name="theme-color" content="#05060c">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="format-detection" content="telephone=no">
 <meta name="robots" content="noindex">
 <title>Send it to the table 🥂</title>
 <style>
+  /* ---- shared party look (same block in remote.html) ---- */
   :root {
-    --bg: #07091a; --card: rgba(255,255,255,0.07); --line: rgba(255,255,255,0.14);
-    --text: #f7f4ea; --dim: #b4b0c8; --gold: #f5c86a; --champ: #ffe9b8; --silver: #dfe6f2; --rose: #ff7fa8; --blue: #5cb8ff;
-    --red: #ff5c7a; --green: #4be3a0;
+    --bg: #05060c; --navy: #0d1838; --gold: #f5c84b; --gold-hi: #ffe28c; --gold-lo: #c9921f;
+    --champ: #f4e8c8; --dim: rgba(244,232,200,0.62); --faint: rgba(244,232,200,0.38);
+    --glass: rgba(14,16,28,0.58); --glass-hi: rgba(255,240,200,0.06); --hair: rgba(245,200,75,0.26);
+    --red: #ff6b7f; --green: #6ee7a8;
+    --r: 20px; --spring: cubic-bezier(.3,1.6,.5,1);
+    --ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --hand: Georgia, "Times New Roman", serif;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  html, body { margin: 0; background: var(--bg); color: var(--champ); }
   body {
-    font: 17px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    min-height: 100vh; min-height: 100dvh;
+    font: 17px/1.4 var(--ui);
+    min-height: 100vh; min-height: 100dvh; overflow-x: hidden;
     padding: max(18px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom));
     background:
-      radial-gradient(120% 60% at 50% -10%, rgba(245,200,106,0.28), transparent 60%),
-      radial-gradient(80% 50% at 100% 100%, rgba(255,127,168,0.16), transparent 60%),
-      radial-gradient(80% 50% at 0% 90%, rgba(92,184,255,0.14), transparent 60%),
+      radial-gradient(95% 55% at 50% -12%, rgba(245,200,75,0.20), transparent 62%),
+      radial-gradient(80% 55% at 105% 105%, rgba(38,66,150,0.38), transparent 66%),
+      radial-gradient(70% 45% at -15% 65%, rgba(24,44,112,0.32), transparent 62%),
       var(--bg);
     background-attachment: fixed;
-    overflow-x: hidden;
   }
-  #fx { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
+  .sky { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+  .sky b { position: absolute; border-radius: 50%; opacity: .5; will-change: transform;
+           background: radial-gradient(circle, rgba(255,214,120,0.30), rgba(255,214,120,0.08) 45%, transparent 70%);
+           animation: drift 26s ease-in-out infinite alternate; }
+  .sky b:nth-child(1) { width: 160px; height: 160px; left: -40px; top: 12%; }
+  .sky b:nth-child(2) { width: 90px; height: 90px; right: 6%; top: 30%; animation-duration: 21s; animation-delay: -6s; }
+  .sky b:nth-child(3) { width: 220px; height: 220px; right: -80px; top: 64%; animation-duration: 32s; animation-delay: -12s;
+                        background: radial-gradient(circle, rgba(110,150,255,0.22), transparent 68%); }
+  .sky b:nth-child(4) { width: 70px; height: 70px; left: 18%; top: 78%; animation-duration: 18s; animation-delay: -3s; }
+  .sky b:nth-child(5) { width: 120px; height: 120px; left: 46%; top: 4%; animation-duration: 29s; animation-delay: -17s; opacity: .35; }
+  .sky i { position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #fff3cc;
+           box-shadow: 0 0 6px 1px rgba(255,220,140,0.8); opacity: 0; animation: twinkle 4.2s ease-in-out infinite; }
+  .sky i:nth-of-type(1) { left: 12%; top: 18%; } .sky i:nth-of-type(2) { left: 82%; top: 12%; animation-delay: -1.1s; }
+  .sky i:nth-of-type(3) { left: 64%; top: 44%; animation-delay: -2.3s; } .sky i:nth-of-type(4) { left: 26%; top: 58%; animation-delay: -3.1s; }
+  .sky i:nth-of-type(5) { left: 90%; top: 72%; animation-delay: -.6s; } .sky i:nth-of-type(6) { left: 8%; top: 88%; animation-delay: -1.8s; }
+  .sky i:nth-of-type(7) { left: 52%; top: 92%; animation-delay: -2.8s; } .sky i:nth-of-type(8) { left: 38%; top: 28%; animation-delay: -3.7s; }
+  @keyframes drift { from { transform: translate3d(0,0,0); } to { transform: translate3d(36px,-48px,0); } }
+  @keyframes twinkle { 0%, 100% { opacity: 0; transform: scale(.4); } 50% { opacity: .9; transform: scale(1); } }
   main { position: relative; z-index: 1; max-width: 520px; margin: 0 auto; }
   .hidden { display: none !important; }
-  header { text-align: center; margin: 6px 0 18px; }
-  .year { font-size: 54px; font-weight: 900; letter-spacing: 4px; line-height: 1; margin: 2px 0 8px;
-          background: linear-gradient(180deg, #fff6dc, var(--gold) 55%, #b9852f); -webkit-background-clip: text; background-clip: text; color: transparent;
-          filter: drop-shadow(0 0 14px rgba(245,200,106,0.45)); }
-  .lights { display: flex; justify-content: center; gap: 14px; margin-bottom: 12px; }
-  .lights i { width: 8px; height: 8px; border-radius: 50%; display: block; animation: twinkle 1.6s infinite; }
-  .lights i:nth-child(5n+1) { background: var(--gold); box-shadow: 0 0 12px var(--gold); }
-  .lights i:nth-child(5n+2) { background: var(--silver); box-shadow: 0 0 12px var(--silver); animation-delay: .3s; }
-  .lights i:nth-child(5n+3) { background: var(--rose); box-shadow: 0 0 12px var(--rose); animation-delay: .6s; }
-  .lights i:nth-child(5n+4) { background: var(--champ); box-shadow: 0 0 12px var(--champ); animation-delay: .9s; }
-  .lights i:nth-child(5n+5) { background: var(--blue); box-shadow: 0 0 12px var(--blue); animation-delay: 1.2s; }
-  @keyframes twinkle { 50% { opacity: .3; } }
-  h1 { font-size: 30px; line-height: 1.1; margin: 0; letter-spacing: .5px;
-       background: linear-gradient(90deg, #fff, var(--champ), #fff); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .sub { color: var(--dim); margin: 8px 0 0; font-size: 15px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 18px; margin: 14px 0;
-          backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 10px 30px rgba(0,0,0,0.25); }
-  .card h2 { font-size: 19px; margin: 0 0 12px; display: flex; align-items: center; gap: 10px; }
-  .card h2 .em { font-size: 24px; }
-  label.small { display: block; font-size: 13px; color: var(--dim); margin: 0 0 6px; text-transform: uppercase; letter-spacing: 1px; }
-  input[type=text], textarea {
-    width: 100%; font: inherit; font-size: 18px; /* >= 16px: no iOS zoom */
-    color: var(--text); background: rgba(0,0,0,0.3); border: 1px solid var(--line); border-radius: 14px;
-    padding: 13px 14px; outline: none; -webkit-appearance: none; appearance: none;
+  .card { position: relative; background: linear-gradient(180deg, var(--glass-hi), transparent 40%), var(--glass);
+          border: 1px solid var(--hair); border-radius: var(--r); padding: 18px; margin: 14px 0;
+          backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+          box-shadow: 0 14px 40px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,236,180,0.08); }
+  .kicker { font-size: 12px; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase; color: var(--gold); opacity: .85; }
+  .btn {
+    font: inherit; font-weight: 800; font-size: 18px; letter-spacing: .2px; border: 0; border-radius: 18px;
+    padding: 14px 20px; min-height: 56px; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; color: #1c1404; white-space: nowrap;
+    background: linear-gradient(180deg, var(--gold-hi), var(--gold) 55%, var(--gold-lo));
+    box-shadow: 0 8px 22px rgba(245,200,75,0.28), inset 0 1px 0 rgba(255,255,255,0.6);
+    transition: transform .22s var(--spring), box-shadow .2s, opacity .2s, filter .2s;
   }
-  input[type=text]:focus, textarea:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(245,200,106,0.2); }
-  textarea { resize: none; min-height: 96px; }
-  .row { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; gap: 10px; }
-  .count { color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; }
-  .count.warn { color: var(--gold); } .count.over { color: var(--red); }
-  button, .btn {
-    font: inherit; font-weight: 700; font-size: 18px; border: 0; border-radius: 16px; padding: 14px 20px; min-height: 52px;
-    color: #1d1404; background: linear-gradient(180deg, #fff0c8, var(--gold)); box-shadow: 0 6px 18px rgba(245,200,106,0.28);
-    cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; user-select: none; -webkit-user-select: none;
-  }
-  button:active, .btn:active { transform: translateY(1px) scale(.99); }
-  button[disabled] { opacity: .45; box-shadow: none; }
-  .btn.alt { color: var(--text); background: rgba(255,255,255,0.1); border: 1px solid var(--line); box-shadow: none; }
+  .btn:active { transform: scale(.94); transition-duration: .06s; box-shadow: 0 3px 10px rgba(245,200,75,0.25); }
+  .btn[disabled] { opacity: .4; filter: saturate(.4); box-shadow: none; }
+  .btn.ghost { color: var(--champ); background: rgba(255,240,205,0.06); border: 1px solid var(--hair); box-shadow: none; }
+  .btn.ghost:active { background: rgba(245,200,75,0.14); }
   .wide { width: 100%; }
-  .pick { position: relative; overflow: hidden; }
-  .pick input { position: absolute; inset: 0; opacity: 0; font-size: 200px; cursor: pointer; }
-  #preview { display: none; margin-top: 12px; }
-  #preview img { display: block; width: 100%; max-height: 52vh; object-fit: contain; border-radius: 14px; background: #000; }
-  #preview .row button { flex: 1; }
-  .bar { height: 10px; border-radius: 6px; background: rgba(255,255,255,0.1); overflow: hidden; margin-top: 12px; display: none; }
-  .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--gold), var(--rose)); transition: width .15s; }
-  .note { color: var(--dim); font-size: 14px; text-align: center; margin: 18px 8px 0; }
-  .note.small { font-size: 12px; opacity: .75; margin-top: 8px; }
-  .lost { text-align: center; padding: 26px 18px; }
-  .lost .big { font-size: 46px; }
   #toast {
-    position: fixed; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translate(-50%, 140%);
-    max-width: calc(100% - 32px); padding: 14px 18px; border-radius: 16px; font-weight: 600; z-index: 10;
-    background: #171a33; border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0,0,0,0.45);
-    transition: transform .3s cubic-bezier(.2,.9,.3,1.2); text-align: center;
+    position: fixed; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translate(-50%, 160%);
+    max-width: calc(100% - 32px); padding: 14px 18px; border-radius: 18px; font-weight: 650; z-index: 30; text-align: center;
+    color: var(--champ); background: rgba(16,18,30,0.92); border: 1px solid var(--hair); box-shadow: 0 12px 34px rgba(0,0,0,0.55);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: transform .35s var(--spring);
   }
   #toast.show { transform: translate(-50%, 0); }
-  #toast.ok { border-color: rgba(75,227,160,0.6); }
-  #toast.err { border-color: rgba(255,92,122,0.7); }
+  #toast.ok { border-color: rgba(110,231,168,0.55); }
+  #toast.err { border-color: rgba(255,107,127,0.7); }
+  /* ---- guest page ---- */
+  #fx { position: fixed; inset: 0; pointer-events: none; z-index: 25; }
+  header { text-align: center; margin: 8px 0 20px; }
+  .year { font-size: 58px; font-weight: 900; letter-spacing: 3px; line-height: 1; margin: 6px 0 10px;
+          background: linear-gradient(180deg, #fff8e1, var(--gold) 55%, #a87418); -webkit-background-clip: text; background-clip: text; color: transparent;
+          filter: drop-shadow(0 0 18px rgba(245,200,75,0.4)); }
+  h1 { font-size: 30px; font-weight: 850; line-height: 1.1; margin: 0; letter-spacing: -.2px; color: #fff6dd; }
+  .sub { color: var(--dim); margin: 10px auto 0; font-size: 15.5px; max-width: 380px; }
+  label.small { display: block; font-size: 12px; font-weight: 700; color: var(--gold); opacity: .85; margin: 0 0 8px; text-transform: uppercase; letter-spacing: 1.5px; }
+  input#name {
+    width: 100%; font: inherit; font-size: 18px; font-weight: 600; /* >= 16px: no iOS zoom */
+    color: #fff6dd; background: rgba(0,0,0,0.35); border: 1px solid var(--hair); border-radius: 14px;
+    padding: 13px 14px; outline: none; -webkit-appearance: none; appearance: none; transition: border-color .2s, box-shadow .2s;
+  }
+  input#name::placeholder { color: var(--faint); }
+  input#name:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(245,200,75,0.18); }
+  .head { display: flex; align-items: baseline; justify-content: space-between; margin: 0 2px 14px; }
+  .head h2 { font-size: 21px; font-weight: 850; margin: 0; color: #fff6dd; }
+  .row { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; gap: 10px; }
+  .row .btn { flex: 1; }
+  .row .btn.ghost { flex: 0 0 34%; }
+  .count { color: var(--faint); font-size: 14px; font-variant-numeric: tabular-nums; min-width: 64px; }
+  .count.warn { color: var(--gold); } .count.over { color: var(--red); }
+  .pick { position: relative; overflow: hidden; min-height: 64px; font-size: 19px; }
+  .pick input { position: absolute; inset: 0; opacity: 0; font-size: 200px; cursor: pointer; }
+  .pickHint { color: var(--faint); font-size: 13.5px; text-align: center; margin: 10px 0 0; }
+
+  /* polaroid */
+  #preview { display: none; padding: 6px 4px 0; }
+  .polaroid { position: relative; margin: 4px auto 0; max-width: 360px; background: #fbf8f1; border-radius: 3px;
+              padding: 12px 12px 0; transform: rotate(-2.2deg);
+              box-shadow: 0 2px 3px rgba(0,0,0,0.25), 0 18px 36px rgba(0,0,0,0.55), 0 0 0 1px rgba(0,0,0,0.04);
+              background-image: linear-gradient(135deg, rgba(255,255,255,0.7), rgba(236,228,210,0.5)); }
+  .polaroid.in { animation: dealIn .55s var(--spring) both; }
+  @keyframes dealIn { from { transform: translateY(26px) rotate(4deg) scale(.9); opacity: 0; } to { transform: rotate(-2.2deg); opacity: 1; } }
+  .polaroid img { display: block; width: 100%; height: auto; max-height: 50vh; object-fit: cover; background: #1a1a1a; border-radius: 1px;
+                  box-shadow: inset 0 0 0 1px rgba(0,0,0,0.08); }
+  .polaroid .strip { height: 78px; display: flex; align-items: center; }
+  .polaroid input {
+    width: 100%; border: 0; outline: none; background: transparent; -webkit-appearance: none; appearance: none;
+    font: italic 21px/1.2 var(--hand); color: #2a2433; text-align: center; padding: 8px 6px; border-radius: 6px;
+    transition: background .2s;
+  }
+  .polaroid input::placeholder { color: #a49a8c; }
+  .polaroid input:focus { background: rgba(245,200,75,0.12); }
+  .tape { position: absolute; top: -12px; left: 50%; width: 92px; height: 26px; transform: translateX(-50%) rotate(3deg);
+          background: rgba(255,240,190,0.55); box-shadow: 0 1px 3px rgba(0,0,0,0.15); border-left: 1px dashed rgba(0,0,0,0.06); border-right: 1px dashed rgba(0,0,0,0.06); }
+  .bar { height: 8px; border-radius: 6px; background: rgba(255,240,205,0.1); overflow: hidden; margin: 18px 4px 0; display: none; }
+  .bar i { display: block; height: 100%; width: 0; border-radius: 6px; transition: width .15s;
+           background: linear-gradient(90deg, var(--gold-lo), var(--gold-hi), var(--gold)); box-shadow: 0 0 10px rgba(245,200,75,0.6); }
+
+  /* paper note */
+  .paper { position: relative; margin: 6px 4px 0; padding: 22px 18px 14px; border-radius: 4px 4px 16px 4px;
+           transform: rotate(1.2deg); background: var(--paper, #fff1a8); color: #2f2630; transition: background .4s;
+           box-shadow: 0 2px 3px rgba(0,0,0,0.2), 0 16px 30px rgba(0,0,0,0.45);
+           background-image: linear-gradient(170deg, rgba(255,255,255,0.45), rgba(255,255,255,0) 45%, rgba(0,0,0,0.04)); }
+  .paper .tape { top: -11px; width: 80px; transform: translateX(-50%) rotate(-4deg); }
+  .paper.in { animation: noteIn .55s var(--spring) both; }
+  @keyframes noteIn { from { transform: translateY(24px) rotate(-3deg) scale(.92); opacity: 0; } to { transform: rotate(1.2deg); opacity: 1; } }
+  .paper textarea {
+    display: block; width: 100%; min-height: 128px; resize: none; border: 0; outline: none; background-color: transparent;
+    -webkit-appearance: none; appearance: none; padding: 0; color: #2f2630;
+    font: italic 21px/31px var(--hand); /* >= 16px: no iOS zoom */
+    background-image: repeating-linear-gradient(transparent 0 30px, rgba(60,70,120,0.16) 30px 31px);
+    background-attachment: local;
+  }
+  .paper textarea::placeholder { color: rgba(47,38,48,0.42); }
+  .paper .sig { text-align: right; font: italic 17px var(--hand); color: rgba(47,38,48,0.7); min-height: 22px; margin-top: 4px; }
+
+  /* error */
+  .errbox { display: none; margin: 16px 2px 0; padding: 12px 14px; border-radius: 16px; gap: 12px; align-items: center;
+            background: rgba(255,107,127,0.1); border: 1px solid rgba(255,107,127,0.55); color: #ffd9de; font-size: 15px; }
+  .errbox.show { display: flex; animation: shake .4s ease; }
+  .errbox span { flex: 1; }
+  .errbox .btn { min-height: 46px; font-size: 16px; padding: 10px 16px; flex: none; color: #fff; background: rgba(255,107,127,0.28); border: 1px solid rgba(255,107,127,0.7); box-shadow: none; }
+  @keyframes shake { 20% { transform: translateX(-6px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+
+  /* sent! */
+  .flyer { position: fixed; z-index: 24; margin: 0 !important; pointer-events: none; overflow: hidden; }
+  .flyer::after { content: ""; position: absolute; inset: -40%; pointer-events: none; mix-blend-mode: screen;
+                  background: linear-gradient(115deg, transparent 38%, rgba(255,226,140,0.0) 42%, rgba(255,226,140,0.85) 50%, rgba(255,250,220,0.95) 52%, rgba(255,226,140,0.0) 60%, transparent 64%);
+                  animation: shimmer .75s ease-out .05s both; }
+  @keyframes shimmer { from { transform: translateX(-60%); } to { transform: translateX(60%); } }
+  #sent { position: fixed; inset: 0; z-index: 23; display: grid; place-items: center; pointer-events: none; opacity: 0;
+          background: radial-gradient(70% 45% at 50% 50%, rgba(5,6,12,0.55), rgba(5,6,12,0.25) 70%, transparent); }
+  #sent .pill { text-align: center; padding: 22px 30px; border-radius: 24px; background: rgba(12,14,24,0.9); border: 1px solid rgba(245,200,75,0.55);
+                box-shadow: 0 0 0 1px rgba(255,236,180,0.06) inset, 0 20px 60px rgba(0,0,0,0.6), 0 0 60px rgba(245,200,75,0.22);
+                backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  #sent .big { font-size: 44px; font-weight: 900; line-height: 1; letter-spacing: .5px;
+               background: linear-gradient(180deg, #fff8e1, var(--gold) 60%, #b07c1c); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  #sent .small { margin-top: 8px; font-size: 18px; font-weight: 650; color: var(--champ); }
+  #sent.go { animation: sentPop 2.3s var(--spring) both; }
+  #sent.go .pill { animation: pillPop 2.3s var(--spring) both; }
+  @keyframes sentPop { 0% { opacity: 0; } 12% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
+  @keyframes pillPop { 0% { transform: scale(.6) translateY(20px); } 18% { transform: scale(1.04); } 28% { transform: scale(1); } 80% { transform: scale(1); } 100% { transform: scale(.96) translateY(-12px); } }
+
+  .note { color: var(--dim); font-size: 14px; text-align: center; margin: 20px 8px 0; }
+  .note.small { font-size: 12px; color: var(--faint); margin-top: 8px; }
+  .lost { text-align: center; padding: 28px 20px; }
+  .lost .big { font-size: 48px; }
+  .lost h2 { font-size: 22px; font-weight: 850; margin: 8px 0; color: #fff6dd; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+    .sky b, .sky i { animation: none !important; } .sky i { opacity: .5; }
+    #sent.go, #sent.go .pill { animation: fadeOnly 2.2s linear both !important; }
+    @keyframes fadeOnly { 0%, 100% { opacity: 0; } 8%, 85% { opacity: 1; } }
+  }
 </style>
 </head>
 <body>
-<canvas id="fx"></canvas>
+<div class="sky" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<canvas id="fx" aria-hidden="true"></canvas>
 <main>
   <header>
-    <div class="lights"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="kicker">Happy New Year</div>
     <div class="year" id="year">2027</div>
     <h1>Send it to the table</h1>
-    <p class="sub" id="sub">Ring in the new year with us! Say hi or share a photo and it shows up on the kitchen island.</p>
+    <p class="sub" id="sub">Share a photo or leave a note, and it shows up on the kitchen island for everyone.</p>
   </header>
 
   <section class="card lost hidden" id="lost">
     <div class="big">🥂</div>
-    <h2 style="justify-content:center">Scan the code on the table</h2>
+    <h2>Scan the code on the table</h2>
     <p class="sub">This link is missing its party code. Point your camera at the QR code on the kitchen island to open the right page.</p>
   </section>
 
@@ -114,35 +212,48 @@
       <input id="name" type="text" maxlength="24" autocomplete="nickname" autocapitalize="words" placeholder="e.g. Alex">
     </section>
 
-    <section class="card">
-      <h2><span class="em">💬</span> Send a message</h2>
-      <textarea id="text" maxlength="140" placeholder="Happy New Year! 🥂"></textarea>
-      <div class="row">
-        <span class="count" id="count">0 / 140</span>
-        <button id="send" disabled>Send ✨</button>
+    <section class="card" id="photoCard">
+      <div class="head"><h2>📸 Send a photo</h2></div>
+      <div id="pickWrap">
+        <label class="btn wide pick" id="pickLabel"><span id="pickText">Choose or take a photo</span>
+          <input id="file" type="file" accept="image/*">
+        </label>
+        <p class="pickHint">It lands on the table as a polaroid.</p>
       </div>
-    </section>
-
-    <section class="card">
-      <h2><span class="em">📸</span> Send a photo</h2>
-      <label class="btn alt wide pick" id="pickLabel"><span id="pickText">Choose or take a photo</span>
-        <input id="file" type="file" accept="image/*">
-      </label>
       <div id="preview">
-        <img id="previewImg" alt="Your photo">
-        <input id="caption" type="text" maxlength="100" placeholder="Add a caption (optional) ✍️" style="margin-top:12px">
+        <div class="polaroid" id="polaroid">
+          <div class="tape"></div>
+          <img id="previewImg" alt="Your photo">
+          <div class="strip"><input id="caption" type="text" maxlength="100" placeholder="write a caption…" aria-label="Caption (optional)"></div>
+        </div>
+        <div class="bar" id="bar"><i></i></div>
         <div class="row">
-          <button class="btn alt" id="cancel" type="button">Cancel</button>
-          <button id="upload" type="button">Send photo 🎉</button>
+          <button class="btn ghost" id="cancel" type="button">Cancel</button>
+          <button class="btn" id="upload" type="button">Send photo 🎉</button>
         </div>
       </div>
-      <div class="bar" id="bar"><i></i></div>
+      <div class="errbox" id="photoErr" role="alert"><span></span><button class="btn" type="button" id="photoRetry">Try again</button></div>
     </section>
 
-    <p class="note">Messages and photos show up on the table for everyone to see. Keep it classy 🎉</p>
+    <section class="card" id="noteCard">
+      <div class="head"><h2>💌 Leave a note</h2></div>
+      <div class="paper" id="paper">
+        <div class="tape"></div>
+        <textarea id="text" maxlength="140" placeholder="Happy New Year! 🥂" aria-label="Your note"></textarea>
+        <div class="sig" id="sig"></div>
+      </div>
+      <div class="row">
+        <span class="count" id="count">0 / 140</span>
+        <button class="btn" id="send" disabled>Send note ✨</button>
+      </div>
+      <div class="errbox" id="noteErr" role="alert"><span></span><button class="btn" type="button" id="noteRetry">Try again</button></div>
+    </section>
+
+    <p class="note">Everything you send shows up on the table for everyone to see. Keep it classy 🎉</p>
     <p class="note small">Sent over the internet through ntfy.sh (a free public relay) and deleted there within 12 hours.</p>
   </div>
 </main>
+<div id="sent" aria-live="polite"><div class="pill"><div class="big">Sent!</div><div class="small">It’s on the table ✨</div></div></div>
 <div id="toast"></div>
 
 <script>
@@ -152,6 +263,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var now = new Date();
   $('year').textContent = String(now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear());
+  var calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   var room = (location.hash || '').replace(/^#/, '').split(/[.&?]/)[0].toLowerCase();
   if (!/^[a-z0-9]{16,40}$/.test(room)) { $('forms').classList.add('hidden'); $('lost').classList.remove('hidden'); room = null; }
@@ -163,9 +275,14 @@
   var MAX = 140, KEY = 'ci-guest-name', MAX_BYTES = 1900 * 1024;
   var MSG_GAP = 6000, PHOTO_GAP = 12000; // be kind to the shared daily limit
   var photoBlob = null, previewUrl = null, busy = false, lastMsg = 0, lastPhoto = 0;
+  var PAPERS = ['#fff1a8', '#ffd9e2', '#d3f1df', '#d8e6ff', '#ffe2c4', '#eadcff'], paperIx = Math.floor(Math.random() * PAPERS.length);
 
+  function setPaper() { $('paper').style.setProperty('--paper', PAPERS[paperIx % PAPERS.length]); }
+  setPaper();
+  function updateSig() { var n = nameEl.value.trim(); $('sig').textContent = n ? '— ' + n : ''; }
   try { nameEl.value = localStorage.getItem(KEY) || ''; } catch (e) {}
-  nameEl.addEventListener('input', function () { try { localStorage.setItem(KEY, nameEl.value.trim()); } catch (e) {} });
+  updateSig();
+  nameEl.addEventListener('input', function () { updateSig(); try { localStorage.setItem(KEY, nameEl.value.trim()); } catch (e) {} });
 
   // ---- toast
   var toastTimer = 0;
@@ -183,6 +300,15 @@
     return 'Something went wrong (' + status + '). Try again?';
   }
 
+  // ---- inline error with retry
+  function showErr(id, msg) {
+    var box = $(id);
+    box.firstElementChild.textContent = msg;
+    box.classList.remove('show'); void box.offsetWidth; box.classList.add('show');
+    try { box.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' }); } catch (e) { box.scrollIntoView(false); }
+  }
+  function hideErr(id) { $(id).classList.remove('show'); }
+
   // ---- message
   function updateCount() {
     var n = textEl.value.length; // UTF-16 units, the same count the table uses
@@ -190,7 +316,7 @@
     countEl.className = 'count' + (n > MAX ? ' over' : n > MAX - 20 ? ' warn' : '');
     sendBtn.disabled = busy || !textEl.value.trim() || n > MAX;
   }
-  textEl.addEventListener('input', updateCount);
+  textEl.addEventListener('input', function () { updateCount(); hideErr('noteErr'); });
   updateCount();
 
   // One request to ntfy.sh; resolves { status } (0 = no connection).
@@ -213,26 +339,34 @@
         : errorText(429);
     }, function () { return errorText(429); });
   }
-  function fail(status) {
-    if (status === 429) explain429().then(function (m) { toast(m, 'err', 7000); });
-    else toast(errorText(status), 'err', 4500);
+  function fail(status, boxId) {
+    if (status === 429) explain429().then(function (m) { showErr(boxId, m); });
+    else showErr(boxId, errorText(status));
   }
   function myName() { return nameEl.value.trim().slice(0, 24); }
   function wait(last, gap) { return Math.ceil((last + gap - Date.now()) / 1000); }
 
-  sendBtn.addEventListener('click', function () {
+  function sendNote() {
     var text = textEl.value.trim();
     if (!text || busy || !topicUrl) return;
     var w = wait(lastMsg, MSG_GAP);
     if (w > 0) { toast('One sec! You can send again in ' + w + ' s', 'err'); return; }
+    hideErr('noteErr');
     busy = true; updateCount(); sendBtn.textContent = 'Sending…';
     send('POST', topicUrl, JSON.stringify({ type: 'msg', name: myName(), text: text.slice(0, MAX) })).then(function (r) {
-      busy = false; sendBtn.textContent = 'Send ✨';
-      if (r.status === 200) { lastMsg = Date.now(); textEl.value = ''; toast('Sent! Look at the table 🥂', 'ok'); burst(); }
-      else fail(r.status);
+      busy = false; sendBtn.textContent = 'Send note ✨';
+      if (r.status === 200) {
+        lastMsg = Date.now();
+        flyAway($('paper'), function () {
+          textEl.value = ''; paperIx++; setPaper(); updateCount();
+          replay($('paper'), 'in');
+        });
+      } else fail(r.status, 'noteErr');
       updateCount();
     });
-  });
+  }
+  sendBtn.addEventListener('click', sendNote);
+  $('noteRetry').addEventListener('click', sendNote);
 
   // ---- photo: decode (the browser applies EXIF orientation), shrink to 1280 px, JPEG 0.75
   function loadImage(file) {
@@ -268,18 +402,21 @@
   }
   function clearPhoto() {
     photoBlob = null;
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    var old = previewUrl;
+    if (old) setTimeout(function () { URL.revokeObjectURL(old); }, 3000); // the flying copy still shows it
     previewUrl = null;
     previewImg.removeAttribute('src');
-    var cap = document.getElementById('caption'); if (cap) cap.value = '';
+    $('caption').value = '';
     preview.style.display = 'none';
-    $('pickLabel').style.display = '';
+    $('pickWrap').style.display = '';
     fileEl.value = '';
+    hideErr('photoErr');
   }
   fileEl.addEventListener('change', function () {
     var f = fileEl.files && fileEl.files[0];
     if (!f) return;
     $('pickText').textContent = 'Getting it ready…';
+    hideErr('photoErr');
     loadImage(f).then(function (r) {
       return shrink(r.img).then(function (blob) { URL.revokeObjectURL(r.url); return blob; });
     }).then(function (blob) {
@@ -288,7 +425,8 @@
       previewUrl = URL.createObjectURL(blob);
       previewImg.src = previewUrl;
       preview.style.display = 'block';
-      $('pickLabel').style.display = 'none';
+      $('pickWrap').style.display = 'none';
+      replay($('polaroid'), 'in');
     }).catch(function () {
       toast('Couldn’t open that photo. Try another one?', 'err', 4500);
       clearPhoto();
@@ -296,11 +434,12 @@
   });
   $('cancel').addEventListener('click', clearPhoto);
 
-  uploadBtn.addEventListener('click', function () {
+  function sendPhoto() {
     if (!photoBlob || busy || !topicUrl) return;
     var w = wait(lastPhoto, PHOTO_GAP);
     if (w > 0) { toast('One sec! Next photo in ' + w + ' s', 'err'); return; }
-    busy = true; uploadBtn.disabled = true; uploadBtn.textContent = 'Sending…';
+    hideErr('photoErr');
+    busy = true; uploadBtn.disabled = true; uploadBtn.textContent = 'Sending…'; updateCount();
     bar.style.display = 'block'; barFill.style.width = '2%';
     var cap = ($('caption').value || '').trim().slice(0, 100);
     var meta = JSON.stringify(cap ? { type: 'photo', name: myName(), text: cap } : { type: 'photo', name: myName() });
@@ -309,65 +448,130 @@
       .then(function (r) {
         busy = false; uploadBtn.disabled = false; uploadBtn.textContent = 'Send photo 🎉';
         setTimeout(function () { bar.style.display = 'none'; barFill.style.width = '0'; }, 600);
-        if (r.status === 200) { lastPhoto = Date.now(); barFill.style.width = '100%'; clearPhoto(); toast('Photo sent! 📸 Watch the table', 'ok'); burst(); }
-        else fail(r.status);
+        if (r.status === 200) {
+          lastPhoto = Date.now(); barFill.style.width = '100%';
+          flyAway($('polaroid'), clearPhoto);
+        } else fail(r.status, 'photoErr');
         updateCount();
       });
-  });
+  }
+  uploadBtn.addEventListener('click', sendPhoto);
+  $('photoRetry').addEventListener('click', sendPhoto);
 
-  // ---- champagne bubbles, a little snow, and confetti on success
-  var cv = $('fx'), g = cv.getContext('2d'), bubbles = [], flakes = [], sparks = [], W = 0, H = 0, dpr = 1;
+  // ---- "Sent! It's on the table": a copy of the polaroid/note flies up and away
+  function replay(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+  function flyAway(el, done) {
+    var r = el.getBoundingClientRect();
+    var fly = el.cloneNode(true);
+    fly.removeAttribute('id');
+    fly.classList.remove('in');
+    // swap the live fields for plain text so the copy can't be focused or edited
+    Array.prototype.forEach.call(fly.querySelectorAll('input, textarea'), function (f, i) {
+      var src = el.querySelectorAll('input, textarea')[i];
+      var d = document.createElement('div');
+      d.textContent = src ? src.value : '';
+      var cs = getComputedStyle(src);
+      d.style.font = cs.font; d.style.color = cs.color; d.style.textAlign = cs.textAlign;
+      d.style.whiteSpace = 'pre-wrap'; d.style.overflowWrap = 'anywhere';
+      if (f.tagName === 'TEXTAREA') { d.style.minHeight = src.offsetHeight + 'px'; d.style.backgroundImage = cs.backgroundImage; }
+      else { d.style.width = '100%'; d.style.padding = '8px 6px'; }
+      f.parentNode.replaceChild(d, f);
+    });
+    var rot = el === $('paper') ? 1.2 : -2.2;
+    fly.classList.add('flyer');
+    // start from where it is, but on screen: a send button below a tall polaroid can leave its top scrolled away
+    var top = Math.max(r.top, Math.min(12, innerHeight - r.height));
+    fly.style.left = r.left + 'px'; fly.style.top = top + 'px'; fly.style.width = el.offsetWidth + 'px';
+    fly.style.transform = 'rotate(' + rot + 'deg)';
+    document.body.appendChild(fly);
+    el.style.visibility = 'hidden';
+    var cx = r.left + r.width / 2, cy = Math.min(innerHeight * 0.7, top + r.height / 2);
+    var finish = function () {
+      if (fly.parentNode) fly.parentNode.removeChild(fly);
+      el.style.visibility = '';
+    };
+    showSent();
+    if (calm || !fly.animate) {
+      fly.style.transition = 'opacity .4s'; requestAnimationFrame(function () { fly.style.opacity = '0'; });
+      setTimeout(function () { finish(); done(); }, 450);
+      return;
+    }
+    var up = -(top + r.height + 120);
+    var a = fly.animate([
+      { transform: 'translateY(0) rotate(' + rot + 'deg) scale(1)', opacity: 1, offset: 0 },
+      { transform: 'translateY(14px) rotate(' + (rot + 1.5) + 'deg) scale(1.03)', opacity: 1, offset: 0.16 },
+      { transform: 'translateY(' + (up * 0.45) + 'px) translateX(10px) rotate(' + (rot - 6) + 'deg) scale(.8)', opacity: 1, offset: 0.55 },
+      { transform: 'translateY(' + up + 'px) translateX(26px) rotate(' + (rot - 14) + 'deg) scale(.5)', opacity: 0, offset: 1 }
+    ], { duration: 1300, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
+    setTimeout(function () { burst(cx, cy); }, 220);
+    trail(fly, 1300);
+    a.onfinish = function () { finish(); done(); };
+  }
+  var sentTimer = 0;
+  function showSent() {
+    var s = $('sent');
+    replay(s, 'go');
+    clearTimeout(sentTimer);
+    sentTimer = setTimeout(function () { s.classList.remove('go'); }, 2400);
+    if (navigator.vibrate) try { navigator.vibrate([12, 40, 18]); } catch (e) {}
+  }
+
+  // ---- confetti + gold sparkle trail (canvas only runs while something is flying)
+  var cv = $('fx'), g = cv.getContext('2d'), sparks = [], W = 0, H = 0, dpr = 1;
   function resize() {
     dpr = Math.min(2, window.devicePixelRatio || 1);
     W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
     cv.style.width = W + 'px'; cv.style.height = H + 'px';
   }
   resize(); addEventListener('resize', resize);
-  var i;
-  for (i = 0; i < 26; i++) bubbles.push({ x: Math.random(), y: Math.random(), r: 1.5 + Math.random() * 3.5, s: 0.025 + Math.random() * 0.05, p: Math.random() * 6 });
-  for (i = 0; i < 18; i++) flakes.push({ x: Math.random(), y: Math.random(), r: 1 + Math.random() * 1.8, s: 0.015 + Math.random() * 0.03, p: Math.random() * 6 });
-  function burst() {
-    var cols = ['#f5c86a', '#ffe9b8', '#dfe6f2', '#ff7fa8', '#5cb8ff', '#ffffff'];
-    for (var i = 0; i < 80; i++) {
-      var a = Math.random() * Math.PI * 2, v = 120 + Math.random() * 340;
-      sparks.push({ x: W / 2, y: H * 0.45, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 140, t: 0, c: cols[i % cols.length], w: 3 + Math.random() * 5, rot: Math.random() * 6 });
+  var COLS = ['#f5c84b', '#ffe28c', '#fff6dd', '#c9921f', '#ffffff', '#ffd9e2'];
+  function burst(x, y) {
+    if (calm) return;
+    for (var i = 0; i < 70; i++) {
+      var a = Math.random() * Math.PI * 2, v = 140 + Math.random() * 320;
+      sparks.push({ x: x, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 180, t: 0, life: 1.3 + Math.random() * 0.5, c: COLS[i % COLS.length],
+                    w: 4 + Math.random() * 5, rot: Math.random() * 6, conf: true });
     }
     kick();
   }
-  var last = performance.now(), running = false;
+  function trail(el, ms) {
+    if (calm) return;
+    var t0 = performance.now();
+    (function emit() {
+      if (performance.now() - t0 > ms || !el.parentNode) return;
+      var r = el.getBoundingClientRect();
+      for (var i = 0; i < 3; i++) {
+        sparks.push({ x: r.left + Math.random() * r.width, y: r.bottom - Math.random() * r.height * 0.3, vx: (Math.random() - 0.5) * 40, vy: 30 + Math.random() * 60,
+                      t: 0, life: 0.7 + Math.random() * 0.5, c: Math.random() < 0.5 ? '#ffe28c' : '#fff6dd', w: 1.5 + Math.random() * 2, rot: 0, conf: false });
+      }
+      kick();
+      setTimeout(emit, 40);
+    })();
+  }
+  var last = 0, running = false;
   function kick() { if (!running && !document.hidden) { running = true; last = performance.now(); requestAnimationFrame(tick); } }
-  document.addEventListener('visibilitychange', kick);
   function tick(t) {
-    if (document.hidden) { running = false; return; }
     var dt = Math.min(0.05, (t - last) / 1000); last = t;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
-    g.lineWidth = 1.2;
-    for (var i = 0; i < bubbles.length; i++) {
-      var b = bubbles[i];
-      b.y -= b.s * dt; b.p += dt * 2;
-      if (b.y < -0.03) { b.y = 1.03; b.x = Math.random(); }
-      g.strokeStyle = 'rgba(255,225,150,0.55)';
-      g.beginPath(); g.arc((b.x + Math.sin(b.p) * 0.006) * W, b.y * H, b.r, 0, 6.283); g.stroke();
-    }
-    g.fillStyle = 'rgba(255,255,255,0.6)';
-    for (var k = 0; k < flakes.length; k++) {
-      var f = flakes[k];
-      f.y += f.s * dt; f.p += dt;
-      if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
-      g.beginPath(); g.arc((f.x + Math.sin(f.p) * 0.01) * W, f.y * H, f.r, 0, 6.283); g.fill();
-    }
     for (var j = sparks.length - 1; j >= 0; j--) {
       var s = sparks[j];
-      s.t += dt; s.vy += 420 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.rot += dt * 8;
-      if (s.t > 1.6) { sparks.splice(j, 1); continue; }
-      g.globalAlpha = 1 - s.t / 1.6; g.fillStyle = s.c;
-      g.save(); g.translate(s.x, s.y); g.rotate(s.rot); g.fillRect(-s.w / 2, -2, s.w, 4); g.restore();
+      s.t += dt;
+      if (s.t > s.life) { sparks.splice(j, 1); continue; }
+      g.globalAlpha = 1 - s.t / s.life;
+      if (s.conf) {
+        s.vy += 520 * dt; s.vx *= 0.99; s.x += s.vx * dt; s.y += s.vy * dt; s.rot += dt * 9;
+        g.fillStyle = s.c; g.save(); g.translate(s.x, s.y); g.rotate(s.rot); g.fillRect(-s.w / 2, -2, s.w, 4); g.restore();
+      } else {
+        s.x += s.vx * dt; s.y += s.vy * dt;
+        g.fillStyle = s.c; g.shadowColor = 'rgba(255,210,110,0.9)'; g.shadowBlur = 8;
+        g.beginPath(); g.arc(s.x, s.y, s.w, 0, 6.283); g.fill(); g.shadowBlur = 0;
+      }
     }
     g.globalAlpha = 1;
-    requestAnimationFrame(tick);
+    if (sparks.length && !document.hidden) requestAnimationFrame(tick);
+    else { running = false; g.clearRect(0, 0, W, H); }
   }
-  kick();
 })();
 </script>
 </body>
