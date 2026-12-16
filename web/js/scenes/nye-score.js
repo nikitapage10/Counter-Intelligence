@@ -308,9 +308,9 @@ export class NyeScore {
   *_drums(ac) {
     const S = this.smp, full = ac.sampleRate, half = Math.round(full / 2), r = mulberry(1234);
     let sr = half;
-    const mk = (sec, ch, fn) => {
+    const mk = function* (sec, ch, fn) {
       const n = Math.floor(sec * sr), b = ac.createBuffer(ch, n, sr);
-      for (let c = 0; c < ch; c++) fn(b.getChannelData(c), c, n);
+      for (let c = 0; c < ch; c++) { fn(b.getChannelData(c), c, n); yield; }
       let pk = 0;
       for (let c = 0; c < ch; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(d[i])); }
       if (pk > 0) for (let c = 0; c < ch; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] /= pk; }
@@ -318,8 +318,15 @@ export class NyeScore {
     };
     const hp = (d, f) => { const a = Math.exp(-2 * Math.PI * f / sr); let x1 = 0, y1 = 0; for (let i = 0; i < d.length; i++) { const y = a * (y1 + d[i] - x1); x1 = d[i]; d[i] = y1 = y; } };
     const lp = (d, f) => { const a = Math.exp(-2 * Math.PI * f / sr); let y = 0; for (let i = 0; i < d.length; i++) d[i] = y = d[i] * (1 - a) + y * a; };
-    const metal = (d, n) => { const fs = [2, 3, 4.16, 5.43, 6.79, 8.21].map((k) => k * 41); for (let i = 0; i < n; i++) { let v = 0; for (const f of fs) v += ((i * f / sr) % 1) < 0.5 ? 1 : -1; d[i] = v / 6 + (r() * 2 - 1) * 0.5; } };
-    S.kick = mk(0.5, 1, (d, c, n) => {
+    const metal = (d, n) => {   // six detuned square waves (808-style cymbal) + noise
+      const inc = [2, 3, 4.16, 5.43, 6.79, 8.21].map((k) => k * 41 / sr), ph = [0, 0, 0, 0, 0, 0];
+      for (let i = 0; i < n; i++) {
+        let v = 0;
+        for (let j = 0; j < 6; j++) { let p = ph[j] + inc[j]; if (p >= 1) p -= 1; ph[j] = p; v += p < 0.5 ? 1 : -1; }
+        d[i] = v / 6 + (r() * 2 - 1) * 0.5;
+      }
+    };
+    S.kick = yield* mk(0.5, 1, (d, c, n) => {
       let ph = 0;
       for (let i = 0; i < n; i++) {
         const t = i / sr, f = 47 + 115 * Math.exp(-t * 26) + 400 * Math.exp(-t * 180);
@@ -329,18 +336,18 @@ export class NyeScore {
       }
     });
     yield;
-    S.softkick = mk(0.45, 1, (d, c, n) => {
+    S.softkick = yield* mk(0.45, 1, (d, c, n) => {
       let ph = 0;
       for (let i = 0; i < n; i++) { const t = i / sr; ph += 2 * Math.PI * (50 + 55 * Math.exp(-t * 22)) / sr; d[i] = Math.sin(ph) * Math.min(1, t / 0.004) * Math.exp(-t * 7); }
     });
     yield;
-    S.snare = mk(0.4, 1, (d, c, n) => {
+    S.snare = yield* mk(0.4, 1, (d, c, n) => {
       const nz = new Float32Array(n); for (let i = 0; i < n; i++) nz[i] = r() * 2 - 1; hp(nz, 1200);
       let ph = 0;
       for (let i = 0; i < n; i++) { const t = i / sr; ph += 2 * Math.PI * 190 * (1 + 0.35 * Math.exp(-t * 40)) / sr; d[i] = Math.sin(ph) * Math.exp(-t * 20) * 0.7 + nz[i] * Math.exp(-t * 13) * 0.8; }
     });
     yield;
-    S.clap = mk(0.4, 1, (d, c, n) => {
+    S.clap = yield* mk(0.4, 1, (d, c, n) => {
       for (let i = 0; i < n; i++) d[i] = r() * 2 - 1;
       hp(d, 700); lp(d, 3200);
       for (let i = 0; i < n; i++) {
@@ -352,18 +359,19 @@ export class NyeScore {
     });
     yield;
     sr = full;
-    S.hat = mk(0.09, 1, (d, c, n) => { metal(d, n); hp(d, 6500); hp(d, 6500); for (let i = 0; i < n; i++) d[i] *= Math.exp(-(i / sr) * 60); });
+    S.hat = yield* mk(0.09, 1, (d, c, n) => { metal(d, n); hp(d, 6500); hp(d, 6500); for (let i = 0; i < n; i++) d[i] *= Math.exp(-(i / sr) * 60); });
     yield;
-    S.ohat = mk(0.5, 1, (d, c, n) => { metal(d, n); hp(d, 6000); hp(d, 6000); for (let i = 0; i < n; i++) d[i] *= Math.exp(-(i / sr) * 8); });
+    S.ohat = yield* mk(0.5, 1, (d, c, n) => { metal(d, n); hp(d, 6000); hp(d, 6000); for (let i = 0; i < n; i++) d[i] *= Math.exp(-(i / sr) * 8); });
     yield;
-    S.crash = mk(3, 2, (d, c, n) => {
+    S.crash = yield* mk(2.6, 2, (d, c, n) => {
       metal(d, n); for (let i = 0; i < n; i++) d[i] = d[i] * 0.5 + (r() * 2 - 1);
       hp(d, 3500); hp(d, 2500);
-      for (let i = 0; i < n; i++) { const t = i / sr; d[i] *= Math.min(1, t / 0.003) * (Math.exp(-t * 1.5) * 0.8 + Math.exp(-t * 12) * 0.6); }
+      const k1 = Math.exp(-1.5 / sr), k2 = Math.exp(-12 / sr), att = 0.003 * sr; let e1 = 0.8, e2 = 0.6;
+      for (let i = 0; i < n; i++) { d[i] *= Math.min(1, i / att) * (e1 + e2); e1 *= k1; e2 *= k2; }
     });
     yield;
     sr = half;
-    S.timp = mk(2.2, 1, (d, c, n) => {
+    S.timp = yield* mk(2.2, 1, (d, c, n) => {
       const parts = [[1, 1, 2.2], [1.5, 0.45, 3], [1.99, 0.3, 4], [2.44, 0.16, 5.5]], ph = [0, 0, 0, 0];
       const nz = new Float32Array(n); for (let i = 0; i < n; i++) nz[i] = r() * 2 - 1; lp(nz, 350); lp(nz, 350);
       for (let i = 0; i < n; i++) {
@@ -373,7 +381,7 @@ export class NyeScore {
       }
     });
     yield;
-    S.heart = mk(0.65, 1, (d, c, n) => {
+    S.heart = yield* mk(0.65, 1, (d, c, n) => {
       const nz = new Float32Array(n); for (let i = 0; i < n; i++) nz[i] = r() * 2 - 1; lp(nz, 180); lp(nz, 180);
       let ph = 0;
       for (let i = 0; i < n; i++) {
@@ -383,21 +391,24 @@ export class NyeScore {
       }
     });
     yield;
-    S.boom = mk(1.6, 1, (d, c, n) => {
+    S.boom = yield* mk(1.6, 1, (d, c, n) => {
       let ph = 0;
       for (let i = 0; i < n; i++) { const t = i / sr; ph += 2 * Math.PI * (36 + 70 * Math.exp(-t * 7)) / sr; d[i] = Math.tanh(2 * Math.sin(ph) * Math.min(1, t / 0.002) * Math.exp(-t * 2.6)); }
     });
     yield;
-    S.impact = mk(5, 2, (d, c, n) => {
+    S.impact = yield* mk(5, 2, (d, c, n) => {
       const nz = new Float32Array(n); for (let i = 0; i < n; i++) nz[i] = r() * 2 - 1;
       const hi = Float32Array.from(nz); hp(hi, 3000);
-      let y = 0, ph = 0;
+      let y = 0, ph = 0, a = 0, eS = 1, eN = 2.2, eH = 0.35, eF = 1;
+      const kS = Math.exp(-0.75 / sr), kN = Math.exp(-1.8 / sr), kH = Math.exp(-0.9 / sr), kF = Math.exp(-1.6 / sr), kA = Math.exp(-3 * 32 / sr);
+      let eA = 1;
       for (let i = 0; i < n; i++) {
-        const t = i / sr, a = Math.exp(-2 * Math.PI * (200 + 3000 * Math.exp(-t * 3)) / sr);
+        if ((i & 31) === 0) { a = Math.exp(-2 * Math.PI * (200 + 3000 * eA) / sr); eA *= kA; }
         y = nz[i] * (1 - a) + y * a;
-        ph += 2 * Math.PI * (27 + 62 * Math.exp(-t * 1.6)) / sr;
-        const sub = Math.sin(ph) * Math.exp(-t * 0.75) * Math.min(1, t / 0.003);
-        d[i] = Math.tanh(1.6 * (sub + y * 2.2 * Math.exp(-t * 1.8) + hi[i] * 0.35 * Math.exp(-t * 0.9)));
+        ph += 2 * Math.PI * (27 + 62 * eF) / sr; eF *= kF;
+        const sub = Math.sin(ph) * eS * Math.min(1, i / (0.003 * sr));
+        d[i] = Math.tanh(1.6 * (sub + y * eN + hi[i] * eH));
+        eS *= kS; eN *= kN; eH *= kH;
       }
     });
     yield;
@@ -424,14 +435,14 @@ export class NyeScore {
       yield;
     }
     // broad roar bed
-    let y = 0; for (let i = 0; i < n; i++) { y += (r() * 2 - 1 - y) * 0.12; tmp[i] = y; }
-    for (let i = 0; i < n; i++) { const e = env(i / sr) * 1.4; L[i] += tmp[i] * e; R[i] += tmp[(i + 4801) % n] * e; }
+    let y = 0, e = 0; for (let i = 0; i < n; i++) { y += (NZ[(i * 7) & 65535] - y) * 0.12; tmp[i] = y; }
+    for (let i = 0; i < n; i++) { if ((i & 31) === 0) e = env(i / sr) * 1.4; L[i] += tmp[i] * e; R[i] += tmp[(i + 4801) % n] * e; }
     yield;
     // applause: lots of short band-limited clicks
     for (let c = 0; c < 700; c++) {
       const t0 = 0.3 + Math.pow(r(), 1.3) * (sec - 1.5), i0 = Math.floor(t0 * sr), len = Math.floor(sr * 0.012), pan = r(), a = 0.4 * env(t0) * (0.4 + r());
-      let z = 0;
-      for (let i = 0; i < len && i0 + i < n; i++) { z += (r() * 2 - 1 - z) * 0.5; const g = z * a * Math.exp(-i / (len / 4)); L[i0 + i] += g * (1 - pan); R[i0 + i] += g * pan; }
+      let z = 0, e = a; const k = Math.exp(-4 / len), no = (r() * 65536) | 0;
+      for (let i = 0; i < len && i0 + i < n; i++) { z += (NZ[(i + no) & 65535] - z) * 0.5; const g = z * e; e *= k; L[i0 + i] += g * (1 - pan); R[i0 + i] += g * pan; }
     }
     yield;
     // two-finger whistles and "woo"s
@@ -445,6 +456,7 @@ export class NyeScore {
         const g = s * Math.sin(Math.PI * u) * (w < 4 ? 0.18 : 0.12);
         L[i0 + i] += g * (1 - pan); R[i0 + i] += g * pan;
       }
+      yield;
     }
     let pk = 0; for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i]));
     for (let i = 0; i < n; i++) { L[i] /= pk; R[i] /= pk; }
