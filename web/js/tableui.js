@@ -151,8 +151,9 @@ export class TableUI {
     this.flash = null;
   }
 
-  openTeamSearch(facing, title, onPick) {
-    this.panel = { kind: 'search', facing, title, onPick, q: '' };
+  // opts.pool(): the teams to search (default: every college team); opts.suggest(): shown before typing.
+  openTeamSearch(facing, title, onPick, opts = {}) {
+    this.panel = { kind: 'search', facing, title, onPick, q: '', pool: opts.pool, suggest: opts.suggest, hint: opts.hint };
     this.opened();
     sfx.play('whoosh', { vol: 0.4 });
   }
@@ -327,8 +328,9 @@ export class TableUI {
 
   results() {
     const q = this.panel.q.trim().toLowerCase();
+    if (!q && this.panel.suggest) return this.panel.suggest().slice(0, 6);
     if (!q) return popularTeams().filter((t) => /Colorado|Denver|Air Force|Fort Lewis|Mines|Mesa|Western Colorado|Adams/.test(t.name)).slice(0, 6);
-    const all = teams();
+    const all = this.panel.pool ? this.panel.pool() : teams();
     const starts = all.filter((t) => t.name.toLowerCase().startsWith(q) || (t.abbr || '').toLowerCase() === q);
     const words = all.filter((t) => !starts.includes(t) && t.name.toLowerCase().split(/[\s-]+/).some((w) => w.startsWith(q)));
     const any = all.filter((t) => !starts.includes(t) && !words.includes(t) && t.name.toLowerCase().includes(q));
@@ -382,7 +384,7 @@ export class TableUI {
     ctx.fillText(p.kind === 'menu' ? 'Counter Intelligence' : p.title, L, T + 74);
     ctx.fillStyle = UI.textDim;
     ctx.font = font(21, 500);
-    const sub = p.kind === 'qr' ? 'Scan with your phone camera. Keep it to yourself: it controls the table.' : p.kind === 'rules' ? p.rules.goal : p.kind === 'text' ? 'Type, then tap Done' : p.kind === 'search' ? 'Type a school · 1,200 NCAA teams'
+    const sub = p.kind === 'qr' ? 'Scan with your phone camera. Keep it to yourself: it controls the table.' : p.kind === 'rules' ? p.rules.goal : p.kind === 'text' ? 'Type, then tap Done' : p.kind === 'search' ? (p.hint || 'Type a school · 1,200 NCAA teams')
       : p.tab === 'music' ? 'Make every scene react to the music'
         : p.tab === 'party' ? 'Keep the night running by itself'
         : `Now playing: ${this.app.scene.constructor.title}`;
@@ -589,7 +591,7 @@ export class TableUI {
         ctx.fillStyle = q ? UI.text : UI.textFaint;
         ctx.font = font(36, 700);
         ctx.textAlign = 'left';
-        const tx = b.x + 84, label = q || (P.kind === 'text' ? 'Type a name…' : 'Search schools…');
+        const tx = b.x + 84, label = q || (P.kind === 'text' ? 'Type a name…' : P.pool ? 'Search teams…' : 'Search schools…');
         ctx.fillText(label, tx, b.y + b.h / 2 + 1);
         // soft blinking caret
         const ca = 0.5 + 0.5 * Math.cos(this.time * 5);

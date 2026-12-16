@@ -180,11 +180,13 @@ export const RULES = {
     ],
   },
   milehigh: {
-    goal: 'Run the offense: touch the QB to snap and throw a touchdown.',
+    goal: 'Play the CPU defense, or go head to head: first to 3 touchdowns or best score after 10 minutes.',
     lines: [
-      'Hover over the QB to read the defense: green = open, gold = tight, red = covered',
-      'Touch the QB to snap, drag to aim, lift to throw (fast flick = bullet, slow = lob)',
-      'Before the snap, trace a route from a receiver to draw up your own play',
+      'Hover an end zone between plays to pick any NFL or college team; the chip there switches vs CPU / 2 PLAYERS',
+      'Offense: touch the QB to snap, drag to aim, lift to throw; trace a route from a receiver before the snap',
+      '2 players: bottom side is home, top is away. Each side secretly taps a play card; READY hides your pick',
+      'Defense: drag your ringed player, tap another defender to switch, tap the ball to jump for it, tap the runner to dive',
+      'Ball carrier: drag to run, quick sideways flick = juke, circle = spin, tap a tackler = stiff arm',
       'Cups are defenders: they can tip, pick off and tackle',
     ],
   },

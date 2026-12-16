@@ -29,14 +29,20 @@
 
 import { glowSprite, clamp, rand, loadImage } from '../fx.js';
 import { sfx } from '../sfx.js';
-import { proj, drawShadow, shadowSprite, Fireworks3D, Flames, stadiumSfx, textAt, Callouts, inMenuZone, font, segDist } from './stadium-common.js';
+import { proj, drawShadow, shadowSprite, Fireworks3D, Flames, stadiumSfx, textAt, bothSides, Callouts, inMenuZone, font, segDist } from './stadium-common.js';
+import { glassPanel, chip, rr, pressScale } from '../ui-style.js';
 import { Hands } from './hands.js';
 import { stillView } from './winter-common.js';
 import { isNye } from '../party.js';
+import { loadTeams, loadNfl, nflTeams, teams as collegeTeams, popularTeams, anyTeamById, isNfl, drawLogo, logoCss } from '../teams.js';
+import { kitPair, tintBody, endZoneArt, endZoneWord, logoPaint } from './milehigh-kit.js';
 
 // --- geometry traced from bg-milehigh.jpg (photo px, 1920 x 982)
 const END = [75, 1846];
 const GOAL = [230, 1693];
+const EZ = [[78, 140, 227, 842], [1695, 140, 1841, 842]]; // painted end zones in the photo (home, away)
+const DEFAULT_TEAMS = ['nfl-den', 'nfl-kc'];
+const DEFAULT_COLLEGE = ['38', '158']; // Colorado, Nebraska
 const SIDE = [138, 845];
 const CY = 491;
 const YD = (GOAL[1] - GOAL[0]) / 100; // px per yard
@@ -87,6 +93,25 @@ const CONCEPTS = [
   ['DAGGER', 'DIG', 'GO', 'SEAM', 'FLAT'],
 ];
 const CALLS = ['COVER 1', 'COVER 2', 'COVER 3'];
+// Head to head: the play cards each side picks from (concept = index into CONCEPTS).
+const OFF_CARDS = [
+  { name: 'SLANTS', concept: 1 },
+  { name: 'FOUR VERTS', concept: 0 },
+  { name: 'FLOOD', concept: 5 },
+  { name: 'HB RUN', run: true },
+];
+const DEF_CARDS = [
+  { name: 'COVER 2', call: 'COVER 2', blitz: false, dia: { deep: [[-44, -50, 38], [44, -50, 38]], under: [[-66, -8], [-22, -12], [22, -12], [66, -8]], man: false, blitz: [] } },
+  { name: 'COVER 3', call: 'COVER 3', blitz: false, dia: { deep: [[-62, -50, 26], [0, -56, 26], [62, -50, 26]], under: [[-50, -10], [0, -14], [50, -10]], man: false, blitz: [] } },
+  { name: 'MAN BLITZ', call: 'COVER 1', blitz: true, dia: { deep: [[0, -56, 30]], under: [], man: true, blitz: [[-20, -16], [20, -16]] } },
+  { name: 'ZONE BLITZ', call: 'COVER 3', blitz: true, dia: { deep: [[-62, -50, 26], [0, -56, 26], [62, -50, 26]], under: [[-50, -10], [50, -10]], man: false, blitz: [[0, -18]] } },
+];
+const CARD_W = 196, CARD_H = 168;
+const CALL_TIME = 15;   // s to pick a play before the coordinator picks for you
+const PLAY_CLOCK = 10;  // s after the calls before the ball is snapped anyway
+const GAME_TIME = 600;  // a 10-minute game...
+const WIN_TDS = 3;      // ...or first to three touchdowns
+const STATES = ['up', 'fall', 'down', 'rise'];
 
 export default class MileHighScene {
   static id = 'milehigh';
@@ -104,7 +129,19 @@ export default class MileHighScene {
     this.imgO = loadImage('fb-orange.png');
     this.imgD = loadImage('fb-navy.png');
     this.horse = loadImage('mh-horse.png');
+    this.bgImg = loadImage('bg-milehigh.jpg');
     this.spr = { O: null, D: null };
+    // teams: [home, away]. Home starts on offense going right; the away team defends.
+    this.team = [null, null];
+    this.kits = null;
+    this.sprT = [null, null];   // tinted body sprites per team
+    this.ezArt = [null, null];  // painted end zones per team
+    this.midLogo = null;
+    this.poss = 0;              // which team has the ball (0 home, 1 away)
+    this.cO = ORANGE; this.cD = NAVY; this.tO = '#ffe2d4'; this.tD = '#cfe0ff';
+    this.plates = [{ open: 0, hold: 0, rot: 0, hov: {} }, { open: 0, hold: 0, rot: 0, hov: {} }];
+    this.btnState = {};
+    this.h2h = (app.config || {}).mhMode === '2p';
     this.ballSpr = makeBallSprites();
     this.refSpr = makeRefSprite();
     this.vig = makeVignette();
@@ -119,6 +156,12 @@ export default class MileHighScene {
     this.view = stillView(app);
     this._buildCrowd();
     this.reset();
+    Promise.all([loadTeams(), loadNfl()]).then(() => {
+      const saved = (app.config || {}).mhTeams || [];
+      this.team = [0, 1].map((s) => anyTeamById(saved[s]) || anyTeamById(DEFAULT_TEAMS[s]) || null);
+      this.applyTeams();
+    });
+    this.buildDom();
   }
 
   reset() {
@@ -130,6 +173,17 @@ export default class MileHighScene {
     this.chain = null;
     this.custom = [null, null, null, null]; // drawn routes (relative), per receiver
     this.stats = { td: 0, int: 0, comp: 0, att: 0 };
+    this.score = [0, 0];
+    this.poss = 0;
+    this.clock = GAME_TIME;
+    this.overtime = false;
+    this.final = null;
+    this.replay = null;
+    this.recBuf = [];
+    this.recT = 0;
+    this.sideSeen = { bottom: 99, top: 99 };
+    this.hoverDef = null;
+    this.roleColours();
     this.waves = [];
     this.idle = 0;
     this.noHands = 0;
@@ -147,10 +201,81 @@ export default class MileHighScene {
     this.setupPlay(true);
   }
 
-  destroy() {}
+  destroy() { if (this.dom) this.dom.remove(); }
 
   get los() { return xOfYd(this.losYd, this.dir); }
   get fdX() { return xOfYd(Math.min(100, this.fdYd), this.dir); }
+
+  // ------------------------------------------------------------------ teams
+  teamWord(i) { const t = this.team[i]; return t ? endZoneWord(t) : i ? 'DEFENSE' : 'OFFENSE'; }
+  teamAbbr(i) { const t = this.team[i]; return t ? (t.abbr || endZoneWord(t)).toUpperCase() : i ? 'AWY' : 'HOME'; }
+  teamRgb(i) { return this.kits ? this.kits[i].rgb : i ? NAVY : ORANGE; }
+  // team index of a role ('O' / 'D')
+  teamOf(role) { return role === 'O' ? this.poss : 1 - this.poss; }
+
+  setTeam(i, team) {
+    if (!team) return;
+    this.team[i] = team;
+    const c = this.app.config;
+    c.mhTeams = this.team.map((t) => (t ? t.id : null));
+    if (this.app.saveConfig) this.app.saveConfig();
+    this.applyTeams();
+    const x = i ? 1770 : 150;
+    this.flameBurst(i, 1);
+    sfx.play('whoosh', { x: x / this.W, vol: 0.5 });
+    this.pings.push({ x, y: CY, t: 0, col: this.teamRgb(i) });
+  }
+
+  applyTeams() {
+    if (!this.team[0] || !this.team[1]) return;
+    this.kits = kitPair(this.team[0], this.team[1]);
+    this.sprT = [null, null];
+    this.ezArt = [null, null];
+    this.midLogo = null;
+    this.artDirty = true;
+    this.paintCrowd();
+    this.roleColours();
+    this.refreshDom();
+  }
+
+  // Build the cached art once its images are in: tinted sprites, end zones, the midfield logo.
+  // (Runs at most a few times per team change, never per frame once done.)
+  ensureArt() {
+    if (!this.kits) { // before the team list loads: the original photos
+      if (!this.spr.O && this.imgO.ready) this.spr.O = makeBodySprites(this.imgO);
+      if (!this.spr.D && this.imgD.ready) this.spr.D = makeBodySprites(this.imgD);
+      return;
+    }
+    if (!this.artDirty) return;
+    let done = true;
+    for (const i of [0, 1]) {
+      const img = i ? this.imgD : this.imgO;
+      if (!this.sprT[i]) { if (img.ready) this.sprT[i] = makeBodySprites(tintBody(img, i ? 'D' : 'O', this.kits[i])); else done = false; }
+      if (!this.ezArt[i]) { if (this.bgImg.ready) this.ezArt[i] = endZoneArt(this.bgImg, EZ[i], i, this.team[i], this.kits[i]); else done = false; }
+    }
+    if (!this.midLogo) { this.midLogo = logoPaint(this.team[0]); if (!this.midLogo) done = false; }
+    this.roleColours();
+    this.artDirty = !done;
+  }
+
+  // Offense / defense colours and sprites follow possession.
+  roleColours() {
+    const k = this.kits;
+    if (!k) return;
+    const kO = k[this.poss], kD = k[1 - this.poss];
+    this.cO = kO.rgb; this.cD = kD.rgb;
+    this.tO = `rgb(${kO.text})`; this.tD = `rgb(${kD.text})`;
+    this.spr.O = this.sprT[this.poss] || this.spr.O;
+    this.spr.D = this.sprT[1 - this.poss] || this.spr.D;
+  }
+
+  // The stands in the two teams' colours (most of the crowd is the home team's).
+  paintCrowd() {
+    const k = this.kits;
+    if (!k) return;
+    for (const f of this.fans) { const pal = k[f.away ? 1 : 0].fans; f.c = pal[(f.seed * pal.length) | 0]; }
+    this.fanCache.clear();
+  }
 
   // ------------------------------------------------------------------ formation
   setupPlay(instant) {
@@ -178,10 +303,13 @@ export default class MileHighScene {
     const oneHigh = this.call !== 'COVER 2';
     this.sf = [P(L + (oneHigh ? 400 : 360) * d, oneHigh ? CY : CY - 190, 'D', 'S'), P(L + (oneHigh ? 200 : 360) * d, oneHigh ? CY - slotSide * 120 : CY + 190, 'D', 'S')];
     D.push(...this.dl, ...this.lb, ...this.cb, this.nb, ...this.sf);
+    this.dList = D;
     const players = [...O, ...D];
     // keep old bodies so everyone jogs to the new spots instead of teleporting
+    // (after a change of possession the defenders walk over to become the offense, and back)
     if (!instant && this.players) {
-      const old = { O: this.players.filter((p) => p.team === 'O'), D: this.players.filter((p) => p.team === 'D') };
+      const oO = this.players.filter((p) => p.team === 'O'), oD = this.players.filter((p) => p.team === 'D');
+      const old = this.possFlipped ? { O: oD, D: oO } : { O: oO, D: oD };
       const used = new Set();
       for (const p of players) {
         let best = null, bd = 1e9;
@@ -201,7 +329,17 @@ export default class MileHighScene {
     this.slotSide = slotSide;
     this.concept = CONCEPTS[(Math.random() * CONCEPTS.length) | 0];
     this.recv.forEach((w, i) => this.assignRoute(i));
-    this.state = instant ? 'presnap' : 'reset';
+    this.possFlipped = false;
+    this.state = instant ? (this.h2h ? 'call' : 'presnap') : 'reset';
+    // head-to-head: play calls, the user-controlled defender, the play clock
+    this.forceRun = null;
+    this.forceBlitz = null;
+    this.pick = { O: -1, D: -1, t: 0, ready: 0, flash: { O: -9, D: -9 } };
+    this.userD = this.dList[clamp(this.userIdx ?? 4, 0, this.dList.length - 1)];
+    this.driveRec = null;
+    this.steerRec = null;
+    this.playClock = 0;
+    this.hike = 0;
     this.t = 0;
     this.carrier = null;
     this.ball = { mode: 'held', holder: this.qb, x: this.qb.x, y: this.qb.y, z: 34, vx: 0, vy: 0, vz: 0, spin: 0, spinRate: 0, wobble: 0, tumble: 0, tumbleRate: 0, trail: [], tried: new Map(), t: 0, pass: false, target: -1, bounces: 0 };
@@ -242,7 +380,7 @@ export default class MileHighScene {
   callDefense(blitzOK) {
     const d = this.dir, L = this.los;
     const Z = (f, y, r, deep = false) => ({ type: 'zone', ax: L + f * d, ay: y, r, deep });
-    const blitz = blitzOK && Math.random() < 0.32;
+    const blitz = this.forceBlitz != null ? this.forceBlitz : blitzOK && Math.random() < 0.32;
     for (const p of this.dl) p.job = { type: 'rush' };
     const [lb0, lb1] = this.lb, [cb0, cb1] = this.cb, [s0, s1] = this.sf, nb = this.nb;
     const ss = this.slotSide;
@@ -286,7 +424,8 @@ export default class MileHighScene {
           if (x > 820 && x < 1100) continue; // the menu button's spot
           if (Math.random() < 0.08) continue;
           const c = cols[(Math.random() * cols.length) | 0];
-          fans.push({ x: x + rand(-2, 2), y: y + rand(-2, 2), band, c, h: heads[(Math.random() * heads.length) | 0], ph: Math.random() * 6, navy: c === '#2a4f9a' || c === '#1d3c78', reach: 0 });
+          const navy = c === '#2a4f9a' || c === '#1d3c78';
+          fans.push({ x: x + rand(-2, 2), y: y + rand(-2, 2), band, c, h: heads[(Math.random() * heads.length) | 0], ph: Math.random() * 6, navy, away: navy, seed: Math.random(), reach: 0 });
         }
       }
     }
@@ -404,17 +543,26 @@ export default class MileHighScene {
     this.hoverQB = 0;
     this.hoverWR = null;
     this.hoverAim = null;
+    this.hoverDef = null;
     let bestAim = 0;
     for (const h of hands.list) {
-      live.add(h.id);
       const P = v.toPhoto(h.x, h.y);
       h.px = P.x; h.py = P.y;
+      h.plate = null;
+      if (this.sideSeen) this.sideSeen[h.side] = 0;
+    }
+    this.updatePlates(dt); // a hand over an end zone between plays belongs to that team's plate
+    for (const h of hands.list) {
+      live.add(h.id);
+      const P = { x: h.px, y: h.py };
+      const role = this.roleOfHand(h);
       let rec = this.recs.get(h.id);
       if (h.state === 'touch') {
         if (!rec) {
-          rec = { id: h.id, h, x: P.x, y: P.y, sx: P.x, sy: P.y, path: [{ x: P.x, y: P.y }], mode: 'none', spd: [] };
+          rec = { id: h.id, h, x: P.x, y: P.y, sx: P.x, sy: P.y, path: [{ x: P.x, y: P.y }], mode: 'none', spd: [], role };
           this.recs.set(h.id, rec);
-          this.touchStart(rec, h);
+          if (h.plate != null) rec.mode = 'ui';
+          else this.touchStart(rec, h);
         }
         rec.h = h;
         rec.x = P.x; rec.y = P.y;
@@ -425,7 +573,8 @@ export default class MileHighScene {
       } else {
         if (rec) { this.touchEnd(rec); this.recs.delete(h.id); }
         // hover: what is the hand over?
-        if (h.hover < 0.05) continue;
+        if (h.hover < 0.05 || h.plate != null || this.state === 'call' || this.state === 'final') continue;
+        if (role === 'D') { this.defHover(h, P); continue; }
         if (this.state === 'presnap' || this.state === 'reset') {
           const dq = Math.hypot(P.x - this.qb.x, P.y - this.qb.y);
           if (dq < 170) this.hoverQB = Math.max(this.hoverQB, h.hover);
@@ -453,6 +602,19 @@ export default class MileHighScene {
       if (!inMenuZone(h.x, h.y, H)) this.stompWave(h.y < H / 2 ? 0 : 1, rec.x);
       return;
     }
+    if (this.state === 'call' || this.state === 'final') { rec.mode = 'ui'; return; }
+    if (this.h2h && rec.role === 'D' && !(this.carrier && this.carrier.team === 'D')) return this.defTouchStart(rec);
+    // head to head, after the catch / handoff / pick: your finger steers the ball carrier
+    const c = this.carrier;
+    if (this.h2h && this.state === 'live' && c && c !== this.qb && c.state === 'up' && rec.role === c.team) {
+      rec.mode = 'steer';
+      let np = null, nd = 100;
+      for (const q of this.players) { if (q.team === c.team || q.state !== 'up') continue; const dd = Math.hypot(q.x - c.x, q.y - c.y); if (dd < nd) { nd = dd; np = q; } }
+      if (np && !(c.stiff > 0) && Math.hypot(rec.x - np.x, rec.y - np.y) < 110) this.stiffArm(c, np);
+      if (!this.steerRec) this.steerRec = rec;
+      return;
+    }
+    if (this.h2h && rec.role !== 'O') return;
     if (this.state === 'presnap') {
       if (Math.hypot(rec.x - this.qb.x, rec.y - this.qb.y) < 125) {
         rec.mode = 'aim';
@@ -472,6 +634,8 @@ export default class MileHighScene {
   }
 
   touchEnd(rec) {
+    if (rec === this.driveRec) this.driveRec = null;
+    if (rec === this.steerRec) this.steerRec = null;
     if (rec.mode === 'route') this.finishRoute(rec);
     if (rec.mode === 'aim' && this.aimRec === rec) {
       this.aimRec = null;
@@ -499,7 +663,7 @@ export default class MileHighScene {
     this.custom[i] = simplify(pts).map(([x, y]) => [(x - w.hx) * this.dir, y - w.hy]);
     this.assignRoute(i);
     sfx.play('chime', { x: w.x / this.W, vol: 0.45, pitch: 1.2 + i * 0.15 });
-    this.calls.add('PLAY CALLED', clamp(w.x + this.dir * 260, 520, 1400), clamp(w.y, 340, 640), { px: 40, color: '#ffd9c7', glow: ORANGE, gap: 70, life: 1.3 });
+    this.calls.add('PLAY CALLED', clamp(w.x + this.dir * 260, 520, 1400), clamp(w.y, 340, 640), { px: 40, color: this.tO, glow: this.cO, gap: 70, life: 1.3 });
   }
 
   qbHasBall() { return this.ball && this.ball.mode === 'held' && this.ball.holder === this.qb; }
@@ -529,7 +693,10 @@ export default class MileHighScene {
 
     for (const p of this.players) { p.wvx = 0; p.wvy = 0; p.look = null; }
 
+    if (this.h2h) this.updateGame(dt);
     if (this.state === 'presnap') this.updatePresnap(sdt);
+    else if (this.state === 'call') this.updateCall(sdt);
+    else if (this.state === 'final') this.updateFinal(dt);
     else if (this.state === 'live') this.updateLive(sdt);
     else if (this.state === 'dead') this.updateDead(sdt);
     else if (this.state === 'reset') this.updateReset(sdt);
@@ -537,6 +704,7 @@ export default class MileHighScene {
     for (const p of this.players) integrate(p, sdt);
     this.collide(sdt);
     this.updateBall(sdt);
+    if (this.h2h) this.recordFrame(sdt);
     this.updateRefs(sdt);
     this.updateChains(dt);
 
@@ -583,7 +751,7 @@ export default class MileHighScene {
       else p.look = p.face;
     }
     if (far < 8 || this.t > 3.2) {
-      this.state = 'presnap';
+      this.state = this.h2h ? 'call' : 'presnap';
       this.t = 0;
       for (const p of this.players) { p.x = p.hx; p.y = p.hy; p.vx = p.vy = 0; p.heading = p.face; if (p.state !== 'up') { p.state = 'up'; p.z = 0; } }
     }
@@ -596,6 +764,21 @@ export default class MileHighScene {
     }
     // the QB reads the defense while a hand hovers over him: head on a swivel
     if (this.hoverQB > 0.2) this.qb.look = this.qb.face + Math.sin(this.time * 2.6) * 0.9;
+    if (this.h2h) {
+      // head-to-head: the user defender can creep around (not past the line); the play clock snaps it
+      const u = this.userD, r = this.driveRec;
+      if (u && r) {
+        const lim = this.los + this.dir * 26;
+        const tx = this.dir > 0 ? Math.max(lim, r.x) : Math.min(lim, r.x);
+        steer(u, tx, clamp(r.y, SIDE[0] + 20, SIDE[1] - 20), 0.7, 20);
+        u.hx = u.x; u.hy = u.y;
+      }
+      this.playClock -= dt;
+      if (this.sideSeen.bottom > 6 && this.sideSeen.top > 6 && this.t > 1.6) this.playClock = Math.min(this.playClock, 0); // nobody there
+      if (this.playClock <= 0 && !this.recs.size) this.snap(true);
+      else if (this.playClock <= 0 && this.playClock < -4) this.snap(true);
+      return;
+    }
     // autoplay: snap quickly when nobody's around, or after a while without a touch
     const quiet = this.noHands > 4 && this.t > 1.7;
     if ((quiet || this.idle > (this.hands.list.length ? 20 : 12)) && !this.recs.size) this.snap(false);
@@ -607,9 +790,15 @@ export default class MileHighScene {
     this.idle = 0;
     this.byHuman = byHuman;
     const customAny = this.custom.some((c) => c);
-    this.playType = !byHuman && !customAny && Math.random() < 0.26 ? 'run' : 'pass';
+    this.playType = this.h2h ? (this.forceRun ? 'run' : 'pass') : !byHuman && !customAny && Math.random() < 0.26 ? 'run' : 'pass';
     this.callDefense(true);
-    for (const p of this.players) { p.x = p.hx; p.y = p.hy; p.vx = p.vy = 0; p.state = 'up'; p.z = 0; }
+    for (const p of this.players) {
+      if (this.h2h && p === this.userD) { p.hx = p.x; p.hy = p.y; }
+      p.x = p.hx; p.y = p.hy; p.vx = p.vy = 0; p.state = 'up'; p.z = 0;
+    }
+    this.hike = 0.2; // the center snaps it back to the quarterback
+    this.recBuf = [];
+    this.recT = 0;
     // pass protection: every rusher is picked up by the nearest lineman; the RB picks up a blitzer
     const rushers = this.players.filter((p) => p.team === 'D' && p.job.type === 'rush');
     const base = this.t + (this.playType === 'run' ? rand(0.7, 1.2) : rand(2.5, 3.6)) - (this.blitzers.length ? 0.5 : 0);
@@ -636,7 +825,12 @@ export default class MileHighScene {
     this.holeY = CY + (Math.random() < 0.5 ? -1 : 1) * (Math.random() < 0.5 ? 40 : 120);
     stadiumSfx.thump(this.qb.x / this.W, 0.5);
     sfx.play('click', { x: this.qb.x / this.W, vol: 0.5 });
-    if (!byHuman) this.calls.add(this.playType === 'run' ? 'HANDOFF' : this.concept[0], clamp(this.los, 520, 1400), CY, { px: 34, color: '#ffe8d0', glow: ORANGE, gap: 300, life: 1.2 });
+    if (this.h2h) {
+      // the calls are revealed at the snap
+      const oc = OFF_CARDS[this.pick.O] || null, dc = DEF_CARDS[this.pick.D] || null;
+      if (oc && dc) this.calls.add(`${oc.name}  vs  ${dc.name}`, clamp(this.los, 640, 1280), CY, { px: 34, color: '#ffffff', glow: this.cO, gap: 300, life: 1.6 });
+      sfx.play('tick', { vol: 0.4, pitch: 0.6 });
+    } else if (!byHuman) this.calls.add(this.playType === 'run' ? 'HANDOFF' : this.concept[0], clamp(this.los, 520, 1400), CY, { px: 34, color: this.tO, glow: this.cO, gap: 300, life: 1.2 });
   }
 
   // ------------------------------------------------------------------ the play
@@ -676,6 +870,12 @@ export default class MileHighScene {
     // defense
     for (const p of this.players) {
       if (p.team !== 'D' || p.state !== 'up' || p.engaged) continue;
+      if (this.h2h && p === this.userD && this.driveRec) { // the defense player's man runs to his finger
+        const r = this.driveRec;
+        steer(p, r.x, r.y, 1, 14);
+        if (b.mode === 'air' && Math.hypot(b.land.x - p.x, b.land.y - p.y) < 160) p.look = Math.atan2(b.y - p.y, b.x - p.x);
+        continue;
+      }
       if (p.job.type === 'rush' && holder === qb && !this.carrier) {
         steer(p, qb.x, qb.y, 1, 0);
         continue;
@@ -703,6 +903,7 @@ export default class MileHighScene {
       const o = r.engaged;
       if (o.state !== 'up' || r.state !== 'up' || o.engaged !== r) { r.engaged = null; if (o.engaged === r) o.engaged = null; continue; }
       const thrown = b.mode !== 'held' || b.holder !== qb;
+      if (this.h2h && r === this.userD && this.driveRec) r.shedAt -= dt * 1.4; // fight off the block
       if (this.t >= r.shedAt || (thrown && this.t > r.shedAt - 1.2 && !run)) {
         r.engaged = null; o.engaged = null;
         const side = Math.random() < 0.5 ? -1 : 1;
@@ -746,7 +947,7 @@ export default class MileHighScene {
       if (dd < fd) { fd = dd; fr = p; }
     }
     this.pressure = fr ? clamp(1 - (fd - 40) / 200, 0, 1) : 0;
-    if (this.t < 0.7) steer(qb, setX, qb.hy, 0.85, 20);
+    if (this.t < 0.7) { steer(qb, setX, qb.hy, 0.85, 20); qb.look = qb.face; } // the drop: backpedal, eyes downfield
     else if (fr && fd < 170) {
       // feel the rush: slide away inside the pocket
       const ax = qb.x - fr.x, ay = qb.y - fr.y, al = Math.hypot(ax, ay) || 1;
@@ -755,7 +956,7 @@ export default class MileHighScene {
     const aim = this.aimPt;
     if (aim) qb.look = Math.atan2(aim.y - qb.y, aim.x - qb.x);
     // the auto quarterback: progression reads (also takes over if a human snapped and walked off)
-    const human = this.byHuman && (this.aimRec || this.hands.list.length || this.noHands < 1.2);
+    const human = this.h2h ? this.aimRec || this.sideSeen[this.sideOf(this.poss)] < 3 : this.byHuman && (this.aimRec || this.hands.list.length || this.noHands < 1.2);
     if (human) return;
     const w = this.recv[this.reads[this.readI]];
     const usable = w.route && w.state === 'up';
@@ -960,6 +1161,7 @@ export default class MileHighScene {
   // Ball carrier: pick the best lane among a fan of headings, juke or spin when a tackler closes.
   carrierAI(c, dt) {
     if (c.state !== 'up') return;
+    if (this.h2h && this.steerRec && this.steerRec.role === c.team) return this.userCarrier(c, dt);
     const g = c.team === 'O' ? this.dir : -this.dir;
     c.laneT = (c.laneT || 0) - dt;
     if (c.laneT <= 0) {
@@ -1007,7 +1209,7 @@ export default class MileHighScene {
       c.juke = 0.35;
       c.runA = Math.atan2(c.vy, c.vx);
       this.puff(c.x, c.y, 3);
-      if (Math.random() < 0.4) { np.stumble = 0.6; if (Math.random() < 0.35) { knockDown(np, np.vx, np.vy, 30); this.calls.add('ANKLES!', clamp(c.x, 520, 1400), CY, { px: 40, color: '#ffe2d4', glow: ORANGE, gap: 250, life: 1 }); } }
+      if (Math.random() < 0.4) { np.stumble = 0.6; if (Math.random() < 0.35) { knockDown(np, np.vx, np.vy, 30); this.calls.add('ANKLES!', clamp(c.x, 520, 1400), CY, { px: 40, color: this.tO, glow: this.cO, gap: 250, life: 1 }); } }
       sfx.play('whoosh', { x: c.x / this.W, vol: 0.25, pitch: 1.6 });
     } else if (r < 0.75) {
       c.spinT = 0.42;
@@ -1037,6 +1239,13 @@ export default class MileHighScene {
         if (q.team === c.team || q.state !== 'up' || q.engaged || q.tackleCd > 0) continue;
         if (Math.hypot(q.x - c.x, q.y - c.y) < 28 && Math.abs(q.z - c.z) < 40) { this.tryTackle(q, c); if (c.state !== 'up') break; }
       }
+      // head to head: the defense player's diving tackle
+      const u = this.userD;
+      if (c.state === 'up' && u && u.diveAt === c && u.state === 'fall' && Math.hypot(u.x - c.x, u.y - c.y) < 46 && Math.abs(u.z - c.z) < 60) {
+        u.diveAt = null;
+        this.tryTackle(u, c, 0.14);
+        if (c.state !== 'up') this.calls.add('DIVING TACKLE!', clamp(c.x, 520, 1400), CY, { px: 46, color: this.tD, glow: this.cD, gap: 250, life: 1.1 });
+      }
       if (c.state === 'up' && c.team === 'O') {
         for (const cu of this.cupDefs()) {
           if (Math.hypot(cu.x - c.x, cu.y - c.y) < 70) {
@@ -1045,7 +1254,7 @@ export default class MileHighScene {
             this.tackle = { t: 0, c, kind: 'cup' };
             this.shakeIt(6, c.x, c.y);
             stadiumSfx.thump(c.x / this.W, 0.9);
-            this.calls.add('CUP STOP!', clamp(c.x, 520, 1400), CY, { px: 46, color: '#cfe0ff', glow: NAVY, gap: 250, life: 1.2 });
+            this.calls.add('CUP STOP!', clamp(c.x, 520, 1400), CY, { px: 46, color: this.tD, glow: this.cD, gap: 250, life: 1.2 });
             break;
           }
         }
@@ -1060,10 +1269,11 @@ export default class MileHighScene {
     }
   }
 
-  tryTackle(q, c) {
+  tryTackle(q, c, bonus = 0) {
     q.tackleCd = 0.6;
     const rvx = q.vx - c.vx, rvy = q.vy - c.vy, rel = Math.hypot(rvx, rvy);
-    let p = 0.74;
+    let p = 0.74 + bonus;
+    if (c.stiff > 0) p -= 0.35;
     if (c.juke > 0) p -= 0.3;
     if (c.spinT > 0) p -= 0.25;
     if (c === this.qb && !this.carrier) p += 0.25;
@@ -1083,7 +1293,7 @@ export default class MileHighScene {
         this.shakeIt(10, c.x, c.y);
         this.hype.D = 1;
         sfx.play('boom', { x: c.x / this.W, vol: 0.35 });
-        this.calls.add(c === this.qb && !this.carrier ? 'SACK!' : 'BIG HIT!', clamp(c.x, 520, 1400), CY, { px: 50, color: '#cfe0ff', glow: NAVY, gap: 260, life: 1.1 });
+        this.calls.add(c === this.qb && !this.carrier ? 'SACK!' : 'BIG HIT!', clamp(c.x, 520, 1400), CY, { px: 50, color: this.tD, glow: this.cD, gap: 260, life: 1.1 });
       } else this.shakeIt(3, c.x, c.y);
       if (Math.random() < (big ? 0.22 : 0.04) && c !== this.qb) this.fumble(c);
     } else {
@@ -1094,7 +1304,7 @@ export default class MileHighScene {
       c.vx *= 0.8; c.vy *= 0.8;
       this.puff(c.x, c.y, 3);
       stadiumSfx.thump(c.x / this.W, 0.35);
-      if (Math.random() < 0.5) this.calls.add('BROKE A TACKLE!', clamp(c.x, 520, 1400), CY, { px: 38, color: '#ffe2d4', glow: ORANGE, gap: 260, life: 1 });
+      if (Math.random() < 0.5) this.calls.add('BROKE A TACKLE!', clamp(c.x, 520, 1400), CY, { px: 38, color: this.tO, glow: this.cO, gap: 260, life: 1 });
     }
   }
 
@@ -1182,6 +1392,12 @@ export default class MileHighScene {
       b.x = p.x + Math.cos(p.heading + side) * 13;
       b.y = p.y + Math.sin(p.heading + side) * 13;
       b.z = p.z + (qbAim && (this.aimRec || p.throwAnim > 0) ? 66 : 34);
+      if (this.hike > 0 && p === this.qb && this.ol && this.ol[2]) { // the snap: center to quarterback
+        this.hike = Math.max(0, this.hike - dt);
+        const k = 1 - this.hike / 0.2, c = this.ol[2];
+        b.x = c.x + (b.x - c.x) * k; b.y = c.y + (b.y - c.y) * k;
+        b.z = 16 + (b.z - 16) * k + Math.sin(k * Math.PI) * 20;
+      }
       b.trail.length = 0;
       return;
     }
@@ -1238,8 +1454,9 @@ export default class MileHighScene {
     for (const p of this.players) {
       if (p.state !== 'up' && !(p.dive > 0)) continue;
       if (p.role === 'OL' || (p === this.qb && b.t < 0.6)) continue;
-      const reach = p.dive > 0 ? 58 : p.role === 'DL' ? 30 : p.team === 'O' ? 34 : 31;
-      const top = p.z + (p.role === 'DL' ? (p.handsUp ? 84 : 56) : p.team === 'O' ? 96 : 88);
+      const user = this.h2h && p === this.userD && p.swat > 0;
+      const reach = p.dive > 0 ? 58 : user ? 48 : p.role === 'DL' ? 30 : p.team === 'O' ? 34 : 31;
+      const top = p.z + (user ? 120 : p.role === 'DL' ? (p.handsUp ? 84 : 56) : p.team === 'O' ? 96 : 88);
       const dh = Math.hypot(p.x - b.x, p.y - b.y);
       if (dh > reach || b.z > top || b.z < 3) continue;
       const tr = b.tried.get(p);
@@ -1291,16 +1508,18 @@ export default class MileHighScene {
       b.land = landOf(b);
       if (Math.random() < 0.6) this.calls.add('DROPPED!', clamp(p.x, 520, 1400), CY, { px: 40, color: '#ffffff', gap: 260, life: 1 });
     } else {
-      let pInt = p.role === 'DL' ? 0 : p.role === 'LB' ? 0.07 : 0.13;
+      const user = this.h2h && p === this.userD;
+      let pInt = p.role === 'DL' && !user ? 0 : user ? (p.swat > 0 ? 0.24 : 0.12) : p.role === 'LB' ? 0.07 : 0.13;
       if (opp('D', 34)) pInt *= 0.7;
       const r = Math.random();
       if (r < pInt) return this.intercept(p);
+      if (user && r < pInt + (p.swat > 0 ? 0.62 : 0.4)) return this.tip(b, p, 'SWATTED!');
       if (r < pInt + 0.38 || p.role === 'DL') return this.tip(b, p);
       b.tried.set(p, Infinity);
     }
   }
 
-  tip(b, p) {
+  tip(b, p, label = null) {
     b.vx = b.vx * 0.35 + rand(-90, 90);
     b.vy = b.vy * 0.35 + rand(-90, 90);
     b.vz = rand(140, 300);
@@ -1311,7 +1530,7 @@ export default class MileHighScene {
     b.land = landOf(b);
     b.target = -1;
     stadiumSfx.thump(b.x / this.W, 0.4);
-    this.calls.add(p && p.role === 'DL' ? 'BATTED AT THE LINE!' : 'TIPPED!', clamp(b.x, 520, 1400), CY, { px: 40, color: '#cfe0ff', glow: NAVY, gap: 260, life: 1 });
+    this.calls.add(label || (p && p.role === 'DL' ? 'BATTED AT THE LINE!' : 'TIPPED!'), clamp(b.x, 520, 1400), CY, { px: 40, color: this.tD, glow: this.cD, gap: 260, life: 1 });
   }
 
   bobble(p) {
@@ -1340,7 +1559,7 @@ export default class MileHighScene {
     this.hype.O = Math.max(this.hype.O, 0.6);
     const inEZ = this.dir > 0 ? p.x > GOAL[1] : p.x < GOAL[0];
     if (inEZ) return this.touchdown(p);
-    this.calls.add(b.tipped ? 'TIPPED… CAUGHT!' : contested ? 'CONTESTED CATCH!' : 'CAUGHT!', clamp(p.x, 520, 1400), CY, { px: 48, color: '#ffe2d4', glow: ORANGE, gap: 260, life: 1.1 });
+    this.calls.add(b.tipped ? 'TIPPED… CAUGHT!' : contested ? 'CONTESTED CATCH!' : 'CAUGHT!', clamp(p.x, 520, 1400), CY, { px: 48, color: this.tO, glow: this.cO, gap: 260, life: 1.1 });
   }
 
   intercept(p) {
@@ -1356,7 +1575,7 @@ export default class MileHighScene {
     sfx.play('buzz', { x: p.x / this.W, vol: 0.25 });
     this.app.backdrop.splash(p.x / this.W, p.y / this.H, 1.4, 1.6);
     this.shakeIt(5, p.x, p.y);
-    this.calls.add('INTERCEPTED!', clamp(p.x, 520, 1400), CY, { px: 64, color: '#cfe0ff', glow: NAVY, gap: 150, life: 1.6 });
+    this.calls.add('INTERCEPTED!', clamp(p.x, 520, 1400), CY, { px: 64, color: this.tD, glow: this.cD, gap: 150, life: 1.6 });
   }
 
   looseContacts(dt) {
@@ -1382,7 +1601,7 @@ export default class MileHighScene {
     this.carrier = best;
     best.runA = (best.team === 'O' ? this.dir : -this.dir) > 0 ? 0 : Math.PI;
     if (best.team === 'D') this.hype.D = 1;
-    this.calls.add(best.team === 'O' ? 'RECOVERED!' : 'DEFENSE BALL!', clamp(best.x, 520, 1400), CY, { px: 50, color: best.team === 'O' ? '#ffe2d4' : '#cfe0ff', glow: best.team === 'O' ? ORANGE : NAVY, gap: 260, life: 1.2 });
+    this.calls.add(best.team === 'O' ? 'RECOVERED!' : 'DEFENSE BALL!', clamp(best.x, 520, 1400), CY, { px: 50, color: best.team === 'O' ? this.tO : this.tD, glow: best.team === 'O' ? this.cO : this.cD, gap: 260, life: 1.2 });
     stadiumSfx.thump(best.x / this.W, 0.6);
     if (Math.random() < 0.5) { // falls on it
       knockDown(best, best.vx * 0.4, best.vy * 0.4, 40);
@@ -1399,7 +1618,7 @@ export default class MileHighScene {
     const ezRight = team === 'O' ? d > 0 : d < 0;
     const ex = ezRight ? (GOAL[1] + END[1]) / 2 : (END[0] + GOAL[0]) / 2;
     this.flameBurst(ezRight ? 1 : 0, 2);
-    const col = team === 'O' ? ORANGE : NAVY;
+    const col = team === 'O' ? this.cO : this.cD;
     for (let i = 0; i < 5; i++) this.fw.launch(ex + rand(-60, 60), rand(200, 780), ex - (ezRight ? 1 : -1) * rand(100, 400), rand(220, 760), rand(380, 560), i % 2 ? col : isNye(this.app.config || {}) ? GOLD : '255,255,255', 0.3 + i * 0.25);
     this.horseGlow = 1;
     this.hype[team] = 1;
@@ -1409,11 +1628,12 @@ export default class MileHighScene {
     sfx.play('cheer', { x: ex / this.W, vol: 0.9 });
     setTimeout(() => sfx.play('win', { vol: 0.5 }), 600);
     this.app.backdrop.splash(ex / this.W, 0.5, 2.5, 3);
-    this.celebrate = { p, t: 0, spiked: false, team };
+    const tm = this.team[this.teamOf(team)];
+    this.celebrate = { p, t: 0, spiked: false, team, style: !tm || tm.id === 'nfl-den' ? 0 : hashStr(tm.id) % 4 };
     // gold confetti
     for (let i = 0; i < 90; i++) {
       const a = Math.random() * TAU, s = rand(60, 260);
-      this.confetti.push({ x: p.x, y: p.y, z: rand(220, 380), vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: rand(-20, 140), t: rand(-0.3, 0), ph: Math.random() * TAU, spin: rand(6, 14), c: i % 3 === 0 ? '255,255,255' : i % 3 === 1 ? GOLD : team === 'O' ? ORANGE : '150,190,255' });
+      this.confetti.push({ x: p.x, y: p.y, z: rand(220, 380), vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: rand(-20, 140), t: rand(-0.3, 0), ph: Math.random() * TAU, spin: rand(6, 14), c: i % 3 === 0 ? '255,255,255' : i % 3 === 1 ? GOLD : team === 'O' ? this.cO : '150,190,255' });
     }
     this.endPlay(team === 'O' ? 'td' : 'pick6', p.x);
   }
@@ -1430,21 +1650,27 @@ export default class MileHighScene {
     const spotYd = clamp(ydOfX(x, d), 0, 100);
     const b = this.ball;
     const holder = b.mode === 'held' ? b.holder : null;
-    let text, sub = null, sig = 'dead', glow = ORANGE, big = false;
+    let text, sub = null, sig = 'dead', glow = this.cO, big = false;
     const next = { flip: false, losYd: this.losYd, down: this.down + 1, fdYd: this.fdYd };
     if (kind === 'td') {
       this.stats.td++;
-      text = 'TOUCHDOWN!'; sub = 'MILE HIGH!'; sig = 'td'; big = true;
+      const ti = this.teamOf('O'), word = this.teamWord(ti);
+      this.score[ti] += 7;
+      text = word.length <= 10 ? `${word} TOUCHDOWN!` : 'TOUCHDOWN!';
+      sub = (word.length <= 10 ? '' : word + ' · ') + this.scoreLine();
+      sig = 'td'; big = true;
       Object.assign(next, { flip: true, losYd: START_YD, down: 1, fdYd: START_YD + 10 });
     } else if (kind === 'pick6') {
-      text = 'PICK SIX!'; sub = 'DEFENSIVE TOUCHDOWN'; sig = 'td'; glow = NAVY; big = true;
+      const ti = this.teamOf('D');
+      this.score[ti] += 7;
+      text = 'PICK SIX!'; sub = `${this.teamWord(ti)} DEFENSE SCORES · ${this.scoreLine()}`; sig = 'td'; glow = this.cD; big = true;
       Object.assign(next, { losYd: START_YD, down: 1, fdYd: START_YD + 10 });
     } else if (kind === 'inc') {
       text = 'INCOMPLETE'; sig = 'inc';
     } else if (kind === 'cupint' || (holder && holder.team === 'D')) {
       text = kind === 'cupint' ? 'INTERCEPTED!' : 'TURNOVER!';
       sub = kind === 'cupint' ? 'THE CUP READ IT' : 'BALL ON THE ' + Math.round(Math.min(spotYd, 100 - spotYd));
-      sig = 'turn'; glow = NAVY;
+      sig = 'turn'; glow = this.cD;
       Object.assign(next, { flip: true, losYd: clamp(100 - spotYd, 10, 80), down: 1 });
       next.fdYd = next.losYd + 10;
     } else {
@@ -1452,7 +1678,7 @@ export default class MileHighScene {
       next.losYd = clamp(this.losYd + gain, 1, 99);
       sub = gain >= 0 ? `GAIN OF ${gain}` : `LOSS OF ${-gain}`;
       text = kind === 'sack' ? 'SACKED!' : kind === 'oob' ? 'OUT OF BOUNDS' : 'TACKLED';
-      if (kind === 'sack') glow = NAVY;
+      if (kind === 'sack') glow = this.cD;
       if (next.losYd >= this.fdYd) {
         Object.assign(next, { down: 1, fdYd: next.losYd + 10 });
         text = 'FIRST DOWN!'; sig = 'first';
@@ -1461,13 +1687,13 @@ export default class MileHighScene {
       }
     }
     if (next.down > 4 && !next.flip) {
-      text = 'TURNOVER ON DOWNS'; sig = 'turn'; glow = NAVY;
+      text = 'TURNOVER ON DOWNS'; sig = 'turn'; glow = this.cD;
       Object.assign(next, { flip: true, losYd: clamp(100 - next.losYd, 10, 80), down: 1 });
       next.fdYd = next.losYd + 10;
     } else if (!next.flip && next.down > 1 && kind !== 'td' && kind !== 'pick6') sub = (sub ? sub + ' · ' : '') + downText(next.down, next.fdYd - next.losYd);
     this.next = next;
     for (const r of this.refs) { r.sig = sig; r.st = 0; }
-    this.calls.add(text, big ? 960 : clamp(x, 640, 1280), CY, { px: big ? 104 : 70, color: glow === NAVY ? '#cfe0ff' : '#ffffff', glow, gap: big ? 150 : 95, life: big ? 3.8 : 2.4, sub });
+    this.calls.add(text, big ? 960 : clamp(x, 640, 1280), CY, { px: big ? 104 : 70, color: glow === this.cD ? this.tD : '#ffffff', glow, gap: big ? 150 : 95, life: big ? 3.8 : 2.4, sub });
   }
 
   updateDead(dt) {
@@ -1486,10 +1712,7 @@ export default class MileHighScene {
           stadiumSfx.thump(p.x / this.W, 0.9);
           this.puff(p.x, p.y, 4);
         }
-        if (c.t > 0.8) { // the dance: spins and hops
-          if (p.z === 0 && Math.sin(c.t * 7) > 0.9) p.vz = 200;
-          p.spinA = c.t * 9;
-        }
+        if (c.t > 0.8) this.dance(p, c); // the team's touchdown dance
       }
       let i = 0;
       for (const q of this.players) {
@@ -1515,14 +1738,23 @@ export default class MileHighScene {
         } else steer(q, q.x + (sx - q.x) * 0.2, q.y + (sy - q.y) * 0.2, 0.25, 80);
       }
     }
-    if (this.t > (c ? 4.3 : 2.5)) this.nextPlay();
+    // head to head: a slow-motion replay of the touchdown
+    if (c && this.h2h && !c.replayed && c.t > 1.3) { c.replayed = true; this.startReplay(); }
+    if (!this.replay && this.t > (c ? 4.3 : 2.5)) this.nextPlay();
   }
 
   nextPlay() {
+    if (this.h2h && this.checkGameOver()) return;
     const n = this.next;
     if (n) {
       if (n.flip) {
         this.dir = -this.dir;
+        if (this.h2h) { // change of possession: the other player has the ball, going the other way
+          this.poss = 1 - this.poss;
+          this.possFlipped = true;
+          this.custom = [null, null, null, null];
+          this.roleColours();
+        }
         this.custom = this.custom.map((r) => r); // drawn plays carry over (mirrored by dir)
       }
       this.losYd = n.losYd;
@@ -1601,11 +1833,782 @@ export default class MileHighScene {
     }
   }
 
+  // ------------------------------------------------------------------ team plates (pick teams on the table)
+  // Between plays a hand over an end zone opens that team's plate, facing whoever reached in:
+  // the logo with arrows to cycle, NFL / COLLEGE, SEARCH (on-table keyboard) and the game mode.
+  plateCenter(i) { return { x: i ? 1670 : 250, y: CY }; }
+
+  plateButtons(i) {
+    const pl = this.plates[i], c = this.plateCenter(i), rot = pl.rot, cs = Math.cos(rot), sn = Math.sin(rot);
+    const nfl = isNfl(this.team[i]);
+    const B = [
+      { key: 'prev', u: -132, v: -95, w: 92, h: 92, round: true, press: () => this.cycle(i, -1) },
+      { key: 'next', u: 132, v: -95, w: 92, h: 92, round: true, press: () => this.cycle(i, 1) },
+      { key: 'nfl', u: -82, v: 92, w: 150, h: 58, label: 'NFL', on: nfl, press: () => this.setLeague(i, true) },
+      { key: 'ncaa', u: 82, v: 92, w: 150, h: 58, label: 'COLLEGE', on: !nfl, press: () => this.setLeague(i, false) },
+      { key: 'find', u: -82, v: 162, w: 150, h: 58, label: 'SEARCH', icon: '⌕', press: (h) => this.openSearch(i, h) },
+      { key: 'mode', u: 82, v: 162, w: 150, h: 58, label: this.h2h ? '2 PLAYERS' : 'vs CPU', on: this.h2h, press: () => this.setMode(!this.h2h) },
+    ];
+    for (const b of B) { b.key = i + b.key; b.x = c.x + b.u * cs - b.v * sn; b.y = c.y + b.u * sn + b.v * cs; }
+    return B;
+  }
+
+  // a point (photo px) in a plate's / card's own frame
+  local(x, y, cx, cy, rot) { const dx = x - cx, dy = y - cy, cs = Math.cos(rot), sn = Math.sin(rot); return { u: dx * cs + dy * sn, v: -dx * sn + dy * cs }; }
+
+  updatePlates(dt) {
+    const ui = this.app.tableui;
+    const open = this.state !== 'live' && !(ui && ui.open) && !!this.kits;
+    for (const i of [0, 1]) {
+      const pl = this.plates[i], c = this.plateCenter(i);
+      let who = null;
+      for (const h of this.hands.list) {
+        const inEZ = (i ? h.px > GOAL[1] - 25 && h.px < END[1] + 60 : h.px < GOAL[0] + 25 && h.px > END[0] - 60) && Math.abs(h.py - CY) < 380;
+        const q = this.local(h.px, h.py, c.x, c.y, pl.rot);
+        const inPlate = pl.open > 0.4 && Math.abs(q.u) < 195 && Math.abs(q.v + 5) < 255;
+        if (open && (inEZ || inPlate)) { who = who || h; h.plate = i; }
+      }
+      if (who) { if (pl.open < 0.05) pl.rot = who.rot; pl.hold = 1.4; } else pl.hold -= dt;
+      pl.open += ((open && pl.hold > 0 ? 1 : 0) - pl.open) * Math.min(1, dt * 9);
+      if (pl.open < 0.5) continue;
+      for (const b of this.plateButtons(i)) {
+        const st = this.btnState[b.key] ||= { hov: 0, cool: 0, press: -9 };
+        st.cool -= dt;
+        let hov = false, tap = null;
+        for (const h of this.hands.list) {
+          if (h.plate !== i) continue;
+          const q = this.local(h.px, h.py, b.x, b.y, pl.rot);
+          if (Math.abs(q.u) < b.w / 2 + 12 && Math.abs(q.v) < b.h / 2 + 12) { if (h.state === 'hover') hov = true; if (h.tapped) tap = h; }
+        }
+        st.hov += ((hov ? 1 : 0) - st.hov) * Math.min(1, dt * 10);
+        if (tap && st.cool <= 0) {
+          st.cool = 0.35; st.press = this.time;
+          sfx.play('click', { x: b.x / this.W });
+          b.press(tap);
+        }
+      }
+    }
+  }
+
+  cycle(i, dir) {
+    const cur = this.team[i];
+    const list = isNfl(cur) ? nflTeams() : popularTeams();
+    if (!list.length) return;
+    const k = list.indexOf(cur);
+    this.setTeam(i, list[k < 0 ? (dir > 0 ? 0 : list.length - 1) : (k + dir + list.length) % list.length]);
+  }
+
+  setLeague(i, nfl) {
+    const cur = this.team[i];
+    if (isNfl(cur) === nfl) return;
+    this.lastPick ||= [{}, {}];
+    if (cur) this.lastPick[i][isNfl(cur) ? 'nfl' : 'ncaa'] = cur;
+    this.setTeam(i, this.lastPick[i][nfl ? 'nfl' : 'ncaa'] || anyTeamById(nfl ? DEFAULT_TEAMS[i] : DEFAULT_COLLEGE[i]) || (nfl ? nflTeams() : popularTeams())[0]);
+  }
+
+  openSearch(i, h) {
+    const ui = this.app.tableui;
+    if (!ui) return;
+    const facing = h && h.side === 'top' ? 'top' : 'bottom';
+    const nflPicks = ['nfl-den', 'nfl-kc', 'nfl-lv', 'nfl-lac', 'nfl-dal', 'nfl-phi'].map(anyTeamById).filter(Boolean);
+    ui.openTeamSearch(facing, `Pick a team · ${i ? 'away' : 'home'}`, (t) => this.setTeam(i, t), {
+      pool: () => [...nflTeams(), ...collegeTeams()],
+      suggest: () => (isNfl(this.team[i]) ? nflPicks : popularTeams().filter((t) => /Colorado|Air Force|Wyoming|Nebraska|Utah|Alabama/.test(t.name))),
+      hint: 'Type a team · all 32 NFL teams + 1,200 colleges',
+    });
+  }
+
+  // vs CPU (the default: you run the offense, the computer defends) or 2 PLAYERS head to head.
+  setMode(h2h) {
+    if (this.h2h === h2h) return;
+    this.h2h = h2h;
+    this.app.config.mhMode = h2h ? '2p' : 'cpu';
+    if (this.app.saveConfig) this.app.saveConfig();
+    this.reset();
+    this.calls.add(h2h ? 'HEAD TO HEAD' : 'vs CPU', 960, CY, { px: 80, color: '#ffffff', glow: this.cO, gap: 150, life: 2.2, sub: h2h ? `${this.teamWord(0)} (THIS SIDE) vs ${this.teamWord(1)}` : 'YOU RUN THE OFFENSE' });
+    sfx.play('horn', { vol: 0.4 });
+    this.refreshDom();
+  }
+
+  // ------------------------------------------------------------------ head to head: play calling
+  sideOf(ti) { return ti === 0 ? 'bottom' : 'top'; }
+  roleOfHand(h) { return !this.h2h ? 'O' : h.side === this.sideOf(this.poss) ? 'O' : 'D'; }
+
+  // Four cards in a row along a player's own edge of the field, facing him.
+  cardPos(role, k) {
+    const ti = this.teamOf(role), rot = ti === 0 ? 0 : Math.PI, s = ti === 0 ? 1 : -1;
+    return { x: 960 + s * (k - 1.5) * 218, y: CY + s * 252, rot };
+  }
+
+  updateCall(dt) {
+    for (const p of this.players) { p.look = p.face; steer(p, p.hx, p.hy, 0.3, 30); }
+    // pre-snap motion: the slot receiver jogs across and back; the QB walks the line calling the audible
+    const m = this.wr[2];
+    if (m) { steer(m, m.hx - this.dir * 10, m.hy - this.slotSide * (60 + 60 * Math.sin(this.time * 1.4)), 0.4, 20); m.look = Math.atan2(-this.slotSide, 0); }
+    this.qb.look = this.qb.face + Math.sin(this.time * 2.4) * 0.8;
+    this.qb.shimmy = 1;
+    const P = this.pick;
+    P.t += dt;
+    for (const role of ['O', 'D']) {
+      const cards = role === 'O' ? OFF_CARDS : DEF_CARDS, side = this.sideOf(this.teamOf(role));
+      for (let k = 0; k <= cards.length; k++) {
+        const key = role + k, st = this.btnState[key] ||= { hov: 0, cool: 0, press: -9 };
+        st.cool -= dt;
+        // k === cards.length: the READY plate (tap to change your mind)
+        if ((k === cards.length) !== (P[role] >= 0)) { st.hov *= 0.8; continue; }
+        const c = k < cards.length ? this.cardPos(role, k) : this.cardPos(role, 1.5);
+        let hov = false, tap = false;
+        for (const h of this.hands.list) {
+          if (h.side !== side || h.plate != null) continue;
+          const q = this.local(h.px, h.py, c.x, c.y, c.rot);
+          if (Math.abs(q.u) < CARD_W / 2 + 8 && Math.abs(q.v) < CARD_H / 2 + 8) { if (h.state === 'hover') hov = true; if (h.tapped) tap = true; }
+        }
+        st.hov += ((hov ? 1 : 0) - st.hov) * Math.min(1, dt * 10);
+        if (tap && st.cool <= 0 && P.ready === 0) {
+          st.cool = 0.4; st.press = this.time;
+          if (k < cards.length) { P[role] = k; P.flash[role] = this.time; sfx.play('chime', { x: c.x / this.W, vol: 0.4, pitch: 1.3 }); }
+          else { P[role] = -1; sfx.play('tick', { x: c.x / this.W, vol: 0.4 }); }
+        }
+      }
+    }
+    // nobody picking (or the clock ran out): the coordinators pick
+    const away = this.sideSeen.bottom > 6 && this.sideSeen.top > 6;
+    if (P.t > (away ? 2.5 : CALL_TIME)) {
+      if (P.O < 0) P.O = (Math.random() * OFF_CARDS.length) | 0;
+      if (P.D < 0) P.D = (Math.random() * DEF_CARDS.length) | 0;
+    } else {
+      // one side not there: pick for it quickly
+      for (const role of ['O', 'D']) if (P[role] < 0 && this.sideSeen[this.sideOf(this.teamOf(role))] > 6 && P.t > 2.5) P[role] = (Math.random() * (role === 'O' ? OFF_CARDS : DEF_CARDS).length) | 0;
+    }
+    if (P.O >= 0 && P.D >= 0) {
+      if (P.ready === 0) sfx.play('whoosh', { vol: 0.35, pitch: 0.8 });
+      P.ready += dt;
+      if (P.ready > 0.9) this.applyCalls();
+    }
+  }
+
+  applyCalls() {
+    const P = this.pick, oc = OFF_CARDS[P.O], dc = DEF_CARDS[P.D];
+    this.forceRun = !!oc.run;
+    if (!oc.run) this.concept = CONCEPTS[oc.concept];
+    this.recv.forEach((w, i) => this.assignRoute(i));
+    this.call = dc.call;
+    this.forceBlitz = dc.blitz;
+    this.alignDefense();
+    this.qb.shimmy = 0;
+    this.state = 'presnap';
+    this.t = 0;
+    this.playClock = PLAY_CLOCK;
+    stadiumSfx.clap(0.5, 0.4);
+    this.calls.add('SET…', clamp(this.los, 640, 1280), CY, { px: 56, color: '#ffffff', glow: this.cO, gap: 240, life: 1.1 });
+  }
+
+  // Re-spot the back seven for the defense's call (they shift before the snap, so a sharp
+  // quarterback can read it).
+  alignDefense() {
+    const d = this.dir, L = this.los, ss = this.slotSide, blitz = !!this.forceBlitz;
+    const set = (p, f, y) => { p.hx = clamp(L + f * d, END[0] + 30, END[1] - 30); p.hy = y; };
+    const press = this.call === 'COVER 2' || (this.call === 'COVER 1' && blitz);
+    set(this.cb[0], press ? 40 : 110, CY - 282);
+    set(this.cb[1], press ? 40 : 110, CY + 282);
+    set(this.nb, blitz ? 60 : 95, CY + ss * 168);
+    const oneHigh = this.call !== 'COVER 2';
+    set(this.sf[0], oneHigh ? 400 : 360, oneHigh ? CY : CY - 190);
+    set(this.sf[1], oneHigh ? 200 : 360, oneHigh ? CY - ss * 120 : CY + 190);
+    set(this.lb[0], blitz ? 62 : 120, CY - (blitz ? 52 : 72));
+    set(this.lb[1], blitz ? 62 : 120, CY + (blitz ? 52 : 72));
+  }
+
+  // ------------------------------------------------------------------ head to head: the defense's player
+  setUserD(p) {
+    if (!p || p === this.userD) return;
+    this.userD = p;
+    this.userIdx = this.dList.indexOf(p);
+    this.userFlash = this.time;
+    sfx.play('tick', { x: p.x / this.W, vol: 0.5, pitch: 1.4 });
+  }
+
+  defHover(h, P) {
+    if (this.state !== 'presnap' && this.state !== 'live') return;
+    let best = null, bd = 60;
+    for (const p of this.dList) { if (p === this.userD || p.state !== 'up') continue; const dd = Math.hypot(p.x - P.x, p.y - P.y); if (dd < bd) { bd = dd; best = p; } }
+    if (best && (!this.hoverDef || h.hover > this.hoverDef.a)) this.hoverDef = { p: best, a: h.hover, h };
+  }
+
+  defTouchStart(rec) {
+    rec.mode = 'drive';
+    if (this.state !== 'presnap' && this.state !== 'live') return;
+    const b = this.ball, c = this.carrier;
+    // the nearest defender on his feet to a spot (the user's man first if he's close enough)
+    const near = (x, y, r) => {
+      const u = this.userD;
+      if (u && u.state === 'up' && Math.hypot(u.x - x, u.y - y) < r) return u;
+      let best = null, bd = r;
+      for (const p of this.dList) { if (p.state !== 'up') continue; const dd = Math.hypot(p.x - x, p.y - y); if (dd < bd) { bd = dd; best = p; } }
+      return best;
+    };
+    if (this.state === 'live' && b.mode === 'air') {
+      // tap at the ball (or where it comes down): your closest man goes up for it
+      const tapAt = Math.hypot(rec.x - b.x, rec.y - b.y) < 140 ? { x: b.x, y: b.y } : Math.hypot(rec.x - b.land.x, rec.y - b.land.y) < 140 ? b.land : null;
+      const p = tapAt && (near(b.land.x, b.land.y, 120) || near(b.x, b.y, 120));
+      if (p) { this.setUserD(p); this.swat(p); this.driveRec = rec; return; }
+    } else if (this.state === 'live' && c && c.team === 'O' && c.state === 'up' && Math.hypot(rec.x - c.x, rec.y - c.y) < 95) {
+      // tap the ball carrier: your closest man dives at him
+      const p = near(c.x, c.y, 150);
+      if (p) { this.setUserD(p); this.diveTackle(p, c); return; }
+    }
+    // tap a defender: take control of him
+    let best = null, bd = 58;
+    for (const p of this.dList) { if (p.state !== 'up') continue; const dd = Math.hypot(p.x - rec.x, p.y - rec.y); if (dd < bd) { bd = dd; best = p; } }
+    if (best) this.setUserD(best);
+    this.driveRec = rec;
+  }
+
+  swat(u) {
+    if (u.z > 0) return;
+    u.vz = 340;
+    u.swat = 0.6;
+    u.handsUp = true;
+    this.puff(u.x, u.y, 2);
+    sfx.play('whoosh', { x: u.x / this.W, vol: 0.35, pitch: 1.5 });
+  }
+
+  diveTackle(u, c) {
+    const T = Math.hypot(c.x - u.x, c.y - u.y) / 430;
+    const a = Math.atan2(c.y + c.vy * T - u.y, c.x + c.vx * T - u.x);
+    knockDown(u, Math.cos(a) * 440, Math.sin(a) * 440, 110, true);
+    u.dive = 0.5;
+    u.diveAt = c;
+    sfx.play('whoosh', { x: u.x / this.W, vol: 0.4, pitch: 0.9 });
+  }
+
+  // ------------------------------------------------------------------ head to head: the ball carrier's player
+  // Drag to run; a quick sideways flick = juke, a circle = spin, a tap on a closing defender = stiff arm.
+  userCarrier(c, dt) {
+    const r = this.steerRec, h = r.h;
+    const dx = r.x - c.x, dy = r.y - c.y, dd = Math.hypot(dx, dy);
+    if (dd > 26) c.runA = Math.atan2(dy, dx);
+    steer(c, c.x + Math.cos(c.runA ?? 0) * 200, c.y + Math.sin(c.runA ?? 0) * 200, dd > 26 ? 1 : 0.55, 0);
+    c.jukeCd = (c.jukeCd || 0) - dt;
+    const hv = Math.hypot(h.vx, h.vy), ha = Math.atan2(h.vy, h.vx);
+    if (hv > 240) { if (r.lastA != null) r.turn = (r.turn || 0) + angDiff(ha, r.lastA); r.lastA = ha; } else r.lastA = null;
+    r.turn = (r.turn || 0) * Math.exp(-dt * 1.2);
+    if (c.jukeCd > 0) return;
+    if (Math.abs(r.turn) > 4.8) { r.turn = 0; this.spinMove(c); return; }
+    const sp = Math.hypot(c.vx, c.vy);
+    if (sp < 60) return;
+    const px = -c.vy / sp, py = c.vx / sp, lat = h.vx * px + h.vy * py;
+    if (Math.abs(lat) > 1000) this.juke(c, Math.sign(lat), null);
+  }
+
+  juke(c, s, np) {
+    const sp = Math.hypot(c.vx, c.vy) || 1;
+    const px = -c.vy / sp, py = c.vx / sp;
+    c.vx = c.vx * 0.55 + px * s * 250; c.vy = c.vy * 0.55 + py * s * 250;
+    c.juke = 0.35;
+    c.jukeCd = 0.9;
+    c.runA = Math.atan2(c.vy, c.vx);
+    this.puff(c.x, c.y, 3);
+    if (!np) {
+      let nd = 110;
+      for (const q of this.players) { if (q.team === c.team || q.state !== 'up') continue; const dd = Math.hypot(q.x - c.x, q.y - c.y); if (dd < nd) { nd = dd; np = q; } }
+    }
+    if (np && Math.random() < 0.45) { np.stumble = 0.6; if (Math.random() < 0.4) { knockDown(np, np.vx, np.vy, 30); this.calls.add('ANKLES!', clamp(c.x, 520, 1400), CY, { px: 40, color: this.tO, glow: this.cO, gap: 250, life: 1 }); } }
+    sfx.play('whoosh', { x: c.x / this.W, vol: 0.25, pitch: 1.6 });
+  }
+
+  spinMove(c) {
+    c.spinT = 0.42;
+    c.juke = 0.3;
+    c.jukeCd = 1;
+    sfx.play('whoosh', { x: c.x / this.W, vol: 0.3, pitch: 1.2 });
+    this.calls.add('SPIN!', clamp(c.x, 520, 1400), CY, { px: 36, color: this.tO, glow: this.cO, gap: 250, life: 0.8 });
+  }
+
+  stiffArm(c, q) {
+    c.stiff = 0.45;
+    c.stiffAt = q;
+    const a = Math.atan2(q.y - c.y, q.x - c.x);
+    if (Math.random() < 0.6) knockDown(q, Math.cos(a) * 160 + c.vx * 0.3, Math.sin(a) * 160 + c.vy * 0.3, 40);
+    else { q.stumble = 0.8; q.vx += Math.cos(a) * 120; q.vy += Math.sin(a) * 120; }
+    q.tackleCd = 0.7;
+    stadiumSfx.thump(c.x / this.W, 0.5);
+    this.puff(q.x, q.y, 3);
+    this.calls.add('STIFF ARM!', clamp(c.x, 520, 1400), CY, { px: 44, color: this.tO, glow: this.cO, gap: 250, life: 1 });
+  }
+
+  // ------------------------------------------------------------------ head to head: game, clock, replay
+  updateGame(dt) {
+    for (const s of ['bottom', 'top']) this.sideSeen[s] += dt;
+    if (this.state !== 'final' && !this.replay) this.clock = Math.max(0, this.clock - dt);
+    if (this.replay && (this.replay.t += dt) > this.replay.dur) this.replay = null;
+  }
+
+  recordFrame(sdt) {
+    if (this.state !== 'live' && !(this.state === 'dead' && this.t < 0.7)) return;
+    this.recT += sdt;
+    const ps = this.players, b = this.ball;
+    this.recBuf.push({
+      t: this.recT,
+      p: ps.map((p) => [p.x, p.y, p.z, p.heading, p.lean, p.phase, p.speed, STATES.indexOf(p.state), p.fallDir, p.roll, p.st, p.spinT, p.spinA, p.throwAnim]),
+      b: { mode: b.mode, x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy, vz: b.vz, spin: b.spin, tumble: b.tumble, tumbleRate: b.tumbleRate, wobble: b.wobble, t: b.t, tipped: b.tipped, h: b.holder ? ps.indexOf(b.holder) : -1 },
+    });
+    while (this.recBuf.length && this.recBuf[0].t < this.recT - 4) this.recBuf.shift();
+  }
+
+  startReplay() {
+    const buf = this.recBuf, end = buf.length ? buf[buf.length - 1].t : 0;
+    const frames = buf.filter((f) => f.t >= end - 2.2);
+    if (frames.length < 20) return;
+    const span = end - frames[0].t, speed = 0.55;
+    this.replay = { frames, t: 0, t0: frames[0].t, speed, dur: span / speed + 0.3, players: this.players.slice(), ghosts: this.players.map(() => ({})), ball: { trail: [] }, i: 0 };
+    sfx.play('whoosh', { vol: 0.5, pitch: 0.5 });
+  }
+
+  // The recorded play at the replay's time: ghost players and ball (interpolated).
+  replayState() {
+    const R = this.replay, F = R.frames, tt = R.t0 + Math.min(R.t, R.dur - 0.3) * R.speed;
+    while (R.i < F.length - 2 && F[R.i + 1].t < tt) R.i++;
+    const a = F[R.i], b = F[Math.min(F.length - 1, R.i + 1)], k = b.t > a.t ? clamp((tt - a.t) / (b.t - a.t), 0, 1) : 0;
+    R.players.forEach((p, j) => {
+      const g = R.ghosts[j], A = a.p[j], B = b.p[j];
+      g.team = p.team; g.role = p.role; g.size = p.size; g.sp = p.sp;
+      g.x = A[0] + (B[0] - A[0]) * k; g.y = A[1] + (B[1] - A[1]) * k; g.z = A[2] + (B[2] - A[2]) * k;
+      g.heading = A[3] + angDiff(B[3], A[3]) * k; g.lean = A[4]; g.phase = A[5] + (B[5] - A[5]) * k; g.speed = A[6];
+      g.state = STATES[A[7]]; g.fallDir = A[8]; g.roll = A[9] + (B[9] - A[9]) * k; g.st = A[10]; g.spinT = A[11]; g.spinA = A[12]; g.throwAnim = A[13];
+      g.stiff = 0;
+    });
+    const gb = R.ball, ab = a.b, bb = b.b;
+    Object.assign(gb, ab);
+    gb.x = ab.x + (bb.x - ab.x) * k; gb.y = ab.y + (bb.y - ab.y) * k; gb.z = ab.z + (bb.z - ab.z) * k;
+    gb.holder = ab.h >= 0 ? R.ghosts[ab.h] : null;
+    gb.target = -1;
+    gb.trail.length = 0;
+    if (gb.mode === 'air') for (let q = Math.max(0, R.i - 14); q <= R.i; q++) gb.trail.push({ x: F[q].b.x, y: F[q].b.y, z: F[q].b.z });
+    return { players: R.ghosts, ball: gb };
+  }
+
+  endGame(w) {
+    this.state = 'final';
+    this.final = { t: 0, w, fw: 0 };
+    this.calls.list = [];
+    this.celebrate = null;
+    for (const r of this.refs) { r.sig = 'td'; r.st = 0; }
+    sfx.play('horn', { vol: 0.8 });
+    sfx.play('cheer', { vol: 0.9 });
+    setTimeout(() => sfx.play('win', { vol: 0.6 }), 500);
+    this.flameBurst(0, 2);
+    this.flameBurst(1, 2);
+    this.hype.O = this.hype.D = 1;
+  }
+
+  updateFinal(dt) {
+    const F = this.final;
+    F.t += dt;
+    const wRole = this.teamOf('O') === F.w ? 'O' : 'D';
+    if (F.t < 7 && (F.fw -= dt) <= 0) {
+      F.fw = 0.55;
+      const x = rand(300, 1620);
+      this.fw.launch(x, rand(250, 730), x + rand(-200, 200), rand(250, 730), rand(380, 560), Math.random() < 0.5 ? this.teamRgb(F.w) : GOLD, 0);
+    }
+    this.hype[wRole] = 1;
+    let i = 0;
+    for (const p of this.players) {
+      if (p.state !== 'up') continue;
+      if (p.team === wRole) { // a pile of joy at midfield
+        const a = (i++ / 11) * TAU + F.t * 0.5, r = 70 + (i % 3) * 40;
+        steer(p, 960 + Math.cos(a) * r, CY + Math.sin(a) * r, 0.7, 30);
+        if (p.z === 0 && Math.sin(F.t * 8 + p.seed) > 0.9) p.vz = 240;
+        p.look = Math.atan2(CY - p.y, 960 - p.x);
+      } else steer(p, p.x, p.team === 'O' ? SIDE[0] - 10 : SIDE[1] + 10, 0.25, 0); // the losers walk off
+    }
+    // PLAY AGAIN buttons, one facing each side
+    if (F.t > 2.5) {
+      for (const k of [0, 1]) {
+        const st = this.btnState['again' + k] ||= { hov: 0, cool: 0, press: -9 };
+        const y = k ? CY - 300 : CY + 300, rot = k ? Math.PI : 0;
+        let hov = false, tap = false;
+        for (const h of this.hands.list) {
+          const q = this.local(h.px, h.py, 960, y, rot);
+          if (Math.abs(q.u) < 170 && Math.abs(q.v) < 50) { if (h.state === 'hover') hov = true; if (h.tapped) tap = true; }
+        }
+        st.hov += ((hov ? 1 : 0) - st.hov) * Math.min(1, dt * 10);
+        if (tap) { st.press = this.time; sfx.play('click'); this.newGame(); return; }
+      }
+    }
+    if (F.t > 90) this.newGame();
+  }
+
+  newGame() {
+    this.score = [0, 0];
+    this.clock = GAME_TIME;
+    this.overtime = false;
+    this.final = null;
+    this.poss = 0;
+    this.dir = 1;
+    this.losYd = START_YD; this.down = 1; this.fdYd = START_YD + 10;
+    this.custom = [null, null, null, null];
+    this.roleColours();
+    this.setupPlay(true);
+    this.calls.add('KICKOFF!', 960, CY, { px: 80, color: '#ffffff', glow: this.cO, gap: 150, life: 2, sub: `${this.teamWord(0)} vs ${this.teamWord(1)} · FIRST TO ${WIN_TDS} TDs` });
+  }
+
+  // Before the next snap: is the game over (or into overtime)?
+  checkGameOver() {
+    const [a, b] = this.score;
+    if (a >= WIN_TDS * 7 || b >= WIN_TDS * 7 || (this.clock <= 0 && a !== b)) { this.endGame(a > b ? 0 : 1); return true; }
+    if (this.clock <= 0 && !this.overtime) {
+      this.overtime = true;
+      this.calls.add('OVERTIME', 960, CY, { px: 90, color: '#ffffff', glow: GOLD, gap: 150, life: 2.6, sub: 'NEXT SCORE WINS' });
+    }
+    return false;
+  }
+
+  // Touchdown dances: each team has its own (the Broncos keep the classic spin).
+  dance(p, c) {
+    const st = c.style, t = c.t;
+    if (st === 0) {
+      if (p.z === 0 && Math.sin(t * 7) > 0.9) p.vz = 200;
+      p.spinA = t * 9;
+    } else if (st === 1) { // the leap: one big jump into the crowd's arms, then a slow strut
+      if (!c.leapt) { c.leapt = true; p.vz = 430; }
+      p.spinA = Math.sin(t * 3) * 0.3;
+    } else if (st === 2) { // the shuffle: side to side, little hops on the beat
+      p.spinA = Math.sin(t * 11) * 0.55;
+      if (p.z === 0 && Math.sin(t * 14) > 0.95) p.vz = 150;
+    } else { // the bow: lean, sway, and the whole team jumps together
+      p.spinA = Math.sin(t * 4) * 0.7;
+      if (p.z === 0 && Math.sin(t * 6) > 0.93) p.vz = 230;
+    }
+  }
+
+  // ------------------------------------------------------------------ the DOM team picker (laptop / browser)
+  buildDom() {
+    const d = document.createElement('div');
+    d.className = 'ui';
+    d.style.cssText = 'position:fixed;right:14px;top:14px;z-index:24;display:flex;gap:6px;font:14px system-ui,sans-serif';
+    d.innerHTML = `
+      <button data-a="teams">Teams</button><button data-a="mode"></button>
+      <div class="panel hidden" style="right:0;top:52px;width:min(440px,92vw);max-height:70vh;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;gap:6px"><button data-side="0">Home</button><button data-side="1">Away</button></div>
+        <div style="display:flex;gap:6px"><button data-lg="nfl">NFL</button><button data-lg="ncaa">College</button></div>
+        <input type="search" placeholder="Search NFL + college teams…" style="font:inherit;padding:8px 10px;border-radius:8px;border:1px solid #3a4a70;background:#0b1428;color:#fff">
+        <div class="list" style="overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:4px"></div>
+      </div>`;
+    const style = 'color:#e8f1ff;background:rgba(8,16,34,.85);border:1px solid rgba(150,200,255,.3);border-radius:9px;min-height:40px;padding:0 12px;cursor:pointer;font:inherit';
+    d.querySelectorAll('button').forEach((b) => (b.style.cssText = style));
+    document.body.appendChild(d);
+    this.dom = d;
+    this.pickSide = 0;
+    this.domLeague = 'nfl';
+    const panel = d.querySelector('.panel'), input = d.querySelector('input');
+    input.addEventListener('keydown', (e) => e.stopPropagation());
+    input.addEventListener('input', () => this.refreshDom());
+    d.addEventListener('pointerdown', (e) => e.stopPropagation());
+    d.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.a === 'teams') { panel.classList.toggle('hidden'); if (!panel.classList.contains('hidden')) input.focus(); }
+      if (b.dataset.a === 'mode') this.setMode(!this.h2h);
+      if (b.dataset.side) { this.pickSide = +b.dataset.side; this.domLeague = isNfl(this.team[this.pickSide]) ? 'nfl' : 'ncaa'; }
+      if (b.dataset.lg) this.domLeague = b.dataset.lg;
+      if (b.dataset.id) this.setTeam(this.pickSide, anyTeamById(b.dataset.id));
+      this.refreshDom();
+    });
+    this.refreshDom();
+  }
+
+  refreshDom() {
+    const d = this.dom;
+    if (!d) return;
+    d.querySelector('[data-a="mode"]').textContent = this.h2h ? '2 players' : 'vs CPU';
+    d.querySelectorAll('[data-side]').forEach((b) => {
+      const s = +b.dataset.side, t = this.team[s];
+      b.textContent = `${s ? 'Away' : 'Home'}: ${t ? t.name : '—'}`;
+      b.style.outline = s === this.pickSide ? '2px solid #ffd54a' : 'none';
+    });
+    d.querySelectorAll('[data-lg]').forEach((b) => (b.style.outline = b.dataset.lg === this.domLeague ? '2px solid #ffd54a' : 'none'));
+    const q = d.querySelector('input').value.trim().toLowerCase();
+    const pool = q ? [...nflTeams(), ...collegeTeams()] : this.domLeague === 'nfl' ? nflTeams() : popularTeams();
+    const list = pool.filter((t) => !q || (t.name + ' ' + t.abbr).toLowerCase().includes(q)).slice(0, 300);
+    d.querySelector('.list').innerHTML = list.map((t) =>
+      `<button data-id="${t.id}" style="display:flex;align-items:center;gap:8px;text-align:left;color:#e8f1ff;background:${this.team[this.pickSide] === t ? 'rgba(255,213,74,.25)' : 'rgba(255,255,255,.05)'};border:1px solid rgba(150,200,255,.15);border-radius:8px;padding:4px 6px;cursor:pointer;font:13px system-ui">
+        <span style="flex:none;width:34px;height:34px;${logoCss(t, 34)}"></span><span>${t.name}${isNfl(t) ? ' <small style="opacity:.6">NFL</small>' : ''}</span></button>`).join('');
+  }
+
+  // ------------------------------------------------------------------ render: team plates, play cards, head to head
+  renderPlates(ctx) {
+    if (!this.kits) return;
+    const t = this.time, picking = this.state !== 'live' && this.state !== 'final';
+    for (const i of [0, 1]) {
+      const pl = this.plates[i], c = this.plateCenter(i), team = this.team[i], col = this.kits[i].rgb;
+      if (picking && pl.open < 0.5) {
+        // closed: a quiet hint in the end zone, facing both sides
+        const ex = (EZ[i][0] + EZ[i][2]) / 2;
+        ctx.save();
+        ctx.globalAlpha = (0.4 + 0.25 * Math.sin(t * 2.5)) * (1 - pl.open * 2);
+        textAt(ctx, '‹ TEAM ›', ex, SIDE[1] - 44, 0, { px: 20, weight: 900, color: '#ffffff', halo: 0.7 });
+        textAt(ctx, '‹ TEAM ›', ex, SIDE[0] + 44, Math.PI, { px: 20, weight: 900, color: '#ffffff', halo: 0.7 });
+        ctx.restore();
+      }
+      if (pl.open < 0.02) continue;
+      const k = pl.open, sc = 0.8 + 0.2 * k;
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(pl.rot);
+      ctx.scale(sc, sc);
+      ctx.globalAlpha = k;
+      glassPanel(ctx, -185, -252, 370, 494, { r: 28, alpha: 0.9 });
+      ctx.fillStyle = `rgb(${col})`;
+      rr(ctx, -150, -252, 300, 8, 4); ctx.fill();
+      textAt(ctx, (i ? 'AWAY' : 'HOME') + (this.h2h ? (i ? ' · TOP SIDE' : ' · THIS SIDE') : i ? ' · DEFENSE' : ' · OFFENSE'), 0, -220, 0, { px: 20, weight: 800, color: 'rgba(255,255,255,0.75)', halo: 0 });
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = k * 0.45;
+      ctx.drawImage(glowSprite(col, 64), -140, -235, 280, 280);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = k;
+      drawLogo(ctx, team, 0, -95, 168 + Math.sin(t * 2) * 4);
+      const name = team ? team.name.toUpperCase() : '';
+      ctx.font = font(32, 900);
+      const px = Math.min(32, Math.floor(32 * 340 / Math.max(1, ctx.measureText(name).width)));
+      textAt(ctx, name, 0, 22, 0, { px, weight: 900, color: '#ffffff', halo: 0.6 });
+      textAt(ctx, isNfl(team) ? 'NFL' : 'COLLEGE', 0, 52, 0, { px: 17, weight: 800, color: `rgb(${col})`, halo: 0.5 });
+      for (const b of this.plateButtons(i)) {
+        const st = this.btnState[b.key] || { hov: 0, press: -9 };
+        if (b.round) {
+          const s2 = pressScale(this.time - st.press) * (1 + st.hov * 0.12);
+          ctx.save();
+          ctx.translate(b.u, b.v);
+          ctx.scale(s2, s2);
+          ctx.fillStyle = `rgba(${col},${0.25 + st.hov * 0.5})`;
+          ctx.strokeStyle = `rgba(${col},0.95)`;
+          ctx.lineWidth = 4;
+          ctx.beginPath(); ctx.arc(0, 0, 40, 0, TAU); ctx.fill(); ctx.stroke();
+          const d = b.key.endsWith('next') ? 1 : -1;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.moveTo(16 * d, 0); ctx.lineTo(-10 * d, -18); ctx.lineTo(-10 * d, 18); ctx.closePath(); ctx.fill();
+          ctx.restore();
+        } else chip(ctx, b.u - b.w / 2, b.v - b.h / 2, b.w, b.h, { label: b.label, icon: b.icon || '', state: b.on ? 'on' : 'idle', hover: st.hov, press: this.time - st.press, size: 20, weight: 800 });
+      }
+      ctx.restore();
+    }
+  }
+
+  renderCall(ctx) {
+    if (this.state !== 'call' || !this.pick) return;
+    const P = this.pick;
+    // dim the field a touch so the cards read
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(GOAL[0], SIDE[0], GOAL[1] - GOAL[0], SIDE[1] - SIDE[0]);
+    ctx.restore();
+    const left = Math.max(0, Math.ceil(CALL_TIME - P.t));
+    for (const role of ['O', 'D']) {
+      const ti = this.teamOf(role), cards = role === 'O' ? OFF_CARDS : DEF_CARDS, col = this.teamRgb(ti);
+      const c0 = this.cardPos(role, 1.5);
+      ctx.save();
+      ctx.translate(c0.x, c0.y);
+      ctx.rotate(c0.rot);
+      textAt(ctx, `${this.teamWord(ti)} ${role === 'O' ? 'OFFENSE' : 'DEFENSE'} · CALL A PLAY${P[role] < 0 && P.ready === 0 ? ' · ' + left : ''}`, 0, -CARD_H / 2 - 34, 0, { px: 26, weight: 900, color: `rgb(${col})`, halo: 0.8 });
+      ctx.restore();
+      if (P[role] >= 0 && this.time - P.flash[role] > 0.35) {
+        // picked: only READY shows, so the other side can't peek
+        const st = this.btnState[role + cards.length] || { hov: 0, press: -9 };
+        ctx.save();
+        ctx.translate(c0.x, c0.y);
+        ctx.rotate(c0.rot);
+        const s2 = (1 + st.hov * 0.06) * pressScale(this.time - st.press);
+        ctx.scale(s2, s2);
+        glassPanel(ctx, -170, -58, 340, 116, { r: 26, alpha: 0.9 });
+        ctx.fillStyle = `rgb(${col})`;
+        rr(ctx, -130, -58, 260, 7, 3); ctx.fill();
+        textAt(ctx, 'READY ✓', 0, -6, 0, { px: 46, weight: 900, color: '#ffffff', halo: 0.5 });
+        textAt(ctx, P.ready > 0 ? 'HERE WE GO' : 'TAP TO CHANGE · WAITING…', 0, 36, 0, { px: 16, weight: 800, color: 'rgba(255,255,255,0.7)', halo: 0 });
+        ctx.restore();
+      } else {
+        cards.forEach((card, k) => {
+          const c = this.cardPos(role, k), st = this.btnState[role + k] || { hov: 0, press: -9 };
+          const chosen = P[role] === k;
+          if (P[role] >= 0 && !chosen) return;
+          this.drawCard(ctx, role, card, c, st.hov + (chosen ? 0.6 : 0), this.time - st.press, col);
+        });
+      }
+    }
+  }
+
+  drawCard(ctx, role, card, c, hov, press, col) {
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.rotate(c.rot);
+    const s = (1 + hov * 0.14) * pressScale(press);
+    ctx.scale(s, s);
+    glassPanel(ctx, -CARD_W / 2, -CARD_H / 2, CARD_W, CARD_H, { r: 18, alpha: 0.9, glow: Math.min(1, hov) });
+    ctx.fillStyle = `rgba(${col},0.95)`;
+    rr(ctx, -CARD_W / 2 + 16, -CARD_H / 2, CARD_W - 32, 7, 3); ctx.fill();
+    this.drawDiagram(ctx, role, card, col);
+    textAt(ctx, card.name, 0, CARD_H / 2 - 22, 0, { px: 23, weight: 900, color: '#ffffff', halo: 0.5 });
+    ctx.restore();
+  }
+
+  // A chalkboard sketch of the call: offense going up the card.
+  drawDiagram(ctx, role, card, col) {
+    const LOS = 22, S = 0.07;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-84, LOS); ctx.lineTo(84, LOS); ctx.stroke();
+    const dot = (u, v, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(u, v, 5, 0, TAU); ctx.fill(); };
+    const arrow = (pts, c, w = 3) => {
+      ctx.strokeStyle = c; ctx.lineWidth = w;
+      ctx.beginPath(); pts.forEach(([u, v], i) => (i ? ctx.lineTo(u, v) : ctx.moveTo(u, v))); ctx.stroke();
+      const [u1, v1] = pts[pts.length - 1], [u0, v0] = pts[pts.length - 2], a = Math.atan2(v1 - v0, u1 - u0);
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.moveTo(u1 + Math.cos(a) * 7, v1 + Math.sin(a) * 7); ctx.lineTo(u1 + Math.cos(a + 2.3) * 7, v1 + Math.sin(a + 2.3) * 7); ctx.lineTo(u1 + Math.cos(a - 2.3) * 7, v1 + Math.sin(a - 2.3) * 7); ctx.fill();
+    };
+    const O = [[-74, LOS + 6, -1], [74, LOS + 6, 1], [40, LOS + 10, 1], [-16, LOS + 30, -1]]; // X, Z, slot, RB
+    const oc = `rgb(${this.teamRgb(this.teamOf('O'))})`;
+    if (role === 'O') {
+      for (const u of [-24, -12, 0, 12, 24]) dot(u, LOS + 6, 'rgba(255,255,255,0.55)');
+      dot(0, LOS + 20, '#ffffff');
+      if (card.run) {
+        for (const [u, v] of O.slice(0, 3)) { dot(u, v, oc); arrow([[u, v], [u, v - 14]], 'rgba(255,255,255,0.6)', 2); }
+        dot(-16, LOS + 30, oc);
+        arrow([[-16, LOS + 30], [-6, LOS + 6], [-10, LOS - 20], [-22, -52]], '#ffd54a', 4);
+      } else {
+        const names = CONCEPTS[card.concept];
+        O.forEach(([u, v, side], i) => {
+          dot(u, v, oc);
+          const r = ROUTES[names[1 + i]];
+          arrow(r.map(([f, l]) => [clamp(u + l * side * S, -88, 88), Math.max(-CARD_H / 2 + 14, v - f * S)]), '#ffffff', 2.5);
+        });
+      }
+    } else {
+      for (const [u, v] of O) dot(u, v, 'rgba(255,255,255,0.45)');
+      const D = card.dia, dc = `rgb(${col})`;
+      ctx.fillStyle = `rgba(${col},0.22)`;
+      ctx.strokeStyle = `rgba(${col},0.8)`;
+      ctx.lineWidth = 2;
+      for (const [u, v, rx] of D.deep) { ctx.beginPath(); ctx.ellipse(u, v, rx, 14, 0, 0, TAU); ctx.fill(); ctx.stroke(); }
+      for (const [u, v] of D.under) { ctx.beginPath(); ctx.ellipse(u, v, 17, 10, 0, 0, TAU); ctx.fill(); ctx.stroke(); }
+      if (D.man) {
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+        for (const [u, v] of O) { ctx.beginPath(); ctx.moveTo(u, v - 26); ctx.lineTo(u, v - 8); ctx.stroke(); }
+        ctx.setLineDash([]);
+        for (const [u, v] of O) dot(u, v - 28, dc);
+      }
+      for (const [u, v] of D.blitz) { dot(u, v, dc); arrow([[u, v], [u * 0.4, LOS + 14]], '#ff6a4a', 3); }
+      for (const u of [-27, -9, 9, 27]) dot(u, LOS - 8, dc);
+    }
+    ctx.restore();
+  }
+
+  // Madden-style ring under the defense player's man (and under a steerable ball carrier).
+  renderUser(ctx, t) {
+    if (!this.h2h) return;
+    const u = this.userD, st = this.state;
+    if (u && (st === 'presnap' || st === 'live' || st === 'call')) {
+      const col = this.cD, flash = Math.max(0, 1 - (this.time - (this.userFlash ?? -9)) * 2);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.6;
+      ctx.drawImage(glowSprite(col, 64), u.x - 60, u.y - 60, 120, 120);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = `rgba(${col},0.95)`;
+      ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.ellipse(u.x, u.y, 40 + flash * 40, 34 + flash * 34, 0, 0, TAU); ctx.stroke();
+      ctx.setLineDash([10, 9]);
+      ctx.lineDashOffset = -t * 40;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.beginPath(); ctx.ellipse(u.x, u.y, 50, 43, 0, 0, TAU); ctx.stroke();
+      ctx.restore();
+      const rot = this.poss === 0 ? Math.PI : 0, off = this.poss === 0 ? -62 : 62;
+      textAt(ctx, 'YOU', u.x, u.y + off, rot, { px: 20, weight: 900, color: `rgb(${col})`, halo: 0.85 });
+    }
+    const hd = this.hoverDef;
+    if (hd && hd.p !== u) {
+      const p = hd.p, rot = hd.h.rot;
+      ctx.save();
+      ctx.globalAlpha = hd.a;
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath(); ctx.arc(p.x, p.y, 40, 0, TAU); ctx.stroke();
+      ctx.setLineDash([]);
+      textAt(ctx, 'TAP TO CONTROL', p.x, p.y + (rot ? -66 : 66), rot, { px: 22, weight: 900, color: '#ffffff', halo: 0.85 });
+      ctx.restore();
+    }
+    const c = this.carrier;
+    if (st === 'live' && c && c !== this.qb && c.state === 'up') {
+      const col = c.team === 'O' ? this.cO : this.cD;
+      ctx.save();
+      ctx.strokeStyle = `rgba(${col},${this.steerRec ? 0.95 : 0.5})`;
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.ellipse(c.x, c.y, 38, 32, 0, 0, TAU); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // GAME! The winner's logo and the final score, for both sides of the table, and PLAY AGAIN.
+  renderFinal(ctx) {
+    const F = this.final;
+    if (!F) return;
+    const a = Math.min(1, F.t * 1.5), w = F.w, col = this.teamRgb(w);
+    ctx.save();
+    ctx.globalAlpha = a * 0.55;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(GOAL[0], SIDE[0], GOAL[1] - GOAL[0], SIDE[1] - SIDE[0]);
+    ctx.globalAlpha = a;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(glowSprite(col, 64), 960 - 260, CY - 260, 520, 520);
+    ctx.globalCompositeOperation = 'source-over';
+    drawLogo(ctx, this.team[w], 960, CY, 230 + Math.sin(F.t * 3) * 10);
+    bothSides(ctx, 'GAME!', 960, CY, 178, { px: 92, weight: 900, color: '#ffffff', glow: col, alpha: a });
+    bothSides(ctx, `${this.teamWord(w)} WIN  ${Math.max(...this.score)}–${Math.min(...this.score)}`, 960, CY, 128, { px: 34, weight: 900, color: `rgb(${col})`, alpha: a });
+    if (F.t > 2.5) {
+      for (const k of [0, 1]) {
+        const st = this.btnState['again' + k] || { hov: 0, press: -9 };
+        ctx.save();
+        ctx.translate(960, k ? CY - 300 : CY + 300);
+        if (k) ctx.rotate(Math.PI);
+        ctx.globalAlpha = Math.min(1, (F.t - 2.5) * 2);
+        chip(ctx, -160, -40, 320, 80, { label: 'PLAY AGAIN', icon: '↺', state: 'accent', hover: st.hov, press: this.time - st.press, size: 28, weight: 900 });
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  renderReplayOverlay(ctx) {
+    const R = this.replay;
+    if (!R) return;
+    const W = this.W, H = this.H, a = Math.min(1, R.t * 4, (R.dur - R.t) * 4);
+    ctx.save();
+    ctx.globalAlpha = a * 0.35;
+    ctx.fillStyle = '#0a1830';
+    ctx.fillRect(0, 0, W, 150);
+    ctx.fillRect(0, H - 150, W, 150);
+    ctx.globalAlpha = a;
+    const blink = Math.sin(this.time * 6) > 0 ? 1 : 0.3;
+    for (const [y, rot] of [[H - 190, 0], [190, Math.PI]]) {
+      ctx.save();
+      ctx.translate(W / 2, y);
+      ctx.rotate(rot);
+      ctx.fillStyle = `rgba(255,60,50,${blink})`;
+      ctx.beginPath(); ctx.arc(-120, 0, 11, 0, TAU); ctx.fill();
+      textAt(ctx, 'REPLAY', 20, 0, 0, { px: 46, weight: 900, color: '#ffffff', halo: 0.8 });
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   // ------------------------------------------------------------------ render
   render(ctx) {
     const W = this.W, H = this.H, t = this.time;
-    if (!this.spr.O && this.imgO.ready) this.spr.O = makeBodySprites(this.imgO);
-    if (!this.spr.D && this.imgD.ready) this.spr.D = makeBodySprites(this.imgD);
+    this.ensureArt();
     this.nye = isNye(this.app.config || {});
     const [z, , , , e, f] = this.view.matrix;
     let s = 1, fx = 0, fy = 0;
@@ -1620,6 +2623,7 @@ export default class MileHighScene {
     this.renderRoutes(ctx, t);
     this.renderHover(ctx, t);
     this.renderCups(ctx, t);
+    this.renderUser(ctx, t);
     // dust
     if (this.puffs.length) {
       ctx.save();
@@ -1631,11 +2635,14 @@ export default class MileHighScene {
       }
       ctx.restore();
     }
-    // players: bodies on the ground first, then by depth
-    const list = [...this.players].sort((p, q) => p.z - q.z || p.y - q.y);
+    // players: bodies on the ground first, then by depth (during a replay: the recorded play)
+    const liveBall = this.ball, rp = this.replay ? this.replayState() : null;
+    if (rp) this.ball = rp.ball;
+    const list = [...(rp ? rp.players : this.players)].sort((p, q) => p.z - q.z || p.y - q.y);
     for (const p of list) if (p.state === 'down') this.drawBody(ctx, p);
     for (const p of list) if (p.state !== 'down') this.drawBody(ctx, p);
     this.renderBall(ctx, this.ball);
+    this.ball = liveBall;
     if (this.cupPick) {
       const p = proj(this.cupPick.x, this.cupPick.y, 40);
       ctx.drawImage(this.ballSpr[0], p.x - 20, p.y - 12, 40, 25);
@@ -1655,11 +2662,14 @@ export default class MileHighScene {
       ctx.restore();
     }
     this.renderCrowd(ctx);
+    this.renderCall(ctx);
+    this.renderFinal(ctx);
+    this.renderPlates(ctx);
     for (const p of this.pings) {
       const k = p.t / 0.8;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.strokeStyle = `rgba(${NAVY},${1 - k})`;
+      ctx.strokeStyle = `rgba(${p.col || this.cD},${1 - k})`;
       ctx.lineWidth = 10 * (1 - k) + 2;
       ctx.beginPath();
       ctx.arc(p.x, p.y, 40 + k * 200, 0, TAU);
@@ -1679,42 +2689,53 @@ export default class MileHighScene {
       ctx.restore();
     }
     this.renderStrips(ctx);
-    this.calls.render(ctx);
+    if (!this.replay) this.calls.render(ctx);
+    this.renderReplayOverlay(ctx);
   }
 
   renderPaint(ctx) {
-    ctx.save();
-    ctx.globalAlpha = 0.5;
-    ctx.font = font(78, 900);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = 'rgba(10,20,50,0.7)';
-    ctx.lineWidth = 6;
-    for (const [x, rot, text] of [[(END[0] + GOAL[0]) / 2, -Math.PI / 2, 'MILE HIGH'], [(END[1] + GOAL[1]) / 2, Math.PI / 2, '5280']]) {
+    if (this.ezArt[0] && this.ezArt[1]) {
+      // the teams' painted end zones over the photo's orange / navy ones
       ctx.save();
-      ctx.translate(x, CY);
-      ctx.rotate(rot);
-      ctx.strokeText(text, 0, 0);
-      ctx.fillText(text, 0, 0);
+      for (const i of [0, 1]) { const [x0, y0, x1, y1] = EZ[i]; ctx.drawImage(this.ezArt[i], x0, y0, x1 - x0, y1 - y0); }
+      ctx.restore();
+    } else if (!this.kits) {
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      ctx.font = font(78, 900);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = 'rgba(10,20,50,0.7)';
+      ctx.lineWidth = 6;
+      for (const [x, rot, text] of [[(END[0] + GOAL[0]) / 2, -Math.PI / 2, 'MILE HIGH'], [(END[1] + GOAL[1]) / 2, Math.PI / 2, '5280']]) {
+        ctx.save();
+        ctx.translate(x, CY);
+        ctx.rotate(rot);
+        ctx.strokeText(text, 0, 0);
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
       ctx.restore();
     }
-    ctx.restore();
-    if (this.horse.ready) {
-      const g = this.horseGlow;
+    // the home logo painted at midfield, once for each side of the table
+    const art = this.midLogo || (!this.kits && this.horse.ready ? this.horse : null);
+    if (art) {
+      const g = this.horseGlow, glow = this.teamRgb(0);
       ctx.save();
       for (const flip of [0, 1]) {
         ctx.save();
         ctx.translate(960, flip ? CY - 120 : CY + 120);
         if (flip) ctx.rotate(Math.PI);
         const s = 210 * (1 + g * 0.15);
-        ctx.globalAlpha = 0.2 + g * 0.6;
         if (g > 0.05) {
+          ctx.globalAlpha = g * 0.6;
           ctx.globalCompositeOperation = 'lighter';
-          ctx.drawImage(glowSprite(ORANGE, 128), -s, -s, s * 2, s * 2);
+          ctx.drawImage(glowSprite(glow, 128), -s, -s, s * 2, s * 2);
           ctx.globalCompositeOperation = 'source-over';
         }
-        ctx.drawImage(this.horse, -s / 2, -s / 2, s, s);
+        ctx.globalAlpha = (this.midLogo ? 0.3 : 0.2) + g * 0.55;
+        ctx.drawImage(art, -s / 2, -s / 2, s, s);
         ctx.restore();
       }
       ctx.restore();
@@ -1740,7 +2761,7 @@ export default class MileHighScene {
   renderChains(ctx) {
     const c = this.chain;
     if (!c) return;
-    const cap = this.nye ? GOLD : ORANGE;
+    const cap = this.nye ? GOLD : this.cO;
     ctx.save();
     for (const [y, rot] of [[SIDE[1] - 12, 0], [SIDE[0] + 12, Math.PI]]) {
       ctx.strokeStyle = this.nye ? 'rgba(255,214,140,0.85)' : 'rgba(255,190,150,0.8)';
@@ -1804,7 +2825,7 @@ export default class MileHighScene {
       const pulse = 0.5 + 0.5 * Math.sin(t * 4);
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.strokeStyle = `rgba(${this.hoverQB > 0.1 ? GOLD : ORANGE},${0.45 + pulse * 0.4})`;
+      ctx.strokeStyle = `rgba(${this.hoverQB > 0.1 ? GOLD : this.cO},${0.45 + pulse * 0.4})`;
       ctx.lineWidth = 6;
       ctx.beginPath();
       ctx.arc(qb.x, qb.y, 70 + pulse * 10 - this.hoverQB * 8, 0, TAU);
@@ -1901,7 +2922,7 @@ export default class MileHighScene {
       ctx.lineCap = 'round';
       for (let i = 0; i < 12; i++) {
         const a0 = Math.atan2(aim.y - qb.y, aim.x - qb.x) - 1.1 + (i / 12) * 2.2;
-        const col = i < 5 ? '120,255,150' : i < 9 ? GOLD : ORANGE;
+        const col = i < 5 ? '120,255,150' : i < 9 ? GOLD : this.cO;
         ctx.strokeStyle = i < n ? `rgba(${col},0.95)` : 'rgba(255,255,255,0.18)';
         ctx.lineWidth = 8;
         ctx.beginPath();
@@ -1924,7 +2945,7 @@ export default class MileHighScene {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = threat ? 0.9 : 0.5;
-      ctx.drawImage(glowSprite(NAVY, 64), c.x - 120, c.y - 120, 240, 240);
+      ctx.drawImage(glowSprite(this.cD, 64), c.x - 120, c.y - 120, 240, 240);
       ctx.strokeStyle = threat ? 'rgba(150,200,255,0.95)' : 'rgba(110,160,255,0.6)';
       ctx.lineWidth = threat ? 7 : 5;
       ctx.setLineDash([12, 10]);
@@ -1967,6 +2988,7 @@ export default class MileHighScene {
       if (p.spinT > 0) rot += (1 - p.spinT / 0.42) * TAU;
       if (p.spinA) rot += p.spinA;
       if (p.throwAnim > 0) rot += p.throwAnim > 0.15 ? -0.4 : 0.3;
+      if (p.shimmy && this.state === 'call') { rot += Math.sin(this.time * 9) * 0.12; z += Math.abs(Math.sin(this.time * 4.5)) * 4; } // the audible
       img = spr && (mir ? spr.m : spr.n);
     } else if (p.state === 'fall') {
       rot = p.fallDir + Math.PI / 2 + p.roll;
@@ -1982,7 +3004,7 @@ export default class MileHighScene {
     const pp = proj(p.x, p.y, z);
     const S = size * pp.s;
     const b = this.ball;
-    const hot = b.mode === 'held' && b.holder === p && p !== this.qb ? (p.team === 'O' ? (this.nye ? GOLD : ORANGE) : '120,160,255')
+    const hot = b.mode === 'held' && b.holder === p && p !== this.qb ? (p.team === 'O' ? (this.nye ? GOLD : this.cO) : '120,160,255')
       : b.mode === 'air' && b.target >= 0 && this.recv[b.target] === p ? '255,200,150' : null;
     ctx.save();
     ctx.translate(pp.x, pp.y);
@@ -1998,6 +3020,19 @@ export default class MileHighScene {
     if (img) ctx.drawImage(img, -S / 2, -S / 2, S, S);
     else { ctx.fillStyle = p.team === 'O' ? '#fb4f14' : '#28509a'; ctx.beginPath(); ctx.arc(0, 0, S * 0.25, 0, TAU); ctx.fill(); }
     ctx.restore();
+    if (p.stiff > 0 && p.stiffAt) { // the stiff arm: a locked-out arm into the tackler's chest
+      const q = p.stiffAt, a = Math.atan2(q.y - p.y, q.x - p.x), L = S * 0.5 * Math.min(1, (0.45 - p.stiff) * 12 + 0.3);
+      const sx = pp.x + Math.cos(a + 1.2) * S * 0.14, sy = pp.y + Math.sin(a + 1.2) * S * 0.14;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 11;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(a) * L, sy + Math.sin(a) * L); ctx.stroke();
+      ctx.strokeStyle = `rgb(${p.team === 'O' ? this.cO : this.cD})`; ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(a) * L, sy + Math.sin(a) * L); ctx.stroke();
+      ctx.fillStyle = '#f2f2f2';
+      ctx.beginPath(); ctx.arc(sx + Math.cos(a) * L, sy + Math.sin(a) * L, 5, 0, TAU); ctx.fill();
+      ctx.restore();
+    }
   }
 
   renderBall(ctx, b) {
@@ -2125,7 +3160,7 @@ export default class MileHighScene {
         const r = w.t * 1100, dd = Math.abs(Math.abs(f.x - w.x) - r);
         if (dd < 140) lift = Math.max(lift, (1 - dd / 140) * (1 - w.t / 2));
       }
-      const hy = f.navy ? this.hype.D : this.hype.O;
+      const hy = this.hype[(f.away ? 1 : 0) === this.poss ? 'O' : 'D'];
       if (hy > 0.05) lift = Math.max(lift, hy * (0.5 + 0.5 * Math.sin(this.time * 9 + f.ph)));
       for (const h of hands) if ((h.y < this.H / 2) === (f.band === 0) && Math.abs(h.px - f.x) < 110) lift = Math.max(lift, 0.55 * Math.max(h.hover, h.press));
       const idle = Math.sin(this.time * 3 + f.ph) * 0.05;
@@ -2136,7 +3171,7 @@ export default class MileHighScene {
       if (lift > 0.25) {
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = lift * 0.6;
-        ctx.drawImage(glowSprite(f.navy ? NAVY : ORANGE, 64), p.x - 22, p.y - 22, 44, 44);
+        ctx.drawImage(glowSprite(this.teamRgb(f.away ? 1 : 0), 64), p.x - 22, p.y - 22, 44, 44);
         ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = 'source-over';
       }
@@ -2154,23 +3189,73 @@ export default class MileHighScene {
     ctx.restore();
   }
 
+  scoreLine() { return `${this.teamAbbr(0)} ${this.score[0]} · ${this.teamAbbr(1)} ${this.score[1]}`; }
+
+  // Score bug: both logos, abbreviations and points, a football by the team with the ball.
+  drawScoreBug(ctx, x, y, rot) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.fillStyle = 'rgba(4,8,18,0.55)';
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(-205, -27, 410, 54, 27) : ctx.rect(-205, -27, 410, 54);
+    ctx.fill();
+    for (const i of [0, 1]) {
+      const bx = i ? 100 : -100;
+      ctx.fillStyle = `rgb(${this.teamRgb(i)})`;
+      ctx.fillRect(bx - 96, -20, 5, 40);
+      drawLogo(ctx, this.team[i], bx - 60, 0, 44);
+      textAt(ctx, this.teamAbbr(i), bx - 30, 0, 0, { px: 24, weight: 900, color: '#ffffff', align: 'left', halo: 0.6 });
+      textAt(ctx, String(this.score[i]), bx + 66, 0, 0, { px: 30, weight: 900, color: `rgb(${this.teamRgb(i)})`, align: 'right', halo: 0.7 });
+      if (this.poss === i) {
+        ctx.save();
+        ctx.translate(bx + 85, 0);
+        ctx.drawImage(this.ballSpr[3], -9, -6, 18, 12);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
   // Sideline strips (screen space): hint, down & distance, and the score, facing each side.
   renderStrips(ctx) {
     const s = this.stats;
     const score = `TD ${s.td}   INT ${s.int}   ${s.comp}/${s.att}`;
     const togo = this.fdYd >= 100 ? 'GOAL' : String(Math.max(1, Math.round(this.fdYd - this.losYd)));
     const on = this.losYd <= 50 ? `OWN ${Math.round(this.losYd)}` : `OPP ${Math.round(100 - this.losYd)}`;
-    const dd = `${ordinal(this.down)} & ${togo}  ·  ${on}`;
-    const hints = ['TOUCH THE QB TO SNAP', 'HOVER OVER THE QB TO READ THE D', 'TRACE A ROUTE FROM A RECEIVER', 'CUPS ARE DEFENDERS', 'SLAP THE EDGE TO STOMP'];
+    let dd = `${ordinal(this.down)} & ${togo}  ·  ${on}`;
+    if (this.h2h) dd += `  ·  ${this.overtime ? 'OT' : clockText(this.clock)}`;
+    const hints = ['TOUCH THE QB TO SNAP', 'HOVER OVER THE QB TO READ THE D', 'TRACE A ROUTE FROM A RECEIVER', 'CUPS ARE DEFENDERS', 'SLAP THE EDGE TO STOMP', 'HOVER AN END ZONE TO PICK TEAMS'];
     let hint = hints[Math.floor(this.time / 4) % hints.length];
     if (this.state === 'live' && this.playType === 'pass' && this.qbHasBall()) hint = this.aimRec ? 'LIFT TO THROW' : 'HOVER TO AIM · TOUCH TO THROW';
     else if (this.state === 'live' || this.state === 'dead') hint = '';
     const gold = this.nye ? '#ffd88a' : '#ffd2bf';
-    for (const [y, rot, xs] of [[879, 0, [430, 1290, 1650]], [103, Math.PI, [1490, 630, 270]]]) {
-      if (hint) textAt(ctx, hint, xs[0], y, rot, { px: 28, weight: 900, color: '#ffd2bf', halo: 0.85 });
-      textAt(ctx, dd, xs[1], y, rot, { px: 28, weight: 900, color: gold, halo: 0.85 });
-      textAt(ctx, score, xs[2], y, rot, { px: 26, weight: 900, color: '#ffffff', halo: 0.85 });
+    [[879, 0, [430, 1290, 1650]], [103, Math.PI, [1490, 630, 270]]].forEach(([y, rot, xs], ti) => {
+      const h = this.h2h ? this.h2hHint(ti) : hint;
+      if (h) textAt(ctx, h, xs[0], y, rot, { px: this.h2h ? 24 : 28, weight: 900, color: this.h2h ? `rgb(${this.teamRgb(ti)})` : '#ffd2bf', halo: 0.85 });
+      textAt(ctx, dd, this.h2h ? xs[1] + (rot ? 110 : -110) : xs[1], y, rot, { px: this.h2h ? 26 : 28, weight: 900, color: gold, halo: 0.85 });
+      if (this.kits) this.drawScoreBug(ctx, xs[2], y, rot);
+      else textAt(ctx, score, xs[2], y, rot, { px: 26, weight: 900, color: '#ffffff', halo: 0.85 });
+    });
+  }
+
+  // What the player on this side (team ti) can do right now.
+  h2hHint(ti) {
+    const role = ti === this.poss ? 'O' : 'D', st = this.state, b = this.ball, c = this.carrier;
+    if (st === 'call') return this.pick[role] >= 0 ? 'CALL IN · WAITING FOR THE OTHER SIDE' : `YOU'RE ON ${role === 'O' ? 'OFFENSE' : 'DEFENSE'} · PICK A PLAY`;
+    if (st === 'final') return '';
+    if (st === 'presnap') return role === 'O' ? `TOUCH THE QB TO SNAP · ${Math.max(0, Math.ceil(this.playClock))}` : 'DRAG YOUR MAN · TAP A DEFENDER TO SWITCH';
+    if (st !== 'live') return '';
+    if (role === 'O') {
+      if (this.qbHasBall() && this.playType === 'pass') return this.aimRec ? 'LIFT TO THROW' : 'TOUCH & DRAG TO AIM · LIFT TO THROW';
+      if (c && c.team === 'O' && c !== this.qb) return 'DRAG TO RUN · FLICK = JUKE · CIRCLE = SPIN';
+      if (c && c.team === 'D') return 'TACKLE HIM!';
+      return '';
     }
+    if (b.mode === 'air') return 'TAP THE BALL TO JUMP FOR IT';
+    if (c && c.team === 'O' && c !== this.qb) return 'TAP THE RUNNER TO DIVE AT HIM';
+    if (c && c.team === 'D') return 'PICKED! DRAG TO RUN IT BACK';
+    return 'DRAG YOUR MAN · TAP A DEFENDER TO SWITCH';
   }
 }
 
@@ -2178,8 +3263,10 @@ export default class MileHighScene {
 
 function xOfYd(yd, d) { return d > 0 ? GOAL[0] + yd * YD : GOAL[1] - yd * YD; }
 function ydOfX(x, d) { return d > 0 ? (x - GOAL[0]) / YD : (GOAL[1] - x) / YD; }
+function clockText(t) { const s = Math.max(0, Math.ceil(t)); return `${(s / 60) | 0}:${String(s % 60).padStart(2, '0')}`; }
 function ordinal(n) { return ['1ST', '2ND', '3RD', '4TH'][clamp(n, 1, 4) - 1]; }
 function downText(down, togo) { return `${ordinal(down)} & ${Math.max(1, Math.round(togo))}`; }
+function hashStr(s) { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; }
 function gauss() { return (Math.random() + Math.random() + Math.random() - 1.5) * 1.15; }
 
 function mkPlayer(x, y, team, role, face, extra) {
@@ -2189,7 +3276,7 @@ function mkPlayer(x, y, team, role, face, extra) {
     sp: s.sp * rand(0.95, 1.05), ac: s.ac, size: s.size, m: s.m, phase: Math.random() * TAU,
     z: 0, vz: 0, state: 'up', st: 0, roll: 0, rollRate: 0, fallDir: face, lean: 0, speed: 0, look: null,
     engaged: null, stumble: 0, blockT: 0, blockOn: null, tackleCd: 0, jukeCd: 0, juke: 0, spinT: 0, spinA: 0,
-    throwAnim: 0, cut: 0, dive: 0, react: 0.2, seed: Math.random() * 10, job: null, ...extra,
+    throwAnim: 0, cut: 0, dive: 0, react: 0.2, seed: Math.random() * 10, job: null, swat: 0, stiff: 0, stiffAt: null, diveAt: null, shimmy: 0, ...extra,
   };
 }
 
@@ -2216,6 +3303,9 @@ function integrate(p, dt) {
   p.throwAnim = Math.max(0, p.throwAnim - dt);
   p.cut = Math.max(0, p.cut - dt);
   p.dive = Math.max(0, p.dive - dt);
+  p.swat = Math.max(0, p.swat - dt);
+  p.stiff = Math.max(0, p.stiff - dt);
+  if (p.swat <= 0 && p.role !== 'DL') p.handsUp = false;
   if (p.state === 'up') {
     const slow = (p.stumble > 0 ? 0.5 : 1) * (p.blockT > 0 ? 0.35 : 1);
     let dvx = p.wvx * slow - p.vx, dvy = p.wvy * slow - p.vy;
@@ -2234,7 +3324,7 @@ function integrate(p, dt) {
     p.roll += p.rollRate * dt;
     p.rollRate *= Math.exp(-3 * dt);
     p.lean *= 0.9;
-    if (p.st > 0.55 && p.z === 0) { p.state = 'down'; p.st = 0; p.downFor = rand(0.8, 1.6); }
+    if (p.st > 0.55 && p.z === 0) { p.state = 'down'; p.st = 0; p.downFor = rand(0.8, 1.6); p.diveAt = null; }
   } else if (p.state === 'down') {
     const f = Math.exp(-7 * dt);
     p.vx *= f; p.vy *= f;
@@ -2382,7 +3472,7 @@ function drawArc(ctx, scene, x0, y0, tx, ty, k, a, solid, t) {
     ctx.fill();
   }
   ctx.globalAlpha = a;
-  ctx.strokeStyle = `rgba(${solid ? ORANGE : col},0.95)`;
+  ctx.strokeStyle = `rgba(${solid ? scene.cO : col},0.95)`;
   ctx.lineWidth = solid ? 6 : 4;
   ctx.beginPath();
   ctx.arc(tx, ty, solid ? 44 : 36, 0, TAU);

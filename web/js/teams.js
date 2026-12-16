@@ -1,10 +1,31 @@
-// NCAA Division I teams (names, colours, logos) from web/data/teams.json + web/assets/team-logos.webp.
-// Refresh with: python3 tools/fetch-teams.py
+// College teams (names, colours, logos) from web/data/teams.json + web/assets/team-logos.webp,
+// and the 32 NFL teams from web/data/nfl.json + web/assets/nfl-logos.webp (team.league === 'nfl';
+// college teams have no league field). drawLogo / logoCss work for both.
+// Refresh with: python3 tools/fetch-teams.py  ·  python3 tools/fetch-nfl.py
 
 let data = null;
 let loading = null;
 const sheet = new Image();
 sheet.src = new URL('../assets/team-logos.webp', import.meta.url).href;
+let nfl = null;
+let nflLoading = null;
+const nflSheet = new Image();
+nflSheet.src = new URL('../assets/nfl-logos.webp', import.meta.url).href;
+
+export function loadNfl() {
+  if (!nflLoading) {
+    nflLoading = fetch(new URL('../data/nfl.json', import.meta.url))
+      .then((r) => r.json())
+      .then((d) => { nfl = d; return d.teams; })
+      .catch(() => { nfl = { cell: 192, cols: 8, teams: [] }; return []; });
+  }
+  return nflLoading;
+}
+
+export const nflTeams = () => (nfl ? nfl.teams : []); // A-Z by name
+// Any team (college or NFL) by id.
+export const anyTeamById = (id) => (id && nflTeams().find((t) => t.id === id)) || teamById(id);
+export const isNfl = (team) => !!team && team.league === 'nfl';
 
 export function loadTeams() {
   if (!loading) {
@@ -41,20 +62,25 @@ export function popularTeams() {
 
 // Draw a team logo centred at (x, y) with size s (px). Returns false if not available yet.
 export function drawLogo(ctx, team, x, y, s) {
-  if (!team || team.logo < 0 || !data || !sheet.complete || !sheet.naturalWidth) return false;
-  const c = data.cell;
-  const sx = (team.logo % data.cols) * c, sy = Math.floor(team.logo / data.cols) * c;
-  ctx.drawImage(sheet, sx, sy, c, c, x - s / 2, y - s / 2, s, s);
+  const pro = isNfl(team), d = pro ? nfl : data, img = pro ? nflSheet : sheet;
+  if (!team || team.logo < 0 || !d || !img.complete || !img.naturalWidth) return false;
+  const c = d.cell;
+  const sx = (team.logo % d.cols) * c, sy = Math.floor(team.logo / d.cols) * c;
+  ctx.drawImage(img, sx, sy, c, c, x - s / 2, y - s / 2, s, s);
   return true;
 }
 
+// true once the logo sheet for this team has loaded (so cached art can be rebuilt with the logo in it)
+export const logoReady = (team) => { const img = isNfl(team) ? nflSheet : sheet; return !!team && team.logo >= 0 && !!(isNfl(team) ? nfl : data) && img.complete && img.naturalWidth > 0; };
+
 // CSS for a logo as a background (used by the DOM team picker).
 export function logoCss(team, size) {
-  if (!team || team.logo < 0 || !data) return '';
-  const scale = size / data.cell;
-  const x = (team.logo % data.cols) * data.cell * scale, y = Math.floor(team.logo / data.cols) * data.cell * scale;
-  const rows = Math.ceil(data.teams.length / data.cols);
-  return `background:url(${sheet.src}) -${x}px -${y}px / ${data.cols * data.cell * scale}px ${rows * data.cell * scale}px no-repeat`;
+  const d = isNfl(team) ? nfl : data, img = isNfl(team) ? nflSheet : sheet;
+  if (!team || team.logo < 0 || !d) return '';
+  const scale = size / d.cell;
+  const x = (team.logo % d.cols) * d.cell * scale, y = Math.floor(team.logo / d.cols) * d.cell * scale;
+  const rows = Math.ceil(d.teams.length / d.cols);
+  return `background:url(${img.src}) -${x}px -${y}px / ${d.cols * d.cell * scale}px ${rows * d.cell * scale}px no-repeat`;
 }
 
 // Make sure a colour is bright enough to read on a dark projected background.
