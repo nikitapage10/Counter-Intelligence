@@ -12,7 +12,8 @@
 import { Sparkles, glowSprite, clamp, rand } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { Confetti, shade } from './games-common.js';
-import { ROT, face, label, panel, Btn, drawBtn, toCanvas, beatBump } from './arcade-common.js';
+import { ROT, face, label, panel, Btn, drawBtn, toCanvas, beatBump, hoverHalo, aimLine } from './arcade-common.js';
+import { Hands } from './hands.js';
 
 const TEAM = [
   { name: 'RED', rgb: '255,74,96', hex: '#ff4a60' },
@@ -42,6 +43,9 @@ export default class CurlingScene {
     this.confetti = new Confetti();
     this.time = 0;
     this.perTeam = 3;
+    this.hands = new Hands();
+    this.streaks = []; // polish marks left by sweeping brooms
+    this.broomArt = [0, 1].map((k) => makeBroom(TEAM[k]));
     this.btn = {
       minus: [new Btn(0, 0, 52, { cooldown: 0.3 }), new Btn(0, 0, 52, { cooldown: 0.3 })],
       plus: [new Btn(0, 0, 52, { cooldown: 0.3 }), new Btn(0, 0, 52, { cooldown: 0.3 })],
@@ -69,6 +73,7 @@ export default class CurlingScene {
     this.msg = null;
     this.announceAt = 0;
     this.tally = null;
+    this.skipBroom = null; // the skip's broom planted in the house: the target the thrower aims at
     this.app.backdrop.tweak({ tint: [1, 1, 1] });
   }
 
@@ -107,6 +112,7 @@ export default class CurlingScene {
     this.tally = null;
     this.arrivals.clear();
     this.ignored.clear();
+    this.skipBroom = null;
     const busy = this.app.cups.cups.some((c) => !this.inHack(c.x * this.W));
     this.go(busy ? 'clear' : 'throw');
     if (!busy) this.announceThrow();
@@ -250,7 +256,9 @@ export default class CurlingScene {
     const m = this.app.music;
     if (m && m.drop) for (let i = 0; i < RINGS.length; i++) this.fx.ring(this.hx, this.hy, { color: RING_RGB[i], radius: RINGS[i] + 120, life: 0.6 + i * 0.15, width: 10 });
 
+    this.hands.update(dt, field, W, H);
     this.track(dt);
+    this.updateBrooms(dt);
     this.layoutButtons();
     const b = this.btn, up = (x) => x.update(dt, field, W, H);
     const click = (x) => sfx.play('click', { x: x.x / W });
@@ -334,6 +342,140 @@ export default class CurlingScene {
       sfx.play('click', { x: s.x / this.W });
       this.fx.ring(s.x, s.y, { color: TEAM[s.team].rgb, radius: 120, life: 0.5, width: 8 });
       this.rescore();
+    }
+  }
+
+  // Hover preview for the colour fix: the stone whose ring a hovering hand is over (or null).
+  fixTarget(h) {
+    const r = this.cupR;
+    let best = null, bd = r * 2.3;
+    for (const s of this.stones) {
+      if (s.bad || s.ghost) continue;
+      const d = Math.hypot(s.x - h.x, s.y - h.y);
+      if (d < bd) { bd = d; best = s; }
+    }
+    return best && bd > r * 1.1 ? best : null;
+  }
+
+  // ------------------------------------------------------------------ brooms (two-state hands)
+  // While stones are thrown every hand over the ice is a curling broom:
+  //   over the house  - hover: the skip's broom hovers as a target, the delivery line bends to it;
+  //                     touch: plant it there (the thrower aims at it for the rest of the end)
+  //   along the sheet - hover: a broom held just above the ice; touch: SWEEP (head scrubs, polish streaks)
+  //   in the hack     - hover: the delivery line from the hand to the target
+  zoneOf(h) {
+    if (Math.hypot(h.x - this.hx, h.y - this.hy) < RINGS[0] + 70) return 'house';
+    if (this.inHack(h.x)) return 'hack';
+    return 'sheet';
+  }
+
+  updateBrooms(dt) {
+    for (let i = this.streaks.length - 1; i >= 0; i--) if ((this.streaks[i].life -= dt) <= 0) this.streaks.splice(i, 1);
+    if (this.skipBroom) this.skipBroom.t += dt;
+    if (this.state !== 'throw') return;
+    for (const h of this.hands.list) {
+      h.zone = this.zoneOf(h);
+      if (h.zone === 'house' && h.tapped) {
+        const onCup = this.app.cups.cups.some((c) => Math.hypot(c.x * this.W - h.x, c.y * this.H - h.y) < this.cupR * 1.8);
+        if (!onCup) {
+          this.skipBroom = { x: h.x, y: h.y, t: 0, rot: h.edgeRot };
+          sfx.play('tick', { x: h.x / this.W, pitch: 0.8 });
+          this.fx.ring(h.x, h.y, { color: TEAM[this.turnTeam()].rgb, radius: 90, life: 0.5, width: 6 });
+        }
+      }
+      if (h.zone === 'sheet' && h.state === 'touch') {
+        h.ph = (h.ph || 0) + dt * 17;
+        const off = Math.sin(h.ph) * 42;
+        const ax = Math.cos(h.edgeRot), ay = Math.sin(h.edgeRot); // the head scrubs across, left-right for its sweeper
+        h.headX = h.x + ax * off; h.headY = h.y + ay * off;
+        h.streakT = (h.streakT || 0) - dt;
+        if (h.streakT <= 0) {
+          h.streakT = 0.045;
+          this.streaks.push({ x: h.headX, y: h.headY, a: h.edgeRot, life: 1.6, w: 70 + Math.random() * 30 });
+          if (this.streaks.length > 160) this.streaks.shift();
+        }
+        h.sndT = (h.sndT || 0) - dt;
+        if (h.sndT <= 0) { h.sndT = 0.3; sfx.play('whoosh', { x: h.x / this.W, vol: 0.18, pitch: 2.2 }); }
+      } else { h.headX = h.x; h.headY = h.y; }
+    }
+  }
+
+  // Where the thrower aims: the planted broom, else a broom hovering over the house, else the button.
+  aimTarget() {
+    if (this.skipBroom) return this.skipBroom;
+    for (const h of this.hands.list) if (h.zone === 'house' && h.state === 'hover' && h.hover > 0.3) return h;
+    return { x: this.hx, y: this.hy };
+  }
+
+  drawBrooms(ctx) {
+    const t = this.time, team = this.turnTeam(Math.min(this.thrown, this.total - 1));
+    const art = this.broomArt[team], rgb = TEAM[team].rgb;
+    if (this.streaks.length) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgb(200,230,255)';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 7;
+      for (const st of this.streaks) {
+        ctx.globalAlpha = 0.22 * Math.min(1, st.life / 1.6);
+        const ax = Math.cos(st.a) * st.w * 0.5, ay = Math.sin(st.a) * st.w * 0.5;
+        ctx.beginPath(); ctx.moveTo(st.x - ax, st.y - ay); ctx.lineTo(st.x + ax, st.y + ay); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (this.state !== 'throw') return;
+    const tgt = this.aimTarget();
+    if (this.skipBroom) {
+      const b = this.skipBroom, pop = clamp(b.t * 5, 0, 1);
+      hoverHalo(ctx, b.x, b.y, 46, 0.8, { rgb, t });
+      drawSprite(ctx, art, b.x, b.y, b.rot, 0.75 + 0.15 * pop, 1);
+    }
+    for (const h of [...this.hands.list, ...this.hands.fading]) {
+      const k = Math.max(h.hover, h.press);
+      if (k < 0.03 || !h.zone) continue;
+      if (h.zone === 'hack') {
+        // delivery line: hand -> target, curling on the way like a real stone
+        const curl = (h.y < this.H / 2 ? 1 : -1) * 70;
+        const mx = (h.x + tgt.x) / 2, my = (h.y + tgt.y) / 2 + curl;
+        ctx.save();
+        ctx.globalAlpha = 0.85 * h.hover;
+        ctx.strokeStyle = `rgba(${rgb},0.9)`;
+        ctx.lineWidth = 6;
+        ctx.setLineDash([16, 14]);
+        ctx.lineDashOffset = -t * 90;
+        ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.quadraticCurveTo(mx, my, tgt.x, tgt.y); ctx.stroke();
+        ctx.restore();
+        const q = 0.86, ax = (1 - q) ** 2 * h.x + 2 * (1 - q) * q * mx + q * q * tgt.x, ay = (1 - q) ** 2 * h.y + 2 * (1 - q) * q * my + q * q * tgt.y;
+        aimLine(ctx, ax, ay, tgt.x, tgt.y, h.hover, { rgb, t, width: 0.1, head: 34 });
+        hoverHalo(ctx, tgt.x, tgt.y, this.cupR * 1.2, h.hover, { rgb, t });
+      } else if (h.zone === 'house') {
+        if (this.skipBroom && Math.hypot(h.x - this.skipBroom.x, h.y - this.skipBroom.y) < 40) continue;
+        ctx.save();
+        ctx.globalAlpha = 0.55 * h.hover;
+        drawSprite(ctx, art, h.x, h.y, h.edgeRot, 0.75, 1);
+        ctx.restore();
+        hoverHalo(ctx, h.x, h.y, 46, h.hover, { rgb, t });
+      } else {
+        // sweeper's broom: held just above the ice (lifted, with a shadow) / scrubbing when down
+        const lift = h.hover * (1 - h.press);
+        const hx = h.headX ?? h.x, hy = h.headY ?? h.y;
+        ctx.save();
+        if (lift > 0.02) {
+          ctx.globalAlpha = 0.35 * lift;
+          ctx.fillStyle = '#000';
+          ctx.beginPath(); ctx.ellipse(hx + 18, hy + 22, 56, 26, h.edgeRot, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.globalAlpha = k;
+        drawSprite(ctx, art, hx, hy, h.edgeRot + Math.sin(h.ph || 0) * 0.12 * h.press, 0.95 + 0.12 * lift, 1);
+        ctx.restore();
+        if (h.press > 0.1) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 0.5 * h.press;
+          ctx.drawImage(glowSprite('190,230,255', 96), hx - 85, hy - 85, 170, 170);
+          ctx.restore();
+        }
+      }
     }
   }
 
@@ -451,6 +593,8 @@ export default class CurlingScene {
       this.drawHouse(ctx, this.hx, this.hy, 1, 1);
       this.drawLive(ctx);
       this.drawStones(ctx);
+      this.drawBrooms(ctx);
+      if (this.state === 'endover' && this.stateT > 1.5) this.drawFixPreview(ctx);
       this.drawDelivery(ctx);
       this.drawHouseEnd(ctx);
     }
@@ -649,13 +793,34 @@ export default class CurlingScene {
         ctx.lineWidth = 4;
         ctx.setLineDash([18, 16]);
         ctx.lineDashOffset = -t * 60;
-        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(this.hx, this.hy); ctx.stroke();
+        const tg = this.aimTarget();
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tg.x, tg.y); ctx.stroke();
         ctx.setLineDash([]);
         ctx.lineWidth = 6;
         ctx.strokeStyle = `rgb(${rgb})`;
         ctx.beginPath(); ctx.arc(x, y, r * (1.4 + 0.1 * Math.sin(t * 6)), 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
       }
+    }
+  }
+
+  // After an end: a hand hovering over a stone's ring previews the colour swap a tap would make.
+  drawFixPreview(ctx) {
+    const t = this.time;
+    for (const h of this.hands.list) {
+      if (h.hover < 0.05) continue;
+      const st = this.fixTarget(h);
+      if (!st) continue;
+      const rgb = TEAM[1 - st.team].rgb, rr = this.cupR * 1.75;
+      ctx.save();
+      ctx.globalAlpha = h.hover;
+      ctx.strokeStyle = `rgb(${rgb})`;
+      ctx.lineWidth = 8;
+      ctx.setLineDash([14, 12]);
+      ctx.lineDashOffset = -t * 50;
+      ctx.beginPath(); ctx.arc(st.x, st.y, rr, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      face(ctx, st.x, st.y - rr - 30, h.edgeRot, (c) => label(c, `tap: ${TEAM[1 - st.team].name}`, 0, 0, { size: 26, color: TEAM[1 - st.team].hex, alpha: h.hover }));
     }
   }
 
@@ -799,4 +964,40 @@ export default class CurlingScene {
       });
     }
   }
+}
+
+// Curling broom seen from above, head at the origin, handle running +y toward the holder.
+function makeBroom(team) {
+  const c = document.createElement('canvas');
+  c.width = 120; c.height = 260;
+  const g = c.getContext('2d');
+  const cx = 60, hy = 40;
+  const hg = g.createLinearGradient(cx - 7, 0, cx + 7, 0);
+  hg.addColorStop(0, '#1b1f27'); hg.addColorStop(0.45, '#8892a4'); hg.addColorStop(1, '#1b1f27');
+  g.fillStyle = hg;
+  g.beginPath(); g.roundRect(cx - 7, hy + 10, 14, 205, 7); g.fill();
+  g.fillStyle = team.hex;
+  g.beginPath(); g.roundRect(cx - 9, hy + 150, 18, 60, 8); g.fill(); // grip
+  g.fillStyle = '#20242c';
+  g.beginPath(); g.roundRect(cx - 52, hy - 22, 104, 44, 14); g.fill();
+  const pg = g.createLinearGradient(0, hy - 18, 0, hy + 18);
+  pg.addColorStop(0, team.hex); pg.addColorStop(1, `rgba(${team.rgb.split(',').map((v) => Math.round(v * 0.55)).join(',')},1)`);
+  g.fillStyle = pg;
+  g.beginPath(); g.roundRect(cx - 47, hy - 17, 94, 34, 11); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,0.55)';
+  g.lineWidth = 3;
+  g.beginPath(); g.moveTo(cx - 38, hy - 9); g.lineTo(cx + 38, hy - 9); g.stroke();
+  g.fillStyle = '#c9d2e0';
+  g.beginPath(); g.arc(cx, hy + 4, 8, 0, Math.PI * 2); g.fill();
+  return { img: c, ox: cx, oy: hy };
+}
+
+function drawSprite(ctx, art, x, y, rot, scale, alpha) {
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.scale(scale, scale);
+  ctx.drawImage(art.img, -art.ox, -art.oy);
+  ctx.restore();
 }

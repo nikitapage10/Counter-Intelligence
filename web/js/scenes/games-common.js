@@ -3,7 +3,9 @@
 // Two-team games split the island into a LEFT half and a RIGHT half (teams stand around their end).
 
 import { glowSprite, textBothSides, clamp, rand } from '../fx.js';
+import { hoverHalo, easeHover } from './arcade-common.js';
 export { shade } from './cards-common.js'; // soft dark halo for UI on photo backdrops
+export { hoverHalo, hoverFrame, aimLine, hoverReticle, easeHover } from './arcade-common.js'; // two-state (hover / touch) feedback
 
 export const FONT = 'system-ui, "Segoe UI", Arial, sans-serif';
 export const TEAMS = [
@@ -33,6 +35,7 @@ export class TouchButton {
     this.since = 99; // time since last press
     this.free = 99; // time since nothing touched it
     this.hot = 0; // 0..1 smoothed "a hand is near / on it"
+    this.hov = 0; // 0..1 hovering above it without touching (pre-glow)
     this.flash = 0; // 1 right after a press, decays
     this.enabled = true;
   }
@@ -45,6 +48,7 @@ export class TouchButton {
     const touched = field.touches.some(inside);
     const near = touched || field.hovers.some(inside);
     this.hot += ((near ? 1 : 0) - this.hot) * Math.min(1, dt * 10);
+    this.hov = easeHover(this.hov, near && !touched && this.enabled, dt);
     let pressed = false;
     if (touched) {
       if (this.enabled && this.free >= this.rearm && this.since >= this.cooldown) {
@@ -61,7 +65,9 @@ export class TouchButton {
 // Glowing round button with its label readable from both long sides.
 export function drawButton(ctx, b, label, { rgb = '255,255,255', t = 0, size = 0.3, sub = null, alpha = 1, icon = false } = {}) {
   const pulse = 0.5 + 0.5 * Math.sin(t * 3);
-  const r = b.r * (1 + b.flash * 0.08 + b.hot * 0.04);
+  const hov = b.hov || 0;
+  const r = b.r * (1 + b.flash * 0.08 + b.hot * 0.04 + hov * 0.05);
+  if (hov > 0.02) hoverHalo(ctx, b.x, b.y, r, hov * alpha, { rgb, t });
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.globalCompositeOperation = 'lighter';

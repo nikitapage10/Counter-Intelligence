@@ -5,6 +5,9 @@
 // side of the table. Tap the card for the next one. Categories adds a 10-second countdown ring
 // (tap the card to pass to the next player and restart it); when it runs out, whoever is stuck drinks.
 // Each mode's deck never repeats a prompt until it has been used up.
+// Two states: a hand HOVERING over the deck makes the top card slide out toward it and lift (a
+// peek); TOUCHING draws, and the card flies out from that hand. Hovering over a dealt card lifts
+// its corner with "tap for next" / "tap to pass"; hovering a tab pre-lights it. Only touch acts.
 // Hybrid look: photo-real walnut floor with gold ribbon and tree skirt under a warm veil; cards and tabs float on dark halos.
 // New Year's Eve mode (config.theme !== 'christmas'): New Year's prompts and a champagne-bubbles backdrop (swapped in reset()).
 
@@ -12,8 +15,9 @@ import { sfx } from '../sfx.js';
 import { Sparkles, glowSprite, clamp, rand, loadImage } from '../fx.js';
 import {
   PressTarget, Deck, rectHit, circleHit, fitText, drawLines, bothSides, roundRect, snowflakePath,
-  shade, Motes, easeOutBack, easeInCubic, ICE, GOLD,
+  shade, Motes, easeOutBack, easeInCubic, ICE, GOLD, hoverFrame,
 } from './party-common.js';
+import { Hands } from './hands.js';
 
 const NEVER = [
   'sent a text to the wrong person', 'pretended to know the words to a song', 're-gifted a present',
@@ -163,6 +167,8 @@ export default class PartyCardsScene {
     this.cardBtn = new PressTarget(rectHit(this.cardX, this.cardY, CARD_W, CARD_H));
     this.mode = 0;
     this.time = 0;
+    this.hands = new Hands();
+    this.peek = { k: 0, x: this.cx, y: this.cy };
     this.reset();
   }
 
@@ -203,11 +209,11 @@ export default class PartyCardsScene {
     this.card = null;
   }
 
-  drawCard() {
+  drawCard(from = null) {
     this.discard();
     const m = MODES[this.mode];
     const prompt = this.decks[this.mode].draw();
-    this.card = { mode: this.mode, prompt, face: this.renderFace(m, m.fmt(prompt)), t: 0, timer: CAT_TIME, timeUp: false, from: Math.random() < 0.5 ? -1 : 1 };
+    this.card = { mode: this.mode, prompt, face: this.renderFace(m, m.fmt(prompt)), t: 0, timer: CAT_TIME, timeUp: false, from: Math.random() < 0.5 ? -1 : 1, src: from };
     this.busy = 0.75;
     this.splash(this.cx, this.cy, 0.8, 2);
     sfx.play('whoosh', { x: this.card.from < 0 ? 0.3 : 0.7, vol: 0.35 });
@@ -237,13 +243,20 @@ export default class PartyCardsScene {
     this.busy = Math.max(0, this.busy - dt);
     this.tabBusy = Math.max(0, this.tabBusy - dt);
     const W = this.W, H = this.H;
+    this.hands.update(dt, field, W, H);
+    // hover peek target: the nearest hovering hand over the deck / the card
+    const ph = this.hands.list.find((h) => h.state === 'hover' && (this.card ? this.cardBtn.hit(h.x, h.y) : Math.hypot(h.x - this.cx, h.y - this.cy) < 300));
+    const pk = this.peek;
+    pk.k += ((ph && this.busy <= 0 ? 1 : 0) - pk.k) * Math.min(1, dt * 8);
+    if (ph) { pk.x = ph.x; pk.y = ph.y; pk.rot = ph.edgeRot; }
 
     this.tabs.forEach((t, i) => { t.press.enabled = this.tabBusy <= 0; if (t.press.update(dt, field, W, H)) this.setMode(i); });
 
     this.drawBtn.enabled = this.busy <= 0 && !this.card;
     this.cardBtn.enabled = this.busy <= 0 && !!this.card;
     if (this.drawBtn.update(dt, field, W, H)) {
-      this.drawCard();
+      const at = this.drawBtn.where;
+      this.drawCard(at ? { x: at.x, y: at.y } : null);
       this.fx.burst(this.cx, this.cy, { count: 50, color: MODES[this.mode].color, speed: 380, size: 22 });
       this.fx.ring(this.cx, this.cy, { color: MODES[this.mode].color, radius: 340 });
     }
@@ -258,7 +271,8 @@ export default class PartyCardsScene {
         this.fx.ring(this.cx, this.cy, { color: MODES[3].color, radius: 200, life: 0.6, width: 8 });
         this.busy = 0.5;
       } else {
-        this.drawCard();
+        const at = this.cardBtn.where;
+        this.drawCard(at ? { x: at.x, y: at.y } : null);
       }
     }
 
@@ -441,15 +455,51 @@ export default class PartyCardsScene {
     if (c) {
       const k = clamp(c.t / 0.7, 0, 1);
       const e = easeOutBack(k);
-      const x = cx + c.from * (1 - e) * 1250;
+      // flies out of the drawing hand (or in from an end when drawn some other way)
+      let x = cx + c.from * (1 - e) * 1250, y = cy;
+      if (c.src) { x = c.src.x + (cx - c.src.x) * e; y = c.src.y + (cy - c.src.y) * e; }
       const rot = c.from * (1 - e) * 0.5;
+      const sc = c.src ? 0.35 + 0.65 * clamp(e, 0, 1.2) : 1;
+      const lift = c.t > 0.7 ? this.peek.k : 0; // hovered: lifts toward the hand
       const flip = clamp((c.t - 0.25) / 0.4, 0, 1);
       const sx = Math.abs(Math.cos(flip * Math.PI));
-      this.renderCard(ctx, c, x, cy, rot, sx, 1, flip >= 0.5);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(sc * (1 + lift * 0.03), sc * (1 + lift * 0.03));
+      ctx.translate(-x, -y);
+      this.renderCard(ctx, c, x + (this.peek.x - cx) * 0.03 * lift, y + (this.peek.y - cy) * 0.03 * lift, rot + Math.sin(this.time * 5) * 0.01 * lift, sx, 1, flip >= 0.5);
+      ctx.restore();
       if (c.mode === 3 && flip >= 0.5) this.renderTimer(ctx, c);
       if (c.t > 0.7) this.renderCardHalo(ctx, c);
+      if (lift > 0.03) this.renderCardHover(ctx, c, lift);
     }
     this.fx.render(ctx);
+  }
+
+  // Hovering over a dealt card: corner brackets and what a tap will do, facing the hand's person.
+  renderCardHover(ctx, c, k) {
+    const col = c.timeUp ? '255,120,90' : MODES[c.mode].color;
+    hoverFrame(ctx, this.cx, this.cy, CARD_W, CARD_H, k, { rgb: col, t: this.time, r: 42 });
+    const msg = c.mode === 3 && !c.timeUp ? 'TAP TO PASS' : 'TAP FOR NEXT';
+    // a tag just ahead of the fingertips (toward the card centre), upright for the hand's person
+    const rot = this.peek.rot || 0, pk = this.peek;
+    const dx = this.cx - pk.x, dy = this.cy - pk.y, d = Math.hypot(dx, dy) || 1, ahead = Math.min(120, d);
+    ctx.save();
+    ctx.globalAlpha = k;
+    ctx.translate(pk.x + (dx / d) * ahead, pk.y + (dy / d) * ahead);
+    ctx.rotate(rot);
+    ctx.fillStyle = 'rgba(3,8,22,0.8)';
+    roundRect(ctx, -150, -30, 300, 60, 30);
+    ctx.fill();
+    ctx.font = 'bold 34px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+    ctx.strokeText(msg, 0, 0);
+    ctx.fillStyle = `rgb(${col})`;
+    ctx.fillText(msg, 0, 0);
+    ctx.restore();
   }
 
   renderCard(ctx, c, x, y, rot, sx, alpha, faceUp) {
@@ -527,7 +577,7 @@ export default class PartyCardsScene {
     const { cx, cy } = this;
     const m = MODES[this.mode];
     const p = 0.5 + 0.5 * Math.sin(this.time * 2.2);
-    const hot = this.drawBtn.hot;
+    const hot = this.drawBtn.hot, pk = this.peek;
     // glow pool
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -541,6 +591,7 @@ export default class PartyCardsScene {
     for (let i = 0; i < 2; i++) {
       ctx.save();
       ctx.rotate(this.time * (i ? -0.4 : 0.6));
+      ctx.rotate(this.time * pk.k * (i ? -1.2 : 1.6)); // spins up under a hovering hand
       ctx.strokeStyle = `rgba(${i ? GOLD : m.color},${0.6 + hot * 0.4})`;
       ctx.shadowColor = `rgba(${i ? GOLD : m.color},1)`;
       ctx.shadowBlur = 20;
@@ -553,9 +604,17 @@ export default class PartyCardsScene {
     }
     // a little stack of card backs (portrait, aligned with the island's short axis)
     const bob = Math.sin(this.time * 2) * 4;
+    const pd = Math.hypot(pk.x - cx, pk.y - cy) || 1;
     for (let k = 3; k >= 0; k--) {
       ctx.save();
       ctx.translate(k * 5, k * 5 + bob * (k === 0 ? 1 : 0));
+      if (k === 0 && pk.k > 0.02) {
+        // hover: the top card slides out toward the hand and lifts off the stack
+        const out = Math.min(90, pd * 0.5) * pk.k;
+        ctx.translate(((pk.x - cx) / pd) * out, ((pk.y - cy) / pd) * out);
+        ctx.scale(1 + 0.08 * pk.k, 1 + 0.08 * pk.k);
+        ctx.rotate(Math.sin(this.time * 6) * 0.03 * pk.k);
+      }
       ctx.rotate((k - 1.5) * 0.05 + Math.PI / 2);
       ctx.shadowColor = 'rgba(0,0,0,0.5)';
       ctx.shadowBlur = 16;
@@ -593,6 +652,7 @@ export default class PartyCardsScene {
       const m = MODES[i];
       const on = i === this.mode;
       const hot = t.press.hot;
+      if (t.press.hov > 0.02 && !on) hoverFrame(ctx, t.x + TAB_W / 2, t.y + TAB_H / 2, TAB_W, TAB_H, t.press.hov, { rgb: m.color, t: this.time, r: 28 });
       ctx.save();
       if (on) { ctx.shadowColor = `rgba(${m.color},1)`; ctx.shadowBlur = 34 + Math.sin(this.time * 3) * 8; }
       roundRect(ctx, t.x, t.y, TAB_W, TAB_H, 28);

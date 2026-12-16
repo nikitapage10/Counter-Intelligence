@@ -54,6 +54,7 @@ export const RULES = {
       'Tap your name pad before you shoot so the hit is credited to you (hold to rename)',
       'Two in a row: heating up · three: ON FIRE (keep shooting till you miss)',
       'Re-rack: 2 per game · Island: call a lone cup for 2 · Bounce shots count 2',
+      'Hover over a cup to aim at it; tap it to call your cup',
       'Balls back: both players hit, you shoot again',
       'Redemption: the losing team keeps shooting until they miss',
       'Corner buttons call the rules; SEARCH picks any college team',
@@ -64,6 +65,7 @@ export const RULES = {
     lines: [
       'Left team defends the left goal, right team the right',
       'Your hand is the paddle: move fast to hit the puck hard',
+      'Slide your hand ON the ice to hit; a hovering hand hits softer and shows your aim',
     ],
   },
   flakes: {
@@ -111,6 +113,7 @@ export const RULES = {
     lines: [
       'Teams take turns sliding a cup from the hack into the house at the other end',
       'Where a cup stops it becomes your team\'s stone',
+      'Teammates: hold a hand over the ice to sweep; the skip taps in the house to place the broom target',
       'After all stones: one point for each stone closer than the other team\'s best',
       'The other team drinks a sip per point. The house swaps ends each round',
     ],

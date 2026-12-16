@@ -3,10 +3,14 @@
 // (left half) or LOWER (right half). The next card flies in from your side and flips:
 // right = green glow, the streak grows, pass it on; wrong = red flash and drink the streak.
 // Same rank = everyone drinks. Aces are high; the deck reshuffles itself when it runs out.
+// Two states: HOVERING over a half previews the bet - chevrons stream up (or down), the odds left in
+// the deck show, and the card on the table leans that way; TOUCHING commits the guess. The new card
+// lands turned toward the player who guessed.
 
 import { sfx } from '../sfx.js';
 import { Sparkles, clamp, lerp, rand } from '../fx.js';
-import { newDeck, shuffle, makeDeck, drawCard, flipPose, shade, fitBothSides, TouchButtons, roundRectPath, easeInOutCubic } from './cards-common.js';
+import { newDeck, shuffle, makeDeck, drawCard, flipPose, shade, fitBothSides, TouchButtons, roundRectPath, easeInOutCubic, hoverFrame } from './cards-common.js';
+import { Hands } from './hands.js';
 
 const CX = 960, CY = 491;
 const FLY = 0.5, FLIP = 0.5;
@@ -29,6 +33,7 @@ export default class HigherLowerScene {
     this.H = app.H;
     this.fx = new Sparkles();
     this.buttons = new TouchButtons(this.W, this.H);
+    this.hands = new Hands();
     this.time = 0;
     this.best = 0;
     this.reset();
@@ -52,7 +57,15 @@ export default class HigherLowerScene {
     this.buttons.reset();
   }
 
-  guess(dir) {
+  // Chance (0..1) that the next card from the deck is strictly higher / lower than the current one.
+  odds(dir) {
+    if (!this.current || !this.deck.length) return null;
+    const v = this.current.value;
+    const n = this.deck.filter((c) => (dir === 'higher' ? c.value > v : c.value < v)).length;
+    return n / this.deck.length;
+  }
+
+  guess(dir, faceRot = 0) {
     if (!this.deck.length) {
       const c = this.current;
       this.deck = shuffle(makeDeck().filter((d) => !(d.rank === c.rank && d.suit === c.suit)));
@@ -62,7 +75,7 @@ export default class HigherLowerScene {
     const p = PANELS.find((q) => q.id === dir);
     this.prev = this.current;
     this.prevRot = rand(-0.25, 0.25);
-    this.anim = { card: this.deck.pop(), x0: p.x + PANEL.w / 2, y0: CY, r0: dir === 'higher' ? -0.5 : 0.5, r1: rand(-0.05, 0.05), t: 0, dir };
+    this.anim = { card: this.deck.pop(), x0: p.x + PANEL.w / 2, y0: CY, r0: faceRot + (dir === 'higher' ? -0.5 : 0.5), r1: faceRot + rand(-0.05, 0.05), t: 0, dir };
     this.msg = null;
     this.app.backdrop?.splash(this.anim.x0 / this.W, 0.5, 0.5, 1);
     sfx.play('click', { x: this.anim.x0 / this.W });
@@ -112,6 +125,7 @@ export default class HigherLowerScene {
 
   update(dt, field) {
     this.time += dt;
+    this.hands.update(dt, field, this.W, this.H);
     this.fx.update(dt);
     this.glowT += dt;
     this.flashT += dt;
@@ -123,7 +137,12 @@ export default class HigherLowerScene {
     const ready = !this.anim && this.resultT > 0.35;
     const targets = PANELS.map((p) => ({ id: p.id, hit: (x, y) => x > p.x - 30 && x < p.x + PANEL.w + 30 && y > PANEL.y - 40 && y < PANEL.y + PANEL.h + 40 }));
     const pressed = this.buttons.update(dt, field, targets, ready);
-    if (pressed) this.guess(pressed);
+    if (pressed) {
+      const at = this.buttons.pressPoint(pressed);
+      const h = at && this.hands.nearest(at.x, at.y, 220);
+      // face the guesser: top / bottom only (a sideways card would run off the middle strip)
+      this.guess(pressed, h && h.side === 'top' ? Math.PI : 0);
+    }
 
     if (this.anim) {
       this.anim.t += dt;
@@ -156,7 +175,9 @@ export default class HigherLowerScene {
       drawCard(ctx, a.card, lerp(a.x0, CX, p), lerp(a.y0, CY, p), { scale: lerp(0.8, 1, p), rot: lerp(a.r0, a.r1, p), sx: f.sx, faceUp: f.faceUp, lift: Math.max(arc * 0.8, f.lift) });
     } else if (this.current) {
       const ga = this.glow ? Math.max(0.3, 1 - this.glowT * 0.5) * (0.85 + 0.15 * Math.sin(this.time * 6)) : 0;
-      drawCard(ctx, this.current, CX, CY, { rot: this.currentRot, glow: this.glow, glowAlpha: ga });
+      // leans toward the half a hand hovers over (higher = left, lower = right)
+      const lean = ready ? this.buttons.hover('higher') * -1 + this.buttons.hover('lower') : 0;
+      drawCard(ctx, this.current, CX + lean * 26, CY, { rot: this.currentRot + lean * 0.07, glow: this.glow, glowAlpha: ga, lift: Math.abs(lean) * 0.6 });
     }
 
     // streak / best / deck
@@ -188,6 +209,45 @@ export default class HigherLowerScene {
     }
   }
 
+  // Hover preview: corner brackets, chevrons streaming the way of the bet, and the odds.
+  drawPreview(ctx, p, h, cx) {
+    const t = this.time;
+    hoverFrame(ctx, cx, PANEL.y + PANEL.h / 2, PANEL.w, PANEL.h, h, { rgb: p.rgb, t, r: 40 });
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(p.x + 20, PANEL.y + 20, PANEL.w - 40, PANEL.h - 40);
+    ctx.clip();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = `rgb(${p.rgb})`;
+    ctx.lineWidth = 16;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // chevrons point "up" for HIGHER in each reader's own frame (toward the table's middle line),
+    // "down" for LOWER (out toward each reader), and stream that way
+    const toMid = p.up ? 1 : -1;
+    for (let i = 0; i < 4; i++) {
+      const ph = ((t * 0.6 + i / 4) % 1);
+      const off = p.up ? 290 - ph * 230 : 60 + ph * 230;
+      ctx.globalAlpha = h * Math.sin(ph * Math.PI) * 0.45;
+      for (const side of [1, -1]) { // 1 = bottom reader's half, -1 = top reader's half
+        const y = CY + side * off, tip = -side * toMid * 34;
+        ctx.beginPath();
+        ctx.moveTo(cx - 70, y - tip);
+        ctx.lineTo(cx, y + tip);
+        ctx.lineTo(cx + 70, y - tip);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    const o = this.odds(p.id);
+    if (o != null) {
+      ctx.save();
+      ctx.globalAlpha = h;
+      fitBothSides(ctx, `${Math.round(o * 100)}% chance`, cx, CY, 36, PANEL.w - 80, 40, { color: '#fff', glow: `rgba(${p.rgb},0.95)` });
+      ctx.restore();
+    }
+  }
+
   drawPanel(ctx, p, ready) {
     const g = this.buttons.glow(p.id), h = this.buttons.hover(p.id);
     const chosen = this.anim && this.anim.dir === p.id;
@@ -211,8 +271,10 @@ export default class HigherLowerScene {
     ctx.stroke();
     ctx.restore();
 
-    // label + arrow, once for each side of the table
     const cx = p.x + PANEL.w / 2;
+    if (ready && h > 0.02) this.drawPreview(ctx, p, h, cx);
+
+    // label + arrow, once for each side of the table
     for (const rot of [0, Math.PI]) {
       ctx.save();
       ctx.translate(cx, CY);

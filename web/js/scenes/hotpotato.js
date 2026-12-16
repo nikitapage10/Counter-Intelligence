@@ -5,11 +5,14 @@
 // player zone is lit up. Between rounds a rule card is drawn: pass only left / right, two bombs,
 // cups are walls, hair trigger, double drinks, elbows only. Music mode: ticks lock to the beat,
 // the bomb hops on beats, a drop gives it a kick, and the boom lands on a beat.
+// Two states: a hand HOVERING near the bomb shows where a tap would send it (a dashed fling
+// arrow); a TOUCH flings it.
 
 import { Sparkles, glowSprite, clamp, rand, lerp, loadImage } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { Confetti, shade } from './games-common.js';
-import { ROT, face, label, panel, Btn, drawBtn, Shake, beatBump } from './arcade-common.js';
+import { ROT, face, label, panel, Btn, drawBtn, Shake, beatBump, aimLine } from './arcade-common.js';
+import { Hands } from './hands.js';
 
 const D = 150; // bomb sprite size on the table (px)
 const BR = 54; // bomb ball radius (px)
@@ -48,6 +51,7 @@ export default class HotPotatoScene {
     this.H = app.H;
     this.ownSounds = false;
     this.img = loadImage('bomb.png');
+    this.hands = new Hands();
     this.fx = new Sparkles();
     this.confetti = new Confetti();
     this.shake = new Shake();
@@ -128,10 +132,11 @@ export default class HotPotatoScene {
     return out;
   }
 
-  fling(b, tx, ty) {
+  // Direction a touch at (tx, ty) would send the bomb (unit vector; null = dead centre, random).
+  flingDir(b, tx, ty) {
     let dx = b.x - tx, dy = b.y - ty;
-    let d = Math.hypot(dx, dy);
-    if (d < 20) { const a = rand(0, Math.PI * 2); dx = Math.cos(a); dy = Math.sin(a); d = 1; }
+    const d = Math.hypot(dx, dy);
+    if (d < 20) return null;
     dx /= d; dy /= d;
     const rule = this.card.id;
     if (rule === 'left' || rule === 'right') {
@@ -147,6 +152,14 @@ export default class HotPotatoScene {
       const n = Math.hypot(dx, dy);
       dx /= n; dy /= n;
     }
+    return [dx, dy];
+  }
+
+  fling(b, tx, ty) {
+    const d = Math.hypot(b.x - tx, b.y - ty);
+    let dir = this.flingDir(b, tx, ty);
+    if (!dir) { const a = rand(0, Math.PI * 2); dir = [Math.cos(a), Math.sin(a)]; }
+    const [dx, dy] = dir;
     const v = 1450 + 600 * clamp(1 - d / FLING_R, 0, 1);
     b.vx = dx * v;
     b.vy = dy * v;
@@ -208,6 +221,7 @@ export default class HotPotatoScene {
   // ------------------------------------------------------------------ update
   update(dt, field) {
     const { W, H } = this, m = this.app.music;
+    this.hands.update(dt, field, W, H);
     this.time += dt;
     this.stateT += dt;
     this.fx.update(dt);
@@ -353,6 +367,7 @@ export default class HotPotatoScene {
     for (const s of this.scorch) this.drawScorch(ctx, s);
     if (this.state === 'live' || this.state === 'boom') this.drawWalls(ctx);
     this.drawSmoke(ctx);
+    if (this.state === 'live') this.drawFlingPreview(ctx);
     for (const b of this.bombs) if (b.alive) this.drawBomb(ctx, b);
     this.fx.render(ctx);
     this.confetti.render(ctx);
@@ -445,6 +460,24 @@ export default class HotPotatoScene {
       ctx.drawImage(spr, s.x - s.r, s.y - s.r, s.r * 2, s.r * 2);
     }
     ctx.restore();
+  }
+
+  // Hover: a dashed arrow out of the bomb, the way a tap from this hand would fling it.
+  drawFlingPreview(ctx) {
+    for (const h of [...this.hands.list, ...this.hands.fading]) {
+      if (h.hover < 0.03) continue;
+      for (const b of this.bombs) {
+        if (!b.alive) continue;
+        const d = Math.hypot(b.x - h.x, b.y - h.y);
+        const k = h.hover * clamp((FLING_R + 120 - d) / 120, 0, 1);
+        if (k < 0.03) continue;
+        const dir = this.flingDir(b, h.x, h.y);
+        if (!dir) continue;
+        const len = 260 + 240 * clamp(1 - d / FLING_R, 0, 1);
+        const rgb = '255,215,120'; // never hint at the hidden fuse
+        aimLine(ctx, b.x + dir[0] * 70, b.y + dir[1] * 70, b.x + dir[0] * len, b.y + dir[1] * len, k, { rgb, t: this.time, width: 8, head: 38 });
+      }
+    }
   }
 
   drawBomb(ctx, b) {

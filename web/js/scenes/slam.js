@@ -11,7 +11,7 @@
 import { Sparkles, glowSprite, clamp, rand } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { Confetti, shade } from './games-common.js';
-import { ROT, face, label, panel, Btn, drawBtn, Shake, beatBump } from './arcade-common.js';
+import { ROT, face, label, panel, Btn, drawBtn, Shake, beatBump, hoverHalo } from './arcade-common.js';
 
 const PLAYERS = [
   { name: 'RED', rgb: '255,72,98', hex: '#ff4862' },
@@ -191,6 +191,7 @@ export default class SlamScene {
       const inside = (b) => (b.x * W - p.px) ** 2 + (b.y * H - p.py) ** 2 < rr;
       const touch = field.touches.some(inside);
       p.hot += ((touch ? 1 : field.hovers.some(inside) ? 0.4 : 0) - p.hot) * Math.min(1, dt * 12);
+      p.hov = (p.hov || 0) + ((!touch && field.hovers.some(inside) ? 1 : 0) - (p.hov || 0)) * Math.min(1, dt * 10);
       p.rise = touch && !p.touching;
       p.touching = touch;
     }
@@ -284,6 +285,9 @@ export default class SlamScene {
     this.shake.apply(ctx);
     this.drawDividers(ctx);
     for (const p of this.p) this.drawPad(ctx, p);
+    // hover = poised over your pad: white brackets only (never the pad's own "lit" colour, so a
+    // hovering hand can't be mistaken for the GO cue); only a touch slaps
+    for (const p of this.p) if ((p.hov || 0) > 0.02) hoverHalo(ctx, p.px, p.py, PAD_R, p.hov * (this.state === 'wait' || this.state === 'go' ? 0.6 : 1), { rgb: '235,240,255', t: this.time });
     this.drawCentre(ctx);
     this.fx.render(ctx);
     this.confetti.render(ctx);

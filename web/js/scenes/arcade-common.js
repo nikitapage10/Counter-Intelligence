@@ -82,6 +82,7 @@ export class Btn {
     this.held = false;
     this.cool = 0;
     this.hot = 0;
+    this.hov = 0; // 0..1 eased "a hand hovers over it" (not touching): pre-glow
     this.flash = 0;
     this.holdT = 0;
     this.enabled = true;
@@ -97,6 +98,7 @@ export class Btn {
     const touched = field.touches.some(inside);
     const near = touched || field.hovers.some(inside);
     this.hot += ((touched ? 1 : near ? 0.5 : 0) - this.hot) * Math.min(1, dt * 10);
+    this.hov = easeHover(this.hov, near && !touched && this.enabled, dt);
     let pressed = false;
     if (this.hold > 0) {
       this.holdT = touched && this.enabled ? this.holdT + dt : Math.max(0, this.holdT - dt * 3);
@@ -115,7 +117,9 @@ export class Btn {
 export function drawBtn(ctx, b, lines, { rgb = '255,215,90', rot = 0, t = 0, size = 0.3, alpha = 1 } = {}) {
   if (typeof lines === 'string') lines = [lines];
   const pulse = 0.5 + 0.5 * Math.sin(t * 3 + b.x * 0.01);
-  const r = b.r * (1 + b.flash * 0.1 + b.hot * 0.05);
+  const hov = b.hov || 0;
+  const r = b.r * (1 + b.flash * 0.1 + b.hot * 0.05 + hov * 0.06);
+  if (hov > 0.02) hoverHalo(ctx, b.x, b.y, r, hov * alpha, { rgb, t });
   ctx.save();
   ctx.globalAlpha = alpha;
   // glow
@@ -178,4 +182,122 @@ export class Shake {
 export function beatBump(music) {
   if (!music) return 0;
   return Math.pow(1 - (music.phase || 0), 3) * (0.5 + 0.5 * (music.bass || 0));
+}
+
+// --------------------------------------------------------------------------- hover feedback
+// Two-state input: a hand held a little ABOVE a target previews it (hover), coming down commits
+// (touch). These draw the shared "about to press" look so every game answers a hover the same way.
+// k = 0..1 eased hover amount (fade with it so Kinect flicker never pops).
+
+// Pre-glow around a round target: soft glow, a lifted rim and four brackets closing in.
+export function hoverHalo(ctx, x, y, r, k, { rgb = '255,215,110', t = 0 } = {}) {
+  if (k < 0.02) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.4 * k;
+  const g = r * 3.2;
+  ctx.drawImage(glowSprite(rgb, 128), x - g / 2, y - g / 2, g, g);
+  ctx.globalCompositeOperation = 'source-over';
+  const breathe = 0.5 + 0.5 * Math.sin(t * 6);
+  const rr = r + 14 + (1 - k) * 34 + breathe * 5;
+  ctx.globalAlpha = k;
+  ctx.strokeStyle = `rgba(${rgb},0.95)`;
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  const spin = t * 0.9;
+  for (let i = 0; i < 4; i++) {
+    const a = spin + (i * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.arc(x, y, rr, a - 0.32, a + 0.32);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = k * (0.35 + 0.3 * breathe);
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x, y, r + 4, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Same idea for a rectangular target (cards, panels) - x, y is the CENTRE, rot its rotation.
+export function hoverFrame(ctx, x, y, w, h, k, { rgb = '255,215,110', t = 0, rot = 0, r = 18 } = {}) {
+  if (k < 0.02) return;
+  const breathe = 0.5 + 0.5 * Math.sin(t * 6);
+  const pad = 10 + (1 - k) * 26 + breathe * 4;
+  const hw = w / 2 + pad, hh = h / 2 + pad, L = Math.min(w, h) * 0.22;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.3 * k;
+  ctx.drawImage(glowSprite(rgb, 128), -hw * 1.4, -hh * 1.4, hw * 2.8, hh * 2.8);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = k;
+  ctx.strokeStyle = `rgba(${rgb},0.95)`;
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    ctx.moveTo(sx * hw, sy * (hh - L));
+    ctx.lineTo(sx * hw, sy * (hh - r * 0.3));
+    ctx.quadraticCurveTo(sx * hw, sy * hh, sx * (hw - r * 0.3), sy * hh);
+    ctx.lineTo(sx * (hw - L), sy * hh);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Animated dashed aim line with an arrow head (curling, hockey, pong ...). k fades it.
+export function aimLine(ctx, x0, y0, x1, y1, k, { rgb = '255,235,170', t = 0, width = 6, head = 26 } = {}) {
+  if (k < 0.02) return;
+  const dx = x1 - x0, dy = y1 - y0, d = Math.hypot(dx, dy);
+  if (d < 4) return;
+  const ux = dx / d, uy = dy / d;
+  ctx.save();
+  ctx.globalAlpha = k;
+  ctx.strokeStyle = `rgba(${rgb},0.9)`;
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  ctx.setLineDash([width * 2.6, width * 2.4]);
+  ctx.lineDashOffset = -t * 90;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1 - ux * head * 0.6, y1 - uy * head * 0.6);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = `rgba(${rgb},0.95)`;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x1 - ux * head - uy * head * 0.55, y1 - uy * head + ux * head * 0.55);
+  ctx.lineTo(x1 - ux * head + uy * head * 0.55, y1 - uy * head - ux * head * 0.55);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+// Small fingertip reticle under a hovering hand that is not over anything in particular, so
+// people can see the table "sees" them before they commit. rot faces the hand's side.
+export function hoverReticle(ctx, x, y, k, { rgb = '255,215,110', t = 0, r = 30 } = {}) {
+  if (k < 0.02) return;
+  ctx.save();
+  ctx.globalAlpha = 0.75 * k;
+  ctx.strokeStyle = `rgba(${rgb},0.9)`;
+  ctx.lineWidth = 3;
+  const rr = r * (0.9 + 0.1 * Math.sin(t * 5));
+  ctx.beginPath();
+  ctx.arc(x, y, rr, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2 + t * 0.6;
+    ctx.moveTo(x + Math.cos(a) * (rr + 6), y + Math.sin(a) * (rr + 6));
+    ctx.lineTo(x + Math.cos(a) * (rr + 16), y + Math.sin(a) * (rr + 16));
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Eased hover-only amount for any target: hovered && !touched -> 1. Call once per frame.
+export function easeHover(cur, hovered, dt, rate = 9) {
+  return cur + ((hovered ? 1 : 0) - cur) * Math.min(1, dt * rate);
 }

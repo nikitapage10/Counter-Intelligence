@@ -9,6 +9,8 @@
 //     YOU SHUFFLE    - a "Shuffle Master" slides the real cups around by hand while the cup tracker
 //                      follows which one hides the ornament. If tracking loses that cup we say so.
 //   Guess: each side taps its guess pad in front of a cup (RED's pads face the near side, GREEN's the far).
+//          Hovering a hand over a pad previews the pick: that cup's ring wobbles and an arrow points
+//          from the pad to it; touching the pad locks the guess in.
 //   Reveal: lift the cups. The ornament bursts out of the right one; wrong cups hide a lump of coal.
 // Cups that get moved after the shuffle are followed by their tracker id, so the pads and the ornament
 // move with them. Best of 5 rounds; a point per correct guess.
@@ -17,7 +19,7 @@
 
 import { sfx } from '../sfx.js';
 import { Sparkles, glowSprite, textBothSides, clamp, lerp } from '../fx.js';
-import { font, TouchButton, drawButton, Confetti, roundRect, dim } from './games-common.js';
+import { font, TouchButton, drawButton, Confetti, roundRect, dim, aimLine } from './games-common.js';
 
 const TEAMS = [
   { name: 'RED', rgb: '255,70,95', hex: '#ff465f' },
@@ -584,7 +586,26 @@ export default class CupShuffleScene {
 
   drawGuess(ctx) {
     const { W, H } = this, t = this.time;
-    this.targets.forEach((tg) => this.drawSpot(ctx, tg.x, tg.y, { rgb: '255,235,190' }));
+    this.targets.forEach((tg, i) => {
+      // hover preview: the cup a hovering hand would pick wobbles in that team's colour
+      let k = 0, team = 0;
+      for (const tm of [0, 1]) {
+        const h = this.state === 'guess' && this.locks[tm] < 0 ? this.pads[tm][i].hov : 0;
+        if (h > k) { k = h; team = tm; }
+      }
+      const wob = Math.sin(t * 22) * 9 * k, tilt = Math.cos(t * 22) * 5 * k;
+      this.drawSpot(ctx, tg.x + wob, tg.y + tilt, { rgb: k > 0.05 ? mix(TEAMS[team].rgb, '255,235,190', 1 - k) : '255,235,190' });
+      if (k > 0.05) {
+        const p = this.pads[team][i], dir = Math.sign(tg.y - p.y) || 1;
+        aimLine(ctx, p.x, p.y + dir * (p.r + 18), tg.x, tg.y - dir * (SPOT_R + 16), k, { rgb: TEAMS[team].rgb, t, width: 6, head: 26 });
+        ctx.save();
+        ctx.globalAlpha = k;
+        ctx.translate(tg.x + wob, tg.y);
+        if (team === 1) ctx.rotate(Math.PI);
+        text(ctx, '?', 0, 0, 70 + 8 * Math.sin(t * 8), '#fff', TEAMS[team].hex);
+        ctx.restore();
+      }
+    });
     for (let team = 0; team < 2; team++) {
       const tm = TEAMS[team], locked = this.locks[team];
       this.targets.forEach((tg, i) => {
@@ -594,7 +615,7 @@ export default class CupShuffleScene {
         ctx.save();
         ctx.translate(p.x, p.y);
         if (team === 1) ctx.rotate(Math.PI);
-        text(ctx, mine ? '✓' : 'HERE?', 0, 0, mine ? 46 : 24, '#fff', tm.hex);
+        text(ctx, mine ? '✓' : p.hov > 0.5 ? 'TAP!' : 'HERE?', 0, 0, mine ? 46 : 24 + p.hov * 6, '#fff', tm.hex);
         ctx.restore();
       });
     }

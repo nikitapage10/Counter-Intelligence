@@ -11,7 +11,7 @@
 import { Sparkles, glowSprite, clamp, rand } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { Confetti, TouchButton, drawButton, shade, roundRect } from './games-common.js';
-import { face, label, panel, Btn, drawBtn, Shake } from './arcade-common.js';
+import { face, label, panel, Btn, drawBtn, Shake, hoverHalo } from './arcade-common.js';
 import {
   generate, randomSerial, RIBBONS, WIRE_COLORS, symbolById, LIGHT_COLORS, LIGHT_STAGES, MODULE_NAMES,
   wireToCut, keypadOrder, lightAnswer, dialTarget,
@@ -320,6 +320,9 @@ export default class BombScene {
 
     // touches -> nearest control (local frame); hold to press; must be released before the next press
     const pts = field.touches.map((t) => { const [x, y] = this.toLocal(t.x * W, t.y * H); return { x, y }; });
+    const hovPts = field.hovers.map((t) => { const [x, y] = this.toLocal(t.x * W, t.y * H); return { x, y }; });
+    const hovOn = new Set();
+    for (const p of hovPts) { const c = this.nearestControl(p); if (c) hovOn.add(c); }
     const on = new Set();
     for (const p of pts) {
       let best = null, bd = 1e9;
@@ -336,6 +339,7 @@ export default class BombScene {
     for (const c of this.controls) {
       c.flash = Math.max(0, c.flash - dt * 3);
       c.hot += ((on.has(c) ? 1 : 0) - c.hot) * Math.min(1, dt * 12);
+      c.hov = (c.hov || 0) + ((hovOn.has(c) && !on.has(c) ? 1 : 0) - (c.hov || 0)) * Math.min(1, dt * 9);
       if (on.has(c)) {
         if (c.free >= 0.15) {
           c.hold += dt;
@@ -370,6 +374,48 @@ export default class BombScene {
   onEvent() {}
 
   // ------------------------------------------------------------------ drawing
+  // Nearest unsolved control within reach of a local-frame point (same rule as touches use).
+  nearestControl(p) {
+    let best = null, bd = 1e9;
+    for (const c of this.controls) {
+      if (this.solved[c.mod]) continue;
+      const d = c.kind === 'wire' ? (p.y >= c.y0 - 20 && p.y <= c.y1 + 20 ? Math.abs(p.x - c.x) : 1e9) : Math.hypot(p.x - c.x, p.y - c.y);
+      const reach = c.kind === 'wire' ? c.r : c.r + 18;
+      if (d < reach && d < bd) { bd = d; best = c; }
+    }
+    return best;
+  }
+
+  // Hover over a control (local frame): a wire shows a dashed "cut here" mark, the rest pre-glow.
+  drawHoverControls(ctx) {
+    const t = this.time;
+    for (const c of this.controls) {
+      const k = c.hov || 0;
+      if (k < 0.02 || this.solved[c.mod]) continue;
+      if (c.kind === 'wire') {
+        if (this.cut[c.k]) continue;
+        const mid = (c.y0 + c.y1) / 2;
+        ctx.save();
+        ctx.globalAlpha = k;
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([10, 8]);
+        ctx.lineDashOffset = -t * 40;
+        ctx.beginPath(); ctx.moveTo(c.x - 46, mid); ctx.lineTo(c.x + 46, mid); ctx.stroke();
+        ctx.setLineDash([]);
+        // scissor blades closing on the wire
+        const o = 10 + 8 * Math.abs(Math.sin(t * 6));
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(c.x - 64, mid - o); ctx.lineTo(c.x - 30, mid);
+        ctx.moveTo(c.x - 64, mid + o); ctx.lineTo(c.x - 30, mid);
+        ctx.stroke();
+        ctx.restore();
+      } else hoverHalo(ctx, c.x, c.y, c.r, k, { rgb: '255,200,90', t });
+    }
+  }
+
   render(ctx) {
     const { W, H } = this;
     ctx.save();
@@ -380,6 +426,7 @@ export default class BombScene {
         ctx.save();
         if (this.side === 1) { ctx.translate(W, H); ctx.rotate(Math.PI); }
         this.drawBomb(ctx);
+        if (this.state === 'live') this.drawHoverControls(ctx);
         ctx.restore();
       } else this.drawScorch(ctx);
       this.drawSmoke(ctx);

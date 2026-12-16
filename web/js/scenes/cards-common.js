@@ -5,6 +5,7 @@
 // lifts UI off the photo backdrop, fitted both-sides text, and TouchButtons - debounced, release-to-rearm touch targets.
 
 import { loadImage, clamp, textBothSides } from '../fx.js';
+export { hoverHalo, hoverFrame, aimLine, hoverReticle, easeHover } from './arcade-common.js';
 
 export const CARD_W = 240, CARD_H = 340, CARD_R = 20;
 const RES = 1.3; // faces are cached a bit larger than nominal so scaled-up cards stay crisp

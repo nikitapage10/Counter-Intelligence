@@ -4,10 +4,14 @@
 // pops off in a burst of confetti and it reveals a party prize or dare for whoever found it.
 // Find all 6 for a celebration - then the snow blows back in and new presents get hidden.
 // Snow refills only very slowly during a hunt. Bounce: a sparkle hint over a hidden present.
+// Two states: a hand HOVERING low over the snow is a treasure sense - a hidden present within
+// reach glints up through the snow, warmer (brighter, more sparkles) the closer the hand is;
+// TOUCHING digs.
 
 import SnowScene from './snow.js';
 import { sfx } from '../sfx.js';
 import { clamp, rand, smoothstep, textBothSides, loadImage, glowSprite } from '../fx.js';
+import { Hands } from './hands.js';
 
 const CELL = 4; // must match snow.js
 const COUNT = 6;
@@ -202,6 +206,7 @@ export default class PresentsScene extends SnowScene {
   update(dt, field) {
     super.update(dt, field);
     this.phaseT += dt;
+    this.updateSense(dt, field);
 
     // late-loading present images: swap them in
     for (const p of this.presents) {
@@ -352,9 +357,38 @@ export default class PresentsScene extends SnowScene {
 
   // ------------------------------------------------------------------ render
 
+  // Treasure sense: per hidden present, how warm the nearest hovering hand is (0..1).
+  updateSense(dt, field) {
+    (this.hands ||= new Hands()).update(dt, field, this.W, this.H);
+    for (const p of this.presents) {
+      let warm = 0;
+      if (this.phase === 'hunt' && !p.opened) {
+        for (const h of this.hands.list) {
+          if (h.state !== 'hover') continue;
+          warm = Math.max(warm, clamp(1 - (Math.hypot(h.x - p.x, h.y - p.y) - p.s * 0.4) / 300, 0, 1));
+        }
+      }
+      p.warm = (p.warm || 0) + (warm - (p.warm || 0)) * Math.min(1, dt * 5);
+      if (p.warm > 0.15 && Math.random() < dt * 14 * p.warm) {
+        const a = rand(0, 6.28), r = rand(0, p.s * 0.45);
+        this.fx.burst(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, { count: 1, color: '255,160,40', speed: 40, size: 14 + 10 * p.warm, life: 0.6 });
+      }
+    }
+  }
+
   render(ctx) {
     super.render(ctx);
     const { W, H, time } = this;
+
+    // treasure sense glints through the snow under a hovering hand (warm amber reads on white snow)
+    ctx.save();
+    for (const p of this.presents) {
+      if (!(p.warm > 0.02) || p.opened) continue;
+      const r = p.s * (0.8 + 0.25 * Math.sin(time * 7 + p.x));
+      ctx.globalAlpha = 0.6 * p.warm * p.warm;
+      ctx.drawImage(glowSprite('255,150,30', 128), p.x - r, p.y - r, r * 2, r * 2);
+    }
+    ctx.restore();
 
     // warm light rising out of the opened presents
     ctx.save();

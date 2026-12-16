@@ -5,10 +5,13 @@
 // Hybrid: an aerial photo of a snowy pine forest and river (bg-forest.jpg) under a frosted
 // window ('frost' effect, dimmed and deep blue so the glowing flakes pop); hands and caught
 // flakes melt clear patches in the frost.
+// Two states: a hand HOVERING over a flake locks a catch ring on it, the flake shivers and shows
+// what it is worth (+1 / +3 / -2); TOUCHING catches it.
 
 import { Sparkles, glowSprite, textBothSides, clamp, rand } from '../fx.js';
 import { sfx } from '../sfx.js';
-import { TEAMS, font, TouchButton, drawButton, drawTimerRing, popText, Confetti, dim } from './games-common.js';
+import { TEAMS, font, TouchButton, drawButton, drawTimerRing, popText, Confetti, dim, hoverHalo } from './games-common.js';
+import { Hands } from './hands.js';
 
 const ROUND = 45;
 const SPRITE = 256; // flake sprite resolution
@@ -106,8 +109,14 @@ export default class FlakesScene {
 
   update(dt, field) {
     const { W, H } = this;
+    (this.hands ||= new Hands()).update(dt, field, W, H);
     this.time += dt;
     this.stateT += dt;
+    for (const f of this.flakes) {
+      // hover: is a hovering hand over this flake?
+      const on = this._catchable(f) && this.hands.list.some((h) => h.state === 'hover' && Math.hypot(f.x - h.x, f.y - h.y) < f.size * 0.55 + 45);
+      f.aim = (f.aim || 0) + ((on ? 1 : 0) - (f.aim || 0)) * Math.min(1, dt * 10);
+    }
     this.fx.update(dt);
     this.confetti.update(dt);
     this.halfFlash = this.halfFlash.map((v) => Math.max(0, v - dt * 2.5));
@@ -294,6 +303,26 @@ export default class FlakesScene {
   }
 
   _drawFlake(ctx, f) {
+    if ((f.aim || 0) > 0.02) {
+      const k = KINDS[f.kind], a = f.aim;
+      hoverHalo(ctx, f.x, f.y, f.size * 0.6, a, { rgb: k.rgb, t: this.time });
+      const pts = k.pts > 0 ? `+${k.pts}` : String(k.pts);
+      ctx.save();
+      ctx.globalAlpha = a;
+      textBothSides(ctx, pts, f.x, f.y, f.size * 0.62 + 40, { font: font(40), color: '#fff', glow: `rgb(${k.rgb})` });
+      ctx.restore();
+      // shiver
+      const sx = f.x, sy = f.y;
+      f.x += Math.sin(this.time * 40 + f.wob) * 4 * a;
+      f.y += Math.cos(this.time * 37 + f.wob) * 4 * a;
+      this._drawFlakeBody(ctx, f);
+      f.x = sx; f.y = sy;
+      return;
+    }
+    this._drawFlakeBody(ctx, f);
+  }
+
+  _drawFlakeBody(ctx, f) {
     const fallK = clamp(f.t / 0.8, 0, 1);
     const melt = clamp((f.t - f.life) / 0.8, 0, 1);
     const e = 1 - Math.pow(1 - fallK, 3);

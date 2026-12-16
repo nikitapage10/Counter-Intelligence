@@ -4,11 +4,14 @@
 // through faces, then settle. The total and the rule are announced to both sides:
 //   doubles -> hand out the total in sips, 7 -> everyone drinks, 11 -> make a rule,
 //   snake eyes -> you drink 2, total <= 4 -> you drink, otherwise pass the dice.
+// Two states: a hand HOVERING over the tray makes the dice rattle in place (as if shaken in a
+// cupped hand) with an arrow showing which way they will be thrown; TOUCHING throws them.
 // Hybrid look: the felt tray sits on a photo-real dark wood bar top under a warm smoky veil.
 
 import { sfx } from '../sfx.js';
 import { Sparkles, glowSprite, clamp, rand } from '../fx.js';
-import { PressTarget, rectHit, bothSides, roundRect, shade, Motes, easeOutBack, ICE, GOLD } from './party-common.js';
+import { PressTarget, rectHit, bothSides, roundRect, shade, Motes, easeOutBack, ICE, GOLD, aimLine } from './party-common.js';
+import { Hands } from './hands.js';
 
 const TRAY = { w: 1000, h: 440 };
 const DIE = 150; // die edge in px when resting on the table
@@ -52,6 +55,8 @@ export default class DiceScene {
     this.sprIce = glowSprite(ICE);
     this.sprGold = glowSprite(GOLD);
     this.target = new PressTarget(rectHit(this.tx - 20, this.ty - 20, TRAY.w + 40, TRAY.h + 40), 0.6);
+    this.hands = new Hands();
+    this.aimSide = 1;
     this.time = 0;
     this.reset();
   }
@@ -98,6 +103,9 @@ export default class DiceScene {
 
   update(dt, field) {
     this.time += dt;
+    this.hands.update(dt, field, this.W, this.H);
+    const hh = this.hands.list.find((h) => h.state === 'hover' && this.target.hit(h.x, h.y));
+    if (hh) this.aimSide = hh.x > this.cx ? 1 : -1;
     this.target.enabled = this.state === 'idle' || (this.state === 'result' && this.resultT > 0.9);
     if (this.target.update(dt, field, this.W, this.H)) this.roll(this.target.where);
 
@@ -403,8 +411,25 @@ export default class DiceScene {
       for (const d of this.dice) ctx.drawImage(glowSprite(res.color, 128), d.x - 170, d.y - 170, 340, 340);
       ctx.restore();
     }
+    // hover: the dice rattle and an arrow shows the throw (from the hand's end to the far end)
+    const shake = ready ? this.target.hov : 0;
+    if (shake > 0.02) {
+      const side = this.aimSide, x0 = cx + side * (TRAY.w / 2 - 40), x1 = cx - side * (TRAY.w / 2 - 40);
+      aimLine(ctx, x0, cy, x1, cy, shake * 0.8, { rgb: GOLD, t: this.time, width: 7, head: 34 });
+    }
     const sorted = this.dice.slice().sort((a, b) => a.z - b.z);
-    for (const d of sorted) this.renderDie(ctx, d);
+    for (const d of sorted) {
+      if (shake > 0.02) {
+        const k = d === this.dice[0] ? 0 : 2.1, t = this.time;
+        const save = [d.x, d.y, d.z, d.rot];
+        d.x += Math.sin(t * 31 + k) * 7 * shake;
+        d.y += Math.cos(t * 27 + k) * 6 * shake;
+        d.z = (d.z || 0) + Math.abs(Math.sin(t * 15 + k)) * 16 * shake;
+        d.rot += Math.sin(t * 23 + k) * 0.12 * shake;
+        this.renderDie(ctx, d);
+        [d.x, d.y, d.z, d.rot] = save;
+      } else this.renderDie(ctx, d);
+    }
     this.fx.render(ctx);
 
     // Announcements, readable from both sides (above and below the tray).

@@ -3,6 +3,9 @@
 // prompts. Touch and hold the snowflake to wind it up, then let go (or swipe across it) to spin.
 // It slows down with sparkle trails and ticks past each peg, lands on a prompt, and the pointer
 // keeps going as a beam of light out to the table edge - so it also picks who's next.
+// Two states: a hand HOVERING over the snowflake shows a ghost of the flick - a faint copy of the
+// flake already turning the way the hand is circling, with a curved arrow round the rim (faster
+// hand, longer arrow). TOUCHING winds it up and letting go spins it for real.
 // Hybrid look: photo-real frosty slate flagstones with warm string lights, under a cool dark veil.
 
 import { sfx } from '../sfx.js';
@@ -11,6 +14,7 @@ import {
   PressTarget, circleHit, fitText, drawLines, bothSides, roundRect, snowflakePath, wrapText,
   shade as halo, Motes, easeOutBack, ICE, GOLD,
 } from './party-common.js';
+import { Hands } from './hands.js';
 
 const SECTORS = [
   { name: 'Take a sip', label: ['Take a', 'sip'], desc: 'Bottoms up, just a little one.' },
@@ -56,6 +60,8 @@ export default class SpinnerScene {
     this.sprGold = glowSprite(GOLD);
     this.target = new PressTarget(circleHit(this.cx, this.cy, R_FLAKE + 30), 0.6);
     this.time = 0;
+    this.hands = new Hands();
+    this.ghost = { k: 0, dir: 1, v: 0 };
     this.reset();
   }
 
@@ -80,6 +86,8 @@ export default class SpinnerScene {
   update(dt, field) {
     this.time += dt;
     const { cx, cy } = this;
+    this.hands.update(dt, field, this.W, this.H);
+    this.updateGhost(dt);
     this.target.enabled = this.state === 'idle' || (this.state === 'result' && this.resultT > 1.2);
     if (this.target.update(dt, field, this.W, this.H)) {
       this.state = 'wind';
@@ -145,6 +153,57 @@ export default class SpinnerScene {
     if (this.state === 'result') this.resultT += dt;
     this.fx.update(dt);
     this.motes.update(dt);
+  }
+
+  // Hover preview: which way (and how hard) a flick from the hovering hand would spin the flake.
+  updateGhost(dt) {
+    const g = this.ghost, { cx, cy } = this;
+    const ready = this.state === 'idle' || (this.state === 'result' && this.resultT > 1.2);
+    let h = null;
+    for (const q of this.hands.list) if (q.state === 'hover' && Math.hypot(q.x - cx, q.y - cy) < R_FLAKE + 90) { h = q; break; }
+    g.k += ((h && ready ? 1 : 0) - g.k) * Math.min(1, dt * 6);
+    if (!h) return;
+    const dx = h.x - cx, dy = h.y - cy, d = Math.hypot(dx, dy) || 1;
+    const vt = (dx * h.vy - dy * h.vx) / d; // tangential speed, + = clockwise on screen
+    if (Math.abs(vt) > 80) g.dir = Math.sign(vt);
+    g.v += (clamp(Math.abs(vt) / 1400, 0, 1) - g.v) * Math.min(1, dt * 5);
+  }
+
+  renderGhost(ctx) {
+    const g = this.ghost, { cx, cy } = this;
+    if (g.k < 0.02) return;
+    const lead = g.dir * (0.18 + 0.5 * g.v + 0.06 * Math.sin(this.time * 4)) * g.k;
+    ctx.save();
+    ctx.globalAlpha = 0.3 * g.k;
+    ctx.translate(cx, cy);
+    ctx.rotate(this.angle + lead);
+    ctx.scale(1.03, 1.03);
+    ctx.drawImage(this.flake, -this.flake.width / 2, -this.flake.height / 2);
+    ctx.restore();
+    // curved arrow round the rim from the pointer, the way it would go
+    const r = R_OUT + 34, a0 = this.angle, sweep = g.dir * (0.5 + 1.6 * g.v) * g.k;
+    ctx.save();
+    ctx.globalAlpha = g.k;
+    ctx.strokeStyle = `rgba(${GOLD},0.9)`;
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
+    ctx.setLineDash([18, 14]);
+    ctx.lineDashOffset = -this.time * 70 * g.dir;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, a0, a0 + sweep, sweep < 0);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const ae = a0 + sweep, ex = cx + Math.cos(ae) * r, ey = cy + Math.sin(ae) * r;
+    const tx = -Math.sin(ae) * g.dir, ty = Math.cos(ae) * g.dir; // tangent
+    const nx = Math.cos(ae), ny = Math.sin(ae);
+    ctx.fillStyle = `rgba(${GOLD},1)`;
+    ctx.beginPath();
+    ctx.moveTo(ex + tx * 26, ey + ty * 26);
+    ctx.lineTo(ex - tx * 8 + nx * 20, ey - ty * 8 + ny * 20);
+    ctx.lineTo(ex - tx * 8 - nx * 20, ey - ty * 8 - ny * 20);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   land() {
@@ -390,6 +449,7 @@ export default class SpinnerScene {
     }
     ctx.restore();
 
+    this.renderGhost(ctx);
     // the snowflake + glow
     const hot = this.target.hot;
     const breathe = 0.5 + 0.5 * Math.sin(this.time * 2);
@@ -533,7 +593,7 @@ export default class SpinnerScene {
       g.fillStyle = '#fff';
       g.shadowColor = 'rgba(0,0,0,0.9)';
       g.shadowBlur = 10;
-      g.fillText('HOLD & LET GO', 0, 0);
+      g.fillText(this.ghost.k > 0.5 ? 'TOUCH, HOLD & LET GO' : 'HOLD & LET GO', 0, 0);
     });
     ctx.restore();
   }

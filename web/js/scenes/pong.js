@@ -2,9 +2,14 @@
 // of a college team (pick on the table with the arrows, or search all D1 teams with the Teams button).
 // Rack 10 cups at each end; when a cup is lifted out (a sunk shot) the shooter scores.
 // Two hits in a row: HEATING UP. Three: ON FIRE. Last cup: the winner's colours take over the ice.
+// Two-state hands: hovering over a cup in a rack locks a target reticle on it (lining up the shot);
+// touching it next to the cup CALLS it (a target ring stays on that cup for a while). Every on-table
+// button pre-glows under a hovering hand and only acts on touch.
 
 import { Sparkles, textBothSides, glowSprite, loadImage, rand } from '../fx.js';
 import { sfx } from '../sfx.js';
+import { Hands } from './hands.js';
+import { hoverHalo, hoverFrame, easeHover } from './arcade-common.js';
 import { loadTeams, popularTeams, teamById, teamByName, teams, drawLogo, logoCss, brighten } from '../teams.js';
 
 const CUP_MM = 92; // spacing between cup centres in a rack
@@ -42,6 +47,8 @@ export default class PongScene {
     this.buttons = [];
     this.btnState = {};
     this.banners = [];
+    this.hands = new Hands();
+    this.calls = new Map(); // cup id -> {t}: cups called by a shooter
     this.reset();
     loadTeams().then(() => {
       const saved = app.config.pongTeams || [];
@@ -209,6 +216,7 @@ export default class PongScene {
   update(dt, field) {
     this.time += dt;
     this._dt = dt;
+    this.hands.update(dt, field, this.W, this.H);
     this.fx.update(dt);
     this.banners = this.banners.filter((b) => (b.t += dt) < 2.2);
     this.streakPop = (this.streakPop || 0) + dt;
@@ -241,6 +249,7 @@ export default class PongScene {
       const hit = field.touches.some((t) => Math.hypot(t.x * this.W - b.x, t.y * this.H - b.y) < b.r + 20);
       b.state = this.btnState[b.key] ||= { held: false, cool: 0 };
       b.state.cool -= dt;
+      b.state.hov = easeHover(b.state.hov || 0, !hit && this.hoverNear(b.x, b.y, b.r + 20), dt);
       if (hit && !b.state.held && b.state.cool <= 0) {
         sfx.play('click', { x: b.x / this.W });
         if (b.rule) this.call(b.side, b.rule.id);
@@ -254,6 +263,74 @@ export default class PongScene {
     this.hitPops = this.hitPops.filter((h) => (h.t += dt) < 1.4);
     this.updatePads(dt, field);
     this.updateLastCup(dt);
+    this.updateAim(dt);
+  }
+
+  hoverNear(x, y, r) {
+    return this.hands.list.some((h) => h.state === 'hover' && (h.x - x) ** 2 + (h.y - y) ** 2 < r * r);
+  }
+
+  // Hover over a racked cup = target lock; touch beside it = call that cup.
+  updateAim(dt) {
+    const px = (CUP_MM / this.app.config.tableLengthMm) * this.W;
+    const cups = this.app.cups.cups;
+    const ids = new Set(cups.map((c) => c.id));
+    for (const [id, c] of this.calls) if (!ids.has(id) || (c.t += dt) > 9) this.calls.delete(id);
+    for (const h of this.hands.list) {
+      let best = null, bd = px * 1.3;
+      if (this.state === 'play') for (const c of cups) {
+        const d = Math.hypot(c.x * this.W - h.x, c.y * this.H - h.y);
+        if (d < bd) { bd = d; best = c; }
+      }
+      if (best && best.id !== h.cupId) { h.cupId = best.id; h.lock = 0; }
+      if (!best) h.cupId = null;
+      h.lock = best ? Math.min(1, (h.lock || 0) + dt * 2.5) : 0;
+      if (best && h.tapped && !this.calls.has(best.id)) {
+        this.calls.set(best.id, { t: 0, side: best.x < 0.5 ? 0 : 1 });
+        sfx.play('tick', { x: best.x, pitch: 1.3 });
+        this.fx.ring(best.x * this.W, best.y * this.H, { color: '255,213,74', radius: px * 1.4, life: 0.5, width: 6 });
+      }
+    }
+  }
+
+  drawAim(ctx) {
+    const px = (CUP_MM / this.app.config.tableLengthMm) * this.W, r = px * 0.56, t = this.time;
+    const byId = new Map(this.app.cups.cups.map((c) => [c.id, c]));
+    for (const [id, c] of this.calls) {
+      const cup = byId.get(id);
+      if (!cup) continue;
+      const x = cup.x * this.W, y = cup.y * this.H, a = Math.min(1, (9 - c.t) * 1.5);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.strokeStyle = '#ffd54a';
+      ctx.lineWidth = 5;
+      for (const rr of [r * 1.55, r * 2.05]) { ctx.beginPath(); ctx.arc(x, y, rr + Math.sin(t * 5) * 3, 0, 6.283); ctx.stroke(); }
+      ctx.restore();
+      this.facingText(ctx, 'CALLED', 1 - c.side, x + (c.side === 0 ? 1 : -1) * r * 2.7, y, '900 24px system-ui, sans-serif', '#ffd54a', a);
+    }
+    for (const h of [...this.hands.list, ...this.hands.fading]) {
+      const cup = h.cupId != null && byId.get(h.cupId);
+      const k = h.hover * (h.lock || 0);
+      if (!cup || k < 0.03) continue;
+      const x = cup.x * this.W, y = cup.y * this.H, side = cup.x < 0.5 ? 0 : 1;
+      const rgb = this.rgb[1 - side]; // the shooter's colour (they aim at the other end)
+      const close = 1 - (h.lock || 0);
+      const rr = r * (1.45 + close * 1.2);
+      ctx.save();
+      ctx.globalAlpha = k;
+      ctx.strokeStyle = `rgb(${rgb})`;
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.translate(x, y);
+      ctx.rotate(t * 1.2 + close * 2);
+      for (let i = 0; i < 4; i++) {
+        ctx.rotate(Math.PI / 2);
+        ctx.beginPath(); ctx.arc(0, 0, rr, -0.45, 0.45); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(rr + 6, 0); ctx.lineTo(rr + 22, 0); ctx.stroke();
+      }
+      ctx.restore();
+      if (h.lock > 0.95 && !this.calls.has(h.cupId)) this.facingText(ctx, 'TAP TO CALL IT', 1 - side, x + (side === 0 ? 1 : -1) * r * 2.9, y, '800 20px system-ui, sans-serif', `rgb(${rgb})`, h.hover);
+    }
   }
 
   updatePads(dt, field) {
@@ -262,6 +339,7 @@ export default class PongScene {
       const hit = field.touches.some((t) => Math.abs(t.x * this.W - b.x) < b.h / 2 + 15 && Math.abs(t.y * this.H - b.y) < b.w / 2 + 10);
       const st = this.btnState[b.key] ||= { held: false, cool: 0, hold: 0 };
       st.cool -= dt;
+      st.hov = easeHover(st.hov || 0, !hit && this.hands.list.some((h) => h.state === 'hover' && Math.abs(h.x - b.x) < b.h / 2 + 15 && Math.abs(h.y - b.y) < b.w / 2 + 10), dt);
       st.hold = hit ? st.hold + dt : 0;
       if (hit && !st.held && st.cool <= 0) {
         this.shooter[b.side] = b.pad;
@@ -453,6 +531,7 @@ export default class PongScene {
 
     this.drawLastCup(ctx);
     this.drawRacks(ctx);
+    this.drawAim(ctx);
     if (this.state === 'won' && !celebrating) this.drawStats(ctx);
     else if (!celebrating) this.drawScores(ctx);
     this.drawPads(ctx);
@@ -553,6 +632,7 @@ export default class PongScene {
     for (const b of this.pads || []) {
       const on = this.shooter[b.side] === b.pad, rgb = this.rgb[b.side], name = this.players[b.side][b.pad];
       const k = b.state && b.state.hold > 0.25 ? Math.min(1, (b.state.hold - 0.25) / 0.85) : 0;
+      if (b.state && b.state.hov > 0.02) hoverFrame(ctx, b.x, b.y, b.w, b.h, b.state.hov, { rgb, t: this.time, rot: b.side === 0 ? Math.PI / 2 : -Math.PI / 2, r: b.h / 2 });
       ctx.save();
       ctx.translate(b.x, b.y);
       ctx.rotate(b.side === 0 ? Math.PI / 2 : -Math.PI / 2);
@@ -689,6 +769,7 @@ export default class PongScene {
   }
 
   drawRuleButton(ctx, b) {
+    if (b.state && b.state.hov > 0.02) hoverHalo(ctx, b.x, b.y, b.r, b.state.hov, { rgb: this.rgb[b.side], t: this.time });
     const pressed = b.state && b.state.held, id = b.rule.id;
     const active = (id === 'fire' && this.streak.side === b.side && this.streak.n >= 3) ||
       this.marks.some((m) => m.kind === id && m.side === (id === 'rerack' ? 1 - b.side : b.side));
@@ -754,6 +835,7 @@ export default class PongScene {
   }
 
   drawButton(ctx, b) {
+    if (b.state && b.state.hov > 0.02) hoverHalo(ctx, b.x, b.y, b.r, b.state.hov, { rgb: this.rgb[b.side], t: this.time });
     if (b.search) return this.drawSearchButton(ctx, b);
     const pressed = b.state && b.state.held;
     ctx.save();

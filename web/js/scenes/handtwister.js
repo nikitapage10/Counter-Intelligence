@@ -7,11 +7,14 @@
 // Too slow to claim a call also loses. The calls come faster and faster; with music on, the
 // spinner lands on the beat and the claim window is counted in beats.
 // One player per side, or a team per side (more hands, more dots).
+// Two states: while a call is open, a hand HOVERING over a dot of the called colour gets a
+// "put it here" target lock (a wrong-colour dot shows a red cross instead); TOUCHING claims.
 
 import { Sparkles, glowSprite, clamp, rand } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { Confetti, TouchButton, drawButton, shade } from './games-common.js';
-import { face, label, panel, Shake, beatBump } from './arcade-common.js';
+import { face, label, panel, Shake, beatBump, hoverHalo } from './arcade-common.js';
+import { Hands } from './hands.js';
 
 const COLORS = [
   { name: 'RED', rgb: '255,60,75', hex: '#ff3c4b' },
@@ -153,6 +156,11 @@ export default class HandTwisterScene {
     this.confetti.update(dt);
     this.shake.update(dt);
     const pts = field.touches.map((t) => ({ x: t.x * W, y: t.y * H }));
+    (this.hands ||= new Hands()).update(dt, field, W, H);
+    for (const d of this.dots) {
+      const on = !d.claimed && this.hands.list.some((h) => h.state === 'hover' && (h.x - d.x) ** 2 + (h.y - d.y) ** 2 < (DOT_R + TOUCH_PAD) ** 2);
+      d.hov = (d.hov || 0) + ((on ? 1 : 0) - (d.hov || 0)) * Math.min(1, dt * 10);
+    }
 
     const startPressed = this.startBtn.update(dt, field, W, H); // every frame, so its re-arm state stays current
     if (this.state === 'setup' || (this.state === 'over' && this.stateT > 2.5)) {
@@ -237,6 +245,7 @@ export default class HandTwisterScene {
     this.shake.apply(ctx);
     this.drawHalves(ctx);
     for (const d of this.dots) this.drawDot(ctx, d);
+    for (const d of this.dots) if ((d.hov || 0) > 0.02 && this.state === 'claim') this.drawDotHover(ctx, d);
     if (this.state !== 'setup' && !(this.state === 'over' && this.stateT > 2.5)) this.drawSpinner(ctx);
     if (this.state === 'spin' || this.state === 'claim') this.drawCall(ctx);
     this.drawScores(ctx);
@@ -267,6 +276,27 @@ export default class HandTwisterScene {
     ctx.setLineDash([24, 18]);
     ctx.lineWidth = 4;
     ctx.beginPath(); ctx.moveTo(40, H / 2); ctx.lineTo(W / 2 - 200, H / 2); ctx.moveTo(W / 2 + 200, H / 2); ctx.lineTo(W - 40, H / 2); ctx.stroke();
+    ctx.restore();
+  }
+
+  // Hover over a dot during a call: target lock on the right colour, a red cross on a wrong one.
+  drawDotHover(ctx, d) {
+    const c = this.call, k = d.hov, t = this.time;
+    const right = c && c.side === d.side && c.color === d.color;
+    if (right) {
+      hoverHalo(ctx, d.x, d.y, DOT_R, k, { rgb: COLORS[d.color].rgb, t });
+      return;
+    }
+    ctx.save();
+    ctx.globalAlpha = k * 0.85;
+    ctx.strokeStyle = 'rgb(255,70,70)';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    const a = DOT_R * 0.55;
+    ctx.beginPath();
+    ctx.moveTo(d.x - a, d.y - a); ctx.lineTo(d.x + a, d.y + a);
+    ctx.moveTo(d.x + a, d.y - a); ctx.lineTo(d.x - a, d.y + a);
+    ctx.stroke();
     ctx.restore();
   }
 

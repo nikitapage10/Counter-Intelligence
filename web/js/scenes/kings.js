@@ -4,10 +4,13 @@
 // King's Cup goblet. Touch the ring to draw: the card flies out, flips, and its rule appears
 // (readable from both sides). Each King fills the cup a little more - the 4th King drinks it.
 // When the game ends, touch the ring again for a NEW GAME.
+// Two states: a hand HOVERING over the ring makes the card under it slide out, lift and peek its
+// corner up at you; TOUCHING draws that card, and it lands turned to face whoever drew it.
 
 import { sfx } from '../sfx.js';
 import { Sparkles, glowSprite, textBothSides, clamp, lerp, rand } from '../fx.js';
-import { CARD_W, CARD_H, newDeck, drawCard, flipPose, shade, fitBothSides, TouchButtons, roundRectPath, easeInOutCubic, easeOutCubic } from './cards-common.js';
+import { CARD_W, CARD_H, newDeck, drawCard, flipPose, shade, fitBothSides, TouchButtons, roundRectPath, easeInOutCubic, easeOutCubic, hoverFrame } from './cards-common.js';
+import { Hands } from './hands.js';
 
 const RC = { x: 500, y: 491 };   // ring centre (goblet)
 const RING_R = 370, RING_SCALE = 0.42;
@@ -45,6 +48,7 @@ export default class KingsScene {
     this.H = app.H;
     this.fx = new Sparkles();
     this.buttons = new TouchButtons(this.W, this.H);
+    this.hands = new Hands();
     this.time = 0;
     this.reset();
   }
@@ -73,7 +77,7 @@ export default class KingsScene {
 
   // ------------------------------------------------------------------------------ game flow
 
-  startDraw(at) {
+  startDraw(at, faceRot = 0) {
     const left = this.slots.filter((s) => !s.taken);
     if (!left.length) return;
     let slot;
@@ -92,7 +96,11 @@ export default class KingsScene {
     // shortest-way rotation from the ring angle to (nearly) upright
     let r0 = slot.rot % (Math.PI * 2);
     if (r0 > Math.PI) r0 -= Math.PI * 2;
-    this.anim = { card: slot.card, x0: slot.x, y0: slot.y, r0, r1: rand(-0.05, 0.05), t: 0 };
+    // land facing the person who drew it (shortest turn there)
+    let r1 = faceRot + rand(-0.05, 0.05);
+    while (r1 - r0 > Math.PI) r1 -= Math.PI * 2;
+    while (r1 - r0 < -Math.PI) r1 += Math.PI * 2;
+    this.anim = { card: slot.card, x0: slot.x, y0: slot.y, r0, r1, t: 0 };
     this.splash(slot.x, slot.y, 0.4, 0.6);
     sfx.play('card', { x: slot.x / this.W });
     this.fx.burst(slot.x, slot.y, { count: 16, color: '255,225,150', speed: 220, size: 14, life: 0.6 });
@@ -146,6 +154,7 @@ export default class KingsScene {
 
   update(dt, field) {
     this.time += dt;
+    this.hands.update(dt, field, this.W, this.H);
     this.fx.update(dt);
     this.fill += (this.kings / 4 - this.fill) * Math.min(1, dt * 1.5);
     this.ruleT += dt;
@@ -157,7 +166,11 @@ export default class KingsScene {
     const id = this.over ? 'new' : 'draw';
     const ready = !this.anim && (!this.over || this.overT > 1.6);
     const pressed = this.buttons.update(dt, field, [{ id, hit: inRing }], ready);
-    if (pressed === 'draw') this.startDraw(this.buttons.pressPoint('draw'));
+    if (pressed === 'draw') {
+      const at = this.buttons.pressPoint('draw');
+      const h = at && this.hands.nearest(at.x, at.y, 200);
+      this.startDraw(at, h ? h.edgeRot : 0);
+    }
     else if (pressed === 'new') {
       this.reset();
       sfx.play('whoosh', { x: RC.x / this.W, vol: 0.6 });
@@ -187,11 +200,11 @@ export default class KingsScene {
       }
     }
 
-    // ring cards near a hand pop outwards a little
-    const hands = field.touches.concat(field.hovers).map((b) => ({ x: b.x * this.W, y: b.y * this.H }));
+    // ring cards under a hovering hand slide out and peek (touching draws, see above)
     let near = null, nd = 120;
-    if (!this.over) {
-      for (const h of hands) {
+    if (!this.over && !this.anim) {
+      for (const h of this.hands.list) {
+        if (h.state !== 'hover') continue;
         for (const s of this.slots) {
           if (s.taken) continue;
           const d = Math.hypot(s.x - h.x, s.y - h.y);
@@ -200,6 +213,7 @@ export default class KingsScene {
       }
     }
     for (const s of this.slots) s.pop += ((s === near ? 1 : 0) - s.pop) * Math.min(1, dt * 10);
+    this.peekSlot = near;
   }
 
   onEvent(name, e) {
@@ -216,11 +230,13 @@ export default class KingsScene {
     shade(ctx, COUNT_X, this.H / 2, 260, 520, 0.45);
 
     // the ring of face-down cards
+    const peeks = [];
     for (const s of this.slots) {
       if (s.taken) continue;
-      const out = s.pop * 18;
-      drawCard(ctx, null, s.x + Math.cos(s.a) * out, s.y + Math.sin(s.a) * out, { scale: RING_SCALE, rot: s.rot, faceUp: false, lift: s.pop * 0.5 });
+      if (s.pop > 0.03) { peeks.push(s); continue; }
+      drawCard(ctx, null, s.x, s.y, { scale: RING_SCALE, rot: s.rot, faceUp: false });
     }
+    for (const s of peeks) this.drawPeek(ctx, s);
 
     this.drawGoblet(ctx);
     this.drawCrowns(ctx);
@@ -297,6 +313,46 @@ export default class KingsScene {
       ctx.fillRect(0, 0, this.W, this.H);
       ctx.restore();
     }
+  }
+
+  // A hovered ring card: slides out of the ring, lifts with a wobble and curls its corner up to
+  // show a sliver of its face.
+  drawPeek(ctx, s) {
+    const k = s.pop, t = this.time;
+    const out = k * 46, x = s.x + Math.cos(s.a) * out, y = s.y + Math.sin(s.a) * out;
+    const rot = s.rot + Math.sin(t * 7) * 0.04 * k, sc = RING_SCALE * (1 + 0.18 * k);
+    const w = CARD_W * sc, h = CARD_H * sc;
+    hoverFrame(ctx, x, y, w, h, k, { rgb: '255,215,120', t, rot, r: 10 });
+    drawCard(ctx, null, x, y, { scale: sc, rot, faceUp: false, lift: k * 0.9, glow: '#ffd977', glowAlpha: 0.6 * k });
+    const c = w * 0.42 * k, cy = -h / 2; // corner curl size; -y is the card's outer end (toward the players)
+    if (c < 3) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    // the card's face showing under the lifted corner 
+    ctx.beginPath();
+    ctx.moveTo(w / 2, cy + c);
+    ctx.lineTo(w / 2, cy);
+    ctx.lineTo(w / 2 - c, cy);
+    ctx.closePath();
+    ctx.save();
+    ctx.clip();
+    ctx.rotate(-rot);
+    ctx.translate(-x, -y);
+    drawCard(ctx, s.card, x, y, { scale: sc, rot, shadow: false });
+    ctx.restore();
+    // the curled-back flap (card back colour) folded over the diagonal
+    ctx.beginPath();
+    ctx.moveTo(w / 2, cy + c);
+    ctx.quadraticCurveTo(w / 2 - c * 0.55, cy + c * 0.55, w / 2 - c, cy);
+    ctx.lineTo(w / 2 - c * 0.92, cy + c * 0.92);
+    ctx.closePath();
+    ctx.fillStyle = '#7d1420';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,225,160,0.9)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Top-down goblet: foot, jewelled gold rim, and a liquid pool that grows with every King.

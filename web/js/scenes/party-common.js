@@ -5,6 +5,7 @@
 
 import { rand, clamp } from '../fx.js';
 export { shade } from './cards-common.js';
+export { hoverHalo, hoverFrame, aimLine, hoverReticle, easeHover } from './arcade-common.js';
 
 export const ICE = '150,215,255';
 export const GOLD = '255,205,110';
@@ -23,6 +24,7 @@ export class PressTarget {
     this.held = false;
     this.enabled = true;
     this.hot = 0; // 0..1 hover/touch highlight for drawing
+    this.hov = 0; // 0..1 hovering above it without touching (pre-glow)
     this.where = null; // canvas px of the touch that is inside, if any
     this.heldTime = 0;
   }
@@ -37,6 +39,7 @@ export class PressTarget {
     let hover = !!inside;
     if (!hover) for (const t of field.hovers) if (this.hit(t.x * W, t.y * H)) { hover = true; break; }
     this.hot += ((inside ? 1 : hover ? 0.5 : 0) - this.hot) * Math.min(1, dt * 10);
+    this.hov += ((hover && !inside && this.enabled ? 1 : 0) - this.hov) * Math.min(1, dt * 9);
     const pressed = !!inside && !this.held && this.timer <= 0 && this.enabled;
     this.held = !!inside;
     this.heldTime = inside ? this.heldTime + dt : 0;

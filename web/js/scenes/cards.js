@@ -23,7 +23,7 @@ import { sfx } from '../sfx.js';
 import { Sparkles, glowSprite, clamp, lerp, rand } from '../fx.js';
 import {
   RANKS, makeDeck, shuffle, newDeck, drawCard, drawSuit, flipPose, shade, TouchButtons,
-  roundRectPath, easeInOutCubic, isRed,
+  roundRectPath, easeInOutCubic, isRed, hoverHalo, hoverFrame,
 } from './cards-common.js';
 import { Confetti, FONT } from './games-common.js';
 
@@ -1591,6 +1591,14 @@ export default class CardTableScene {
     if (!g) this.renderPicker(ctx);
     else g.render(ctx);
     for (const s of this.specs()) if (s.draw !== false && !s.hold) this.drawButton(ctx, s);
+    // hover: every live button / tile pre-glows under a hand held above it; only a touch presses
+    for (const s of this.specs()) {
+      if (!s.press || s.disabled) continue;
+      const hv = this.buttons.hover(s.id);
+      if (hv < 0.02) continue;
+      if (s.shape === 'rect') hoverFrame(ctx, (s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2, s.x1 - s.x0, s.y1 - s.y0, hv, { rgb: s.rgb || GOLD, t: this.time, r: 24 });
+      else hoverHalo(ctx, s.x, s.y, s.r, hv, { rgb: s.rgb || GOLD, t: this.time });
+    }
     if (!(g && g.ranksOpen > 0)) this.renderBanner(ctx);
     this.fx.render(ctx);
     this.confetti.render(ctx);

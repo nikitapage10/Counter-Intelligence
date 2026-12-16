@@ -1,12 +1,15 @@
 // SNOW HOCKEY
 // Air hockey on a glowing ice rink. LEFT team defends the goal at the left short end, RIGHT team
-// the right one. Every hand (touching OR hovering) is a round paddle; hand speed is estimated by
-// matching blobs frame to frame, so a moving hand whacks the puck. First to 7 wins.
+// the right one. Every hand is a round paddle; hand speed is estimated by matching blobs frame to
+// frame, so a moving hand whacks the puck. First to 7 wins.
+// Two states: a HOVERING hand is a ghost mallet held just above the ice - it hits softer
+// (no power from the hand's swing) and shows an aim line: where the puck would go if you hit it
+// from there. A TOUCHING hand is the real mallet: full-power hits and a slap shockwave.
 // Hybrid look: a real scuffed hockey-ice photo (dimmed, faint ripple sheen, snowbank frost at the boards).
 
 import { sfx } from '../sfx.js';
 import { Sparkles, glowSprite, textBothSides, clamp, rand } from '../fx.js';
-import { TEAMS, font, Confetti, TapAnywhere, popText, dim, shade } from './games-common.js';
+import { TEAMS, font, Confetti, TapAnywhere, popText, dim, shade, aimLine } from './games-common.js';
 
 const WIN = 7;
 const PUCK_R = 34;
@@ -129,8 +132,10 @@ export default class HockeyScene {
         const d = Math.hypot(p.x - x, p.y - y);
         if (d < bd) { bd = d; best = p; }
       }
-      let vx = 0, vy = 0, px = x, py = y, age = 0;
+      let vx = 0, vy = 0, px = x, py = y, age = 0, solid = touch ? 1 : 0, wasTouch = false;
       if (best) {
+        wasTouch = best.touch;
+        solid = best.solid + ((touch ? 1 : 0) - best.solid) * Math.min(1, dt * 14);
         used.add(best);
         const ivx = (x - best.x) / Math.max(dt, 1 / 120), ivy = (y - best.y) / Math.max(dt, 1 / 120);
         vx = best.vx + (ivx - best.vx) * 0.6;
@@ -140,7 +145,12 @@ export default class HockeyScene {
         px = best.x; py = best.y;
         age = best.age + dt;
       }
-      next.push({ x, y, px, py, vx, vy, touch, age });
+      if (touch && !wasTouch && this.state === 'play') {
+        // mallet comes down onto the ice: slap
+        this.fx.ring(x, y, { radius: PADDLE_R * 2.2, color: TEAMS[x < W / 2 ? 0 : 1].rgb, life: 0.35, width: 8 });
+        sfx.play('clink', { x: x / W, vol: 0.25, pitch: 0.4 });
+      }
+      next.push({ x, y, px, py, vx, vy, touch, age, solid });
     }
     this.paddles = next;
   }
@@ -189,11 +199,13 @@ export default class HockeyScene {
           const nx = d > 0.001 ? dx / d : 0, ny = d > 0.001 ? dy / d : (p.y < this.H / 2 ? -1 : 1);
           p.x = x + nx * min;
           p.y = y + ny * min;
-          const rvx = p.vx - pd.vx, rvy = p.vy - pd.vy;
+          // a hovering (ghost) mallet hits softer (hands lift a little when swiping fast on the Kinect)
+          const pw = pd.touch ? 1 : 0.6, e = pd.touch ? 1.85 : 1.6;
+          const rvx = p.vx - pd.vx * pw, rvy = p.vy - pd.vy * pw;
           const vn = rvx * nx + rvy * ny;
           if (vn < 0) {
-            p.vx -= 1.85 * vn * nx;
-            p.vy -= 1.85 * vn * ny;
+            p.vx -= e * vn * nx;
+            p.vy -= e * vn * ny;
             const hit = -vn;
             p.spin += (rvx * ny - rvy * nx) * 0.004;
             if (hit > 250) {
@@ -310,6 +322,7 @@ export default class HockeyScene {
       ctx.restore();
     }
 
+    if (this.state === 'play') this._drawAim(ctx);
     this._drawPaddles(ctx);
     if (this.state === 'play' || (this.state === 'goal' && this.stateT < 0.25)) this._drawPuck(ctx);
     this.fx.render(ctx);
@@ -379,6 +392,49 @@ export default class HockeyScene {
     textBothSides(ctx, `FIRST TO ${WIN}`, W / 2, H / 2, H * 0.36, { font: font(26, 700), color: 'rgba(225,242,255,0.9)', glow: 'rgba(0,0,0,0.9)' });
   }
 
+  // Hovering mallets near the puck: dashed line of where a hit from here would send it (with
+  // board bounces), ending in an arrow - green-lit when it heads into the other team's goal.
+  _drawAim(ctx) {
+    const p = this.puck, { W, H } = this;
+    for (const pd of this.paddles) {
+      const k = (1 - pd.solid) * clamp((420 - Math.hypot(p.x - pd.x, p.y - pd.y)) / 160, 0, 1);
+      if (k < 0.03) continue;
+      let dx = p.x - pd.x, dy = p.y - pd.y;
+      const d = Math.hypot(dx, dy) || 1;
+      dx /= d; dy /= d;
+      const top = BORDER + PUCK_R, bot = H - BORDER - PUCK_R;
+      const pts = [[p.x, p.y]];
+      let x = p.x, y = p.y, left = 1100, goal = -1;
+      for (let b = 0; b < 3 && left > 0; b++) {
+        let tY = dy > 0 ? (bot - y) / dy : dy < 0 ? (top - y) / dy : Infinity;
+        let tX = dx > 0 ? (W - BORDER - x) / dx : dx < 0 ? (BORDER - x) / dx : Infinity;
+        const step = Math.min(tY, tX, left);
+        x += dx * step; y += dy * step; left -= step;
+        pts.push([x, y]);
+        if (step === tX) {
+          if (Math.abs(y - H / 2) < this.mouth / 2) goal = dx > 0 ? 0 : 1;
+          break;
+        }
+        if (step === tY) dy = -dy;
+      }
+      const mine = pd.x < W / 2 ? 0 : 1;
+      const rgb = goal === mine ? '120,255,160' : goal >= 0 ? '255,120,120' : '220,240,255';
+      ctx.save();
+      ctx.globalAlpha = k * 0.85;
+      ctx.strokeStyle = `rgba(${rgb},0.9)`;
+      ctx.lineWidth = 5;
+      ctx.setLineDash([14, 12]);
+      ctx.lineDashOffset = -this.time * 80;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length - 1; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+      ctx.restore();
+      const a = pts[pts.length - 2], b = pts[pts.length - 1];
+      aimLine(ctx, a[0], a[1], b[0], b[1], k, { rgb, t: this.time, width: 5, head: 30 });
+    }
+  }
+
   // Air-hockey mallets from above: soft shadow on the ice, glossy team-coloured plastic rim,
   // a recessed dish and a domed handle knob catching the arena lights.
   _drawPaddles(ctx) {
@@ -386,18 +442,20 @@ export default class HockeyScene {
     for (const pd of this.paddles) {
       const team = TEAMS[pd.x < this.W / 2 ? 0 : 1];
       const sp = Math.hypot(pd.vx, pd.vy);
-      const R = PADDLE_R, x = pd.x, y = pd.y;
+      const R = PADDLE_R * (1.08 - 0.08 * pd.solid), x = pd.x, y = pd.y;
+      const so = pd.solid, lift = 1 - so; // hovering mallets float: bigger, fainter, shadow further off
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = pd.touch ? 0.45 : 0.25;
+      ctx.globalAlpha = 0.25 + 0.2 * so;
       const g = R * 3 + Math.min(80, sp * 0.04);
       ctx.drawImage(glowSprite(team.rgb, 128), x - g / 2, y - g / 2, g, g);
       ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = pd.touch ? 1 : 0.6;
-      // shadow
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      // shadow on the ice
+      ctx.globalAlpha = 0.45 + 0.55 * so;
+      ctx.fillStyle = `rgba(0,0,0,${0.45 - 0.2 * lift})`;
       ctx.beginPath();
-      ctx.arc(x + 10, y + 14, R * 1.02, 0, Math.PI * 2);
+      ctx.arc(x + 10 + 26 * lift, y + 14 + 32 * lift, R * (1.02 - 0.1 * lift), 0, Math.PI * 2);
       ctx.fill();
+      ctx.globalAlpha = 0.55 + 0.45 * so;
       // outer rim
       const rim = ctx.createRadialGradient(x - R * 0.4, y - R * 0.45, R * 0.1, x, y, R);
       rim.addColorStop(0, '#ffffff');

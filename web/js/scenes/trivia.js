@@ -7,7 +7,7 @@
 // the losing team finishes their drink, then touch REMATCH to play again.
 
 import { Sparkles, glowSprite, clamp, rand } from '../fx.js';
-import { PressTarget, rectHit, circleHit, Deck, fitText, drawLines, bothSides, roundRect, easeOutBack } from './party-common.js';
+import { PressTarget, rectHit, circleHit, Deck, fitText, drawLines, bothSides, roundRect, easeOutBack, hoverFrame, hoverHalo } from './party-common.js';
 import { Confetti } from './games-common.js';
 import { sfx } from '../sfx.js';
 
@@ -424,7 +424,10 @@ export default class TriviaScene {
     if (st === 'win' || st === 'title') alpha = 0.55;
     if (st === 'intro') alpha = clamp(this.stateT / 0.5, 0.3, 1);
     const { x, y, w, h } = p;
-    const s = 1 + p.flash * 0.04 + p.target.hot * 0.02;
+    // hover over an answer you can still pick: it lifts and corner brackets close in (touch locks it)
+    const hv = st === 'ask' && !teamLocked ? p.target.hov : 0;
+    if (hv > 0.02) hoverFrame(ctx, x + w / 2, y + h / 2, w, h, hv, { rgb: '255,215,110', t: this.time, r: 18 });
+    const s = 1 + p.flash * 0.04 + p.target.hot * 0.02 + hv * 0.04;
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.translate(x + w / 2, y + h / 2);
@@ -631,6 +634,7 @@ export default class TriviaScene {
       ctx.globalAlpha = 0.5 + this.startBtn.hot * 0.4;
       ctx.drawImage(glowSprite(GOLD, 128), -230, -230, 460, 460);
       ctx.restore();
+      hoverHalo(ctx, cx, cy, 130, this.startBtn.hov, { rgb: GOLD, t });
       this._drawC(ctx, cx, cy, 96 * pulse);
       bothSides(ctx, cx, cy, 20, (c) => {
         c.font = font(34);

@@ -6,10 +6,13 @@
 // colour across the table. The round BUILD-UP pad in the middle starts an 8-second riser with an
 // accelerating snare roll and a countdown, ending in a DROP with a big (photosensitivity-safe:
 // one soft flash, no strobing) explosion.
+// Two states: a hand HOVERING over a pad arms it - the pad rises, half-lights and corner brackets
+// pulse in its colour; only a TOUCH plays it.
 // Audio starts on the first touch/click (browser autoplay rules) and runs through a compressor.
 
 import { Sparkles, glowSprite, textBothSides, clamp, rand } from '../fx.js';
 import { drawBeam } from './audio-common.js';
+import { hoverFrame } from './arcade-common.js';
 
 const TAU = Math.PI * 2;
 const FONT = 'system-ui, "Segoe UI", Arial, sans-serif';
@@ -410,6 +413,7 @@ export default class LaunchpadScene {
     const touched = field.touches.some(inside);
     const near = touched || field.hovers.some(inside);
     obj.hot += ((near ? 1 : 0) - obj.hot) * Math.min(1, dt * 10);
+    obj.hov = (obj.hov || 0) + ((near && !touched ? 1 : 0) - (obj.hov || 0)) * Math.min(1, dt * 9);
     let pressed = false;
     if (touched) {
       if (obj.free >= 0.1 && obj.since >= 0.18) { pressed = true; obj.since = 0; }
@@ -621,13 +625,15 @@ export default class LaunchpadScene {
 
     // pads
     for (const p of this.pads) {
-      const sc = 1 - p.flash * 0.05;
+      const hv = p.hov || 0;
+      const sc = 1 - p.flash * 0.05 + hv * 0.05;
       const s = p.img.size * sc;
+      if (hv > 0.02) hoverFrame(ctx, p.x, p.y, p.img.size, p.img.size, hv, { rgb: p.rgb, t: this.time, rot: p.rot, r: 24 });
       ctx.save();
       ctx.translate(p.x, p.y);
       if (p.rot) ctx.rotate(p.rot);
       ctx.drawImage(p.img.off, -s / 2, -s / 2, s, s);
-      const on = Math.max(p.flash, p.hot * 0.15, this._idleShimmer(p) * 0.3);
+      const on = Math.max(p.flash, p.hot * 0.15, hv * (0.3 + 0.12 * Math.sin(this.time * 8)), this._idleShimmer(p) * 0.3);
       if (on > 0.01) {
         ctx.globalAlpha = on;
         ctx.drawImage(p.img.on, -s / 2, -s / 2, s, s);

@@ -16,7 +16,7 @@ import { Sparkles, glowSprite, clamp, rand } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { Confetti, shade, drawTimerRing } from './games-common.js';
 import { face, label, panel, Btn, drawBtn, beatBump, Shake, roundRect } from './arcade-common.js';
-import { PressTarget, rectHit, fitText, drawLines } from './party-common.js';
+import { PressTarget, rectHit, fitText, drawLines, hoverFrame } from './party-common.js';
 
 const FONT = 'system-ui, "Segoe UI", Arial, sans-serif';
 const TEAMS = [
@@ -451,7 +451,9 @@ export default class PartyTriviaScene {
       else if (reveal && mine) rgb = '255,70,70';
     } else alpha = 0.3;
     const { x, y, w, h } = p, cx = x + w / 2, cy = y + h / 2;
-    const s = 1 + p.flash * 0.04 + p.target.hot * 0.02 + bump * 0.02;
+    const hv = (st === 'ask' && this.lock && this.lock[p.team] < 0) || (picking && p.team === this.picker) ? p.target.hov : 0;
+    if (hv > 0.02) hoverFrame(ctx, cx, cy, w, h, hv, { rgb, t, rot: p.rot || 0, r: 18 });
+    const s = 1 + p.flash * 0.04 + p.target.hot * 0.02 + bump * 0.02 + hv * 0.04;
     const strong = mine || (reveal && isCorrect) || (picking && p.team === this.picker);
     ctx.save();
     ctx.globalAlpha = alpha;
