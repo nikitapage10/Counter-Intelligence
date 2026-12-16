@@ -1,23 +1,40 @@
 // MILE HIGH
 // Game night at the stadium under the lights, seen from the blimp: a photo-real field with orange
-// and navy end zones (hybrid backdrop), and a live offense in orange against a navy defense.
-//  - THROW: touch the quarterback and drag to where you want the ball. Let go and it spirals out
-//    in a real 3D arc (it rises toward you and its shadow races across the turf). A flick is a
-//    bullet; a slow drag is a high lob that sails over defenders. Reach the end zone: TOUCHDOWN,
-//    with flame cannons in the end zone. Miss and it's INCOMPLETE.
-//  - DRAW THE PLAY: before the snap, trace a route with your finger starting on a receiver.
-//    The receivers then run your play, and keep it for the next snap.
-//  - DEFENCE: every cup is a defender with a reach ring; a low pass through it gets picked off.
-//  - Slap the edge of the table: the crowd stomps and an orange wave runs along the stands.
-//  - Nobody playing? The offense runs plays by itself.
-//  - Music: stomp-stomp-CLAP from the crowd on the beat, players bounce, and a drop sets off the
-//    end-zone flame cannons.
+// and navy end zones (hybrid backdrop), a live offense in orange against a navy defense, with a
+// small football engine underneath:
+//  - PHYSICS: the ball flies a real 3D arc (gravity, launch angle from the throw, spiral spin and
+//    nose wobble; it grows as it climbs toward the blimp camera while its shadow peels away on the
+//    turf). Catches depend on the ball's height at the receiver, contested balls, bobbles, tips off
+//    linemen's and defenders' hands, interceptions, and fumbles that bounce like a pointed ball does.
+//    Players have momentum: they accelerate, plant and cut, collide, get tackled with the combined
+//    momentum of both bodies, and tumble to the turf.
+//  - AI: receivers run crisp routes (plant-and-cut breaks, look back, come back to underthrown
+//    balls, fight for position), the defense plays a mix of man and zone (Cover 1 / 2 / 3), reads
+//    the quarterback's eyes and aim, breaks on the ball, blitzes sometimes, and safeties close on
+//    deep balls. The lines jostle at the snap: a pocket forms, the pocket clock runs down and a
+//    rusher sheds his block. Ball carriers pick lanes, juke and spin away from tacklers.
+//  - HOVER over the quarterback: he sets in the shotgun and every receiver shows open (green) /
+//    tight (gold) / covered (red); after the snap a hovering hand shows a ghost arc from the QB to
+//    the hand (the defense reads it). Hover over a receiver before the snap: his route plays as a
+//    ghost runner.
+//  - TOUCH the quarterback to snap and drag to aim (a power meter fills with distance; the flick
+//    speed picks a bullet or a lob); lift to throw. After the snap, touching anywhere aims there.
+//    Before the snap, a finger traced from a receiver draws his route (kept for later snaps).
+//  - Cups are defenders with a long reach. Slap the table edge: the stands stomp.
+//  - Downs and distance with chains on both sidelines, first-down line, referees signalling to
+//    each side, spikes / dances / team piles, slow motion on a touchdown, shake on big hits, crowd
+//    reactions and end-zone flame cannons. Nobody playing: the teams run varied plays by themselves.
+//  - Music: stomp-stomp-CLAP from the crowd on the beat; a drop sets off the flame cannons.
+// Everything on the field is drawn in photo coordinates (pinned to the slowly drifting backdrop).
 
 import { glowSprite, clamp, rand, loadImage } from '../fx.js';
 import { sfx } from '../sfx.js';
-import { proj, drawShadow, drawPlayer, Tracker, Fireworks3D, Flames, stadiumSfx, textAt, Callouts, inMenuZone, font } from './stadium-common.js';
+import { proj, drawShadow, shadowSprite, Fireworks3D, Flames, stadiumSfx, textAt, Callouts, inMenuZone, font, segDist } from './stadium-common.js';
+import { Hands } from './hands.js';
+import { stillView } from './winter-common.js';
+import { isNye } from '../party.js';
 
-// --- geometry traced from bg-milehigh.jpg (canvas px, 1920 x 982)
+// --- geometry traced from bg-milehigh.jpg (photo px, 1920 x 982)
 const END = [75, 1846];
 const GOAL = [230, 1693];
 const SIDE = [138, 845];
@@ -25,18 +42,51 @@ const CY = 491;
 const YD = (GOAL[1] - GOAL[0]) / 100; // px per yard
 const ORANGE = '251,79,20';
 const NAVY = '40,80,170';
+const GOLD = '255,206,120';
 const START_YD = 25;
+const G = 900; // gravity, px/s^2 (stylised: passes arc high enough to read from the blimp)
+const TAU = Math.PI * 2;
 
-const ROUTES = {
-  GO: [[0, 0], [760, 0]],
-  SLANT: [[0, 0], [70, 0], [420, -250]],
-  OUT: [[0, 0], [250, 0], [300, 150]],
-  POST: [[0, 0], [280, 0], [640, -260]],
-  CORNER: [[0, 0], [280, 0], [580, 210]],
-  CURL: [[0, 0], [330, 0], [290, -40]],
-  DIG: [[0, 0], [300, 0], [330, -380]],
+// Movement: top speed (px/s), acceleration (px/s^2), sprite size, mass.
+const SPEC = {
+  QB: { sp: 175, ac: 800, size: 84, m: 1 },
+  RB: { sp: 212, ac: 1000, size: 84, m: 1 },
+  WR: { sp: 208, ac: 1050, size: 82, m: 0.9 },
+  OL: { sp: 128, ac: 520, size: 94, m: 1.5 },
+  DL: { sp: 150, ac: 620, size: 94, m: 1.4 },
+  LB: { sp: 192, ac: 850, size: 88, m: 1.2 },
+  CB: { sp: 204, ac: 860, size: 82, m: 0.9 },
+  S: { sp: 202, ac: 840, size: 84, m: 1 },
 };
-const ROUTE_NAMES = Object.keys(ROUTES);
+
+// Routes: [forward, lateral] px; lateral > 0 runs toward the receiver's own sideline.
+const ROUTES = {
+  GO: [[0, 0], [950, 0]],
+  SLANT: [[0, 0], [70, 0], [480, -300]],
+  OUT: [[0, 0], [230, 0], [245, 260]],
+  POST: [[0, 0], [290, 0], [760, -330]],
+  CORNER: [[0, 0], [290, 0], [640, 240]],
+  CURL: [[0, 0], [330, 0], [295, -45]],
+  HITCH: [[0, 0], [165, 0], [140, -10]],
+  DIG: [[0, 0], [300, 0], [320, -470]],
+  COMEBACK: [[0, 0], [390, 0], [335, 70]],
+  DRAG: [[0, 0], [60, -40], [110, -560]],
+  SEAM: [[0, 0], [40, -40], [900, -70]],
+  WHEEL: [[0, 0], [40, 170], [190, 260], [800, 270]],
+  FLAT: [[0, 0], [40, 100], [130, 280]],
+};
+const STOPS = new Set(['CURL', 'HITCH', 'COMEBACK']);
+// Pass concepts for the self-running offense: [X (top WR), Z (bottom WR), slot, RB]
+const CONCEPTS = [
+  ['FOUR VERTS', 'GO', 'GO', 'SEAM', 'FLAT'],
+  ['SLANTS', 'SLANT', 'SLANT', 'HITCH', 'FLAT'],
+  ['SMASH', 'HITCH', 'CURL', 'CORNER', 'FLAT'],
+  ['MESH', 'DRAG', 'OUT', 'DIG', 'FLAT'],
+  ['POST WHEEL', 'POST', 'COMEBACK', 'WHEEL', 'FLAT'],
+  ['FLOOD', 'GO', 'OUT', 'CORNER', 'FLAT'],
+  ['DAGGER', 'DIG', 'GO', 'SEAM', 'FLAT'],
+];
+const CALLS = ['COVER 1', 'COVER 2', 'COVER 3'];
 
 export default class MileHighScene {
   static id = 'milehigh';
@@ -54,12 +104,19 @@ export default class MileHighScene {
     this.imgO = loadImage('fb-orange.png');
     this.imgD = loadImage('fb-navy.png');
     this.horse = loadImage('mh-horse.png');
+    this.spr = { O: null, D: null };
     this.ballSpr = makeBallSprites();
-    this.tracker = new Tracker(this.W, this.H);
+    this.refSpr = makeRefSprite();
+    this.vig = makeVignette();
+    this.hands = new Hands();
+    this.recs = new Map(); // hand id -> touch record (path, mode)
     this.fw = new Fireworks3D();
     this.flames = new Flames();
     this.calls = new Callouts();
-    this.pings = []; // rings where a cup was set down
+    this.pings = [];
+    this.puffs = [];
+    this.confetti = [];
+    this.view = stillView(app);
     this._buildCrowd();
     this.reset();
   }
@@ -68,37 +125,60 @@ export default class MileHighScene {
     this.time = 0;
     this.dir = 1;
     this.losYd = START_YD;
-    this.custom = [null, null, null]; // drawn routes (relative), per receiver
+    this.down = 1;
+    this.fdYd = START_YD + 10;
+    this.chain = null;
+    this.custom = [null, null, null, null]; // drawn routes (relative), per receiver
     this.stats = { td: 0, int: 0, comp: 0, att: 0 };
     this.waves = [];
-    this.ball = null;
-    this.drawing = new Map(); // track id -> receiver index (route being traced)
     this.idle = 0;
+    this.noHands = 0;
     this.horseGlow = 0;
     this.beatHop = 0;
     this.clapFlash = 0;
+    this.hype = { O: 0, D: 0 };
     this.lastSlap = [-9, -9];
+    this.shake = 0;
+    this.punch = null;
+    this.slow = 0;
+    this.timeScale = 1;
+    this.spot = null;
+    this.refs = [{ x: 960, y: SIDE[1] - 40, rot: 0, sig: 'idle', st: 0, ph: 0 }, { x: 960, y: SIDE[0] + 40, rot: Math.PI, sig: 'idle', st: 0, ph: 0 }];
     this.setupPlay(true);
   }
 
   destroy() {}
 
-  get los() { return this.dir > 0 ? GOAL[0] + this.losYd * YD : GOAL[1] - this.losYd * YD; }
+  get los() { return xOfYd(this.losYd, this.dir); }
+  get fdX() { return xOfYd(Math.min(100, this.fdYd), this.dir); }
 
   // ------------------------------------------------------------------ formation
   setupPlay(instant) {
     const d = this.dir, L = this.los;
-    const P = (x, y, team, role, extra = {}) => ({ hx: x, hy: y, x, y, z: 0, team, role, heading: team === 'O' ? (d > 0 ? 0 : Math.PI) : d > 0 ? Math.PI : 0, phase: Math.random() * 6, speed: 0, ...extra });
-    const players = [];
-    this.qb = P(L - 95 * d, CY, 'O', 'QB');
-    players.push(this.qb);
-    players.push(P(L - 170 * d, CY + 50, 'O', 'RB'));
-    for (let k = -2; k <= 2; k++) players.push(P(L - 24 * d, CY + k * 44, 'O', 'OL'));
-    this.wr = [P(L - 16 * d, CY - 275, 'O', 'WR'), P(L - 16 * d, CY + 275, 'O', 'WR'), P(L - 36 * d, CY - 165, 'O', 'WR')];
-    this.wr.forEach((w, i) => { w.idx = i; players.push(w); });
-    for (const k of [-66, -22, 22, 66]) players.push(P(L + 30 * d, CY + k, 'D', 'DL'));
-    this.db = [P(L + 125 * d, CY - 275, 'D', 'CB', { man: 0 }), P(L + 125 * d, CY + 275, 'D', 'CB', { man: 1 }), P(L + 160 * d, CY - 150, 'D', 'CB', { man: 2 }), P(L + 390 * d, CY + 40, 'D', 'S', { man: -1 })];
-    players.push(...this.db);
+    const facing = (team) => (team === 'O' ? (d > 0 ? 0 : Math.PI) : d > 0 ? Math.PI : 0);
+    const P = (x, y, team, role, extra = {}) => mkPlayer(clamp(x, END[0] + 30, END[1] - 30), y, team, role, facing(team), extra);
+    const O = [], D = [];
+    const slotSide = Math.random() < 0.5 ? -1 : 1;
+    this.qb = P(L - 78 * d, CY, 'O', 'QB');
+    this.rb = P(L - 118 * d, CY - slotSide * 46, 'O', 'RB');
+    O.push(this.qb, this.rb);
+    this.ol = [];
+    for (let k = -2; k <= 2; k++) { const p = P(L - 20 * d, CY + k * 40, 'O', 'OL'); this.ol.push(p); O.push(p); }
+    this.wr = [P(L - 14 * d, CY - 282, 'O', 'WR'), P(L - 14 * d, CY + 282, 'O', 'WR'), P(L - 30 * d, CY + slotSide * 168, 'O', 'WR')];
+    O.push(...this.wr);
+    this.recv = [...this.wr, this.rb];
+    this.recv.forEach((w, i) => { w.idx = i; });
+    // defense: front four, two backers, two corners, a nickel and two safeties
+    this.call = CALLS[(Math.random() * CALLS.length) | 0];
+    const press = this.call === 'COVER 2' || (this.call === 'COVER 1' && Math.random() < 0.5);
+    this.dl = [-66, -22, 22, 66].map((k) => P(L + 24 * d, CY + k, 'D', 'DL'));
+    this.lb = [P(L + 120 * d, CY - 72, 'D', 'LB'), P(L + 120 * d, CY + 72, 'D', 'LB')];
+    this.cb = [P(L + (press ? 40 : 110) * d, CY - 282, 'D', 'CB'), P(L + (press ? 40 : 110) * d, CY + 282, 'D', 'CB')];
+    this.nb = P(L + 95 * d, CY + slotSide * 168, 'D', 'CB');
+    const oneHigh = this.call !== 'COVER 2';
+    this.sf = [P(L + (oneHigh ? 400 : 360) * d, oneHigh ? CY : CY - 190, 'D', 'S'), P(L + (oneHigh ? 200 : 360) * d, oneHigh ? CY - slotSide * 120 : CY + 190, 'D', 'S')];
+    D.push(...this.dl, ...this.lb, ...this.cb, this.nb, ...this.sf);
+    const players = [...O, ...D];
     // keep old bodies so everyone jogs to the new spots instead of teleporting
     if (!instant && this.players) {
       const old = { O: this.players.filter((p) => p.team === 'O'), D: this.players.filter((p) => p.team === 'D') };
@@ -110,46 +190,88 @@ export default class MileHighScene {
           const dd = (o.x - p.hx) ** 2 + (o.y - p.hy) ** 2;
           if (dd < bd) { bd = dd; best = o; }
         }
-        if (best) { used.add(best); p.x = best.x; p.y = best.y; }
+        if (best) {
+          used.add(best);
+          p.x = best.x; p.y = best.y; p.heading = best.heading;
+          if (best.state !== 'up') { p.state = 'rise'; p.st = 0; p.fallDir = best.fallDir; }
+        }
       }
     }
     this.players = players;
-    this.routes = this.wr.map((w, i) => this.routeFor(i));
+    this.slotSide = slotSide;
+    this.concept = CONCEPTS[(Math.random() * CONCEPTS.length) | 0];
+    this.recv.forEach((w, i) => this.assignRoute(i));
     this.state = instant ? 'presnap' : 'reset';
     this.t = 0;
     this.carrier = null;
-    this.aim = null;
-    this.ball = null;
-    this.sacked = false;
+    this.ball = { mode: 'held', holder: this.qb, x: this.qb.x, y: this.qb.y, z: 34, vx: 0, vy: 0, vz: 0, spin: 0, spinRate: 0, wobble: 0, tumble: 0, tumbleRate: 0, trail: [], tried: new Map(), t: 0, pass: false, target: -1, bounces: 0 };
+    this.aimRec = null;
+    this.hoverAim = null;
+    this.eyes = null;
+    this.tackle = null;
+    this.result = null;
+    this.playType = 'pass';
+    this.cupPick = null;
+    this.celebrate = null;
+    this.spot = null;
+    this.byHuman = false;
+    this.fumbleT = 0;
+    this.pressure = 0;
+    this.pocketT = 0;
+    this.next = null;
+    for (const r of this.refs) r.sig = 'idle';
   }
 
-  // A receiver's route in absolute canvas px (custom drawn, or a random playbook route).
-  routeFor(i) {
-    const w = this.wr[i], d = this.dir;
-    let rel = this.custom[i];
-    let pts;
-    if (rel) pts = rel.map(([fx, ly]) => [w.hx + fx * d, w.hy + ly]);
+  assignRoute(i) {
+    const w = this.recv[i], d = this.dir;
+    const rel = this.custom[i];
+    let pts, name;
+    const side = w.role === 'RB' ? -Math.sign(w.hy - CY) || 1 : Math.sign(w.hy - CY) || 1;
+    if (rel) { pts = rel.map(([fx, ly]) => [w.hx + fx * d, w.hy + ly]); name = 'YOUR ROUTE'; }
     else {
-      const name = ROUTE_NAMES[(Math.random() * ROUTE_NAMES.length) | 0];
-      const side = Math.sign(w.hy - CY) || 1;
-      pts = ROUTES[name].map(([f, l]) => [w.hx + f * d, w.hy + l * side]);
+      name = this.concept[1 + i];
+      pts = ROUTES[name].map(([f, l]) => [w.hx + f * 0.82 * d, w.hy + l * side]);
     }
-    return pts.map(([x, y]) => [clamp(x, END[0] + 20, END[1] - 20), clamp(y, SIDE[0] + 26, SIDE[1] - 26)]);
+    w.route = pts.map(([x, y]) => [clamp(x, END[0] + 20, END[1] - 20), clamp(y, SIDE[0] + 26, SIDE[1] - 26)]);
+    w.routeName = name;
+    w.stopRoute = !rel && STOPS.has(name);
+    w.wi = 1;
   }
 
-  // Where receiver i will be after running for time s along its route.
-  routePos(i, s) {
-    const pts = this.routes[i];
-    let dist = Math.max(0, s * 260 - 30); // short build-up
-    for (let k = 1; k < pts.length; k++) {
-      const L = Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
-      if (dist <= L) {
-        const f = dist / L;
-        return [pts[k - 1][0] + (pts[k][0] - pts[k - 1][0]) * f, pts[k - 1][1] + (pts[k][1] - pts[k - 1][1]) * f];
-      }
-      dist -= L;
+  // Coverage: each defender gets a job for the play.
+  callDefense(blitzOK) {
+    const d = this.dir, L = this.los;
+    const Z = (f, y, r, deep = false) => ({ type: 'zone', ax: L + f * d, ay: y, r, deep });
+    const blitz = blitzOK && Math.random() < 0.32;
+    for (const p of this.dl) p.job = { type: 'rush' };
+    const [lb0, lb1] = this.lb, [cb0, cb1] = this.cb, [s0, s1] = this.sf, nb = this.nb;
+    const ss = this.slotSide;
+    if (this.call === 'COVER 1') {
+      cb0.job = { type: 'man', w: this.wr[0] };
+      cb1.job = { type: 'man', w: this.wr[1] };
+      nb.job = { type: 'man', w: this.wr[2] };
+      lb0.job = { type: 'man', w: this.rb };
+      lb1.job = blitz ? { type: 'rush', blitz: true } : Z(150, CY, 190);
+      s0.job = { type: 'deep' };
+      s1.job = Z(210, CY + ss * 60, 200);
+    } else if (this.call === 'COVER 3') {
+      cb0.job = Z(400, SIDE[0] + 130, 270, true);
+      cb1.job = Z(400, SIDE[1] - 130, 270, true);
+      s0.job = Z(440, CY, 270, true);
+      nb.job = Z(120, CY + ss * 270, 210);
+      s1.job = Z(120, CY - ss * 270, 210);
+      lb0.job = blitz && Math.random() < 0.5 ? { type: 'rush', blitz: true } : Z(160, CY - 105, 180);
+      lb1.job = lb0.job.type !== 'rush' && blitz ? { type: 'rush', blitz: true } : Z(160, CY + 105, 180);
+    } else {
+      cb0.job = Z(100, SIDE[0] + 90, 200);
+      cb1.job = Z(100, SIDE[1] - 90, 200);
+      s0.job = Z(390, CY - 190, 280, true);
+      s1.job = Z(390, CY + 190, 280, true);
+      nb.job = Z(150, CY + ss * 130, 180);
+      lb0.job = Z(160, CY - ss * 40, 180);
+      lb1.job = blitz ? { type: 'rush', blitz: true } : Z(160, CY - ss * 160, 180);
     }
-    return pts[pts.length - 1];
+    this.blitzers = this.players.filter((p) => p.team === 'D' && p.job.type === 'rush' && p.job.blitz);
   }
 
   // ------------------------------------------------------------------ crowd
@@ -163,12 +285,12 @@ export default class MileHighScene {
         for (let x = 24 + (r % 2) * 6; x < this.W - 20; x += 12.5) {
           if (x > 820 && x < 1100) continue; // the menu button's spot
           if (Math.random() < 0.08) continue;
-          fans.push({ x: x + rand(-2, 2), y: y + rand(-2, 2), band, c: cols[(Math.random() * cols.length) | 0], h: heads[(Math.random() * heads.length) | 0], ph: Math.random() * 6 });
+          const c = cols[(Math.random() * cols.length) | 0];
+          fans.push({ x: x + rand(-2, 2), y: y + rand(-2, 2), band, c, h: heads[(Math.random() * heads.length) | 0], ph: Math.random() * 6, navy: c === '#2a4f9a' || c === '#1d3c78', reach: 0 });
         }
       }
     }
     this.fans = fans;
-    // fan sprites: [shirt+head] combos cached on demand
     this.fanCache = new Map();
   }
 
@@ -209,202 +331,217 @@ export default class MileHighScene {
     setTimeout(() => stadiumSfx.clap(x / this.W, 0.5), 470);
   }
 
-  // ------------------------------------------------------------------ play logic
-  snap(byHuman) {
-    this.state = 'live';
-    this.t = 0;
-    this.idle = 0;
-    this.byHuman = byHuman;
-    this.autoThrowAt = byHuman ? 4.2 : rand(1.4, 2.1);
-    for (const p of this.players) { p.x = p.hx; p.y = p.hy; }
-    stadiumSfx.thump(this.qb.x / this.W, 0.5);
-    sfx.play('click', { x: this.qb.x / this.W, vol: 0.5 });
+  // ------------------------------------------------------------------ helpers
+  cupDefs() {
+    const v = this.view;
+    return this.app.cups.cups.map((c) => { const p = v.toPhoto(c.x * this.W, c.y * this.H); return { id: c.id, x: p.x, y: p.y }; });
   }
 
-  // Throw from the QB to (tx, ty). fast = a flicked bullet, else a lob.
-  throwTo(tx, ty, fast) {
-    if (this.ball || this.state !== 'live') return;
+  // Where a receiver will be in `T` seconds if he keeps running his route.
+  predict(w, T) {
+    let x = w.x, y = w.y;
+    const pts = w.route;
+    if (!pts || this.state === 'presnap' || this.state === 'reset') { x = w.hx; y = w.hy; }
+    if (!pts) return [x, y];
+    let rem = w.sp * 0.9 * Math.max(0, T - (this.state === 'live' ? 0 : 0.15));
+    let i = this.state === 'live' ? w.wi : 1;
+    while (rem > 0 && i < pts.length) {
+      const dx = pts[i][0] - x, dy = pts[i][1] - y, L = Math.hypot(dx, dy);
+      if (L >= rem) return [x + (dx / L) * rem, y + (dy / L) * rem];
+      x = pts[i][0]; y = pts[i][1]; rem -= L; i++;
+    }
+    if (rem > 0 && !w.stopRoute && pts.length > 1) {
+      const a = pts[pts.length - 2], b = pts[pts.length - 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      x += ((b[0] - a[0]) / L) * rem; y += ((b[1] - a[1]) / L) * rem;
+    }
+    return [clamp(x, END[0] + 20, END[1] - 20), clamp(y, SIDE[0] + 24, SIDE[1] - 24)];
+  }
+
+  flightT(D, k) { // k: 0 = lob ... 1 = bullet
+    const lob = 0.55 + D / 640, bullet = 0.3 + D / 1350;
+    return lob + (bullet - lob) * k;
+  }
+
+  // How open a receiver is: the head start (s) he has over the closest defender to the spot.
+  openness(w, k = 0.35) {
     const qb = this.qb;
-    const plan = (x, y) => {
-      const D = Math.hypot(x - qb.x, y - qb.y);
-      const T = (0.5 + D / 1100) * (fast ? 0.78 : 1.18);
-      return { D, T };
-    };
-    // aim assist: lead the receiver who will be nearest the spot when the ball gets there
-    let { T } = plan(tx, ty);
-    let best = null, bd = 210;
-    for (let pass = 0; pass < 2; pass++) {
-      best = null; bd = 210;
-      this.wr.forEach((w, i) => {
-        const [px, py] = this.predictWR(i, T);
-        const d = Math.hypot(px - tx, py - ty);
-        if (d < bd) { bd = d; best = { i, px, py }; }
-      });
-      if (best) {
-        tx = best.px;
-        ty = best.py;
-        T = plan(tx, ty).T;
+    let [px, py] = this.predict(w, 0.9);
+    const T = this.flightT(Math.hypot(px - qb.x, py - qb.y), k);
+    [px, py] = this.predict(w, T + 0.05);
+    let best = 9;
+    const pre = this.state !== 'live';
+    for (const p of this.players) {
+      if (p.team !== 'D' || p.state !== 'up' || p.engaged) continue;
+      if (p.role === 'DL' || (p.job && p.job.type === 'rush')) continue;
+      // how far short of the spot he'll still be when the ball gets there (he reads it late)
+      const reach = p.sp * 0.85 * Math.max(0, T - (pre ? 0.6 : 0.18));
+      best = Math.min(best, (Math.hypot(p.x - px, p.y - py) - 26 - reach) / 200);
+    }
+    for (const c of this.cupDefs()) {
+      if (segDist(c.x, c.y, qb.x, qb.y, px, py) < 100) best = Math.min(best, -0.5);
+      best = Math.min(best, (Math.hypot(c.x - px, c.y - py) - 100) / 200);
+    }
+    return { o: best, x: px, y: py, T };
+  }
+
+  statusColor(o) { return o > 0.32 ? '120,255,150' : o > 0 ? '255,205,90' : '255,85,80'; }
+
+  shakeIt(a, x, y) {
+    this.shake = Math.max(this.shake, a);
+    this.punch = { x, y, t: 0, a: Math.min(1, a / 12) };
+  }
+
+  puff(x, y, n = 3, col = '190,170,130') {
+    for (let i = 0; i < n; i++) this.puffs.push({ x: x + rand(-8, 8), y: y + rand(-8, 8), vx: rand(-40, 40), vy: rand(-40, 40), t: 0, life: rand(0.35, 0.6), s: rand(18, 30), col });
+    if (this.puffs.length > 60) this.puffs.splice(0, this.puffs.length - 60);
+  }
+
+  // ------------------------------------------------------------------ input (hover + touch)
+  handleHands(dt, field) {
+    const hands = this.hands, v = this.view, H = this.H;
+    hands.update(dt, field, this.W, H);
+    const live = new Set();
+    this.hoverQB = 0;
+    this.hoverWR = null;
+    this.hoverAim = null;
+    let bestAim = 0;
+    for (const h of hands.list) {
+      live.add(h.id);
+      const P = v.toPhoto(h.x, h.y);
+      h.px = P.x; h.py = P.y;
+      let rec = this.recs.get(h.id);
+      if (h.state === 'touch') {
+        if (!rec) {
+          rec = { id: h.id, h, x: P.x, y: P.y, sx: P.x, sy: P.y, path: [{ x: P.x, y: P.y }], mode: 'none', spd: [] };
+          this.recs.set(h.id, rec);
+          this.touchStart(rec, h);
+        }
+        rec.h = h;
+        rec.x = P.x; rec.y = P.y;
+        const last = rec.path[rec.path.length - 1];
+        if (Math.hypot(last.x - P.x, last.y - P.y) > 10) rec.path.push({ x: P.x, y: P.y });
+        rec.spd.push({ t: this.time, s: Math.hypot(h.vx, h.vy) });
+        while (rec.spd.length && this.time - rec.spd[0].t > 0.16) rec.spd.shift();
+      } else {
+        if (rec) { this.touchEnd(rec); this.recs.delete(h.id); }
+        // hover: what is the hand over?
+        if (h.hover < 0.05) continue;
+        if (this.state === 'presnap' || this.state === 'reset') {
+          const dq = Math.hypot(P.x - this.qb.x, P.y - this.qb.y);
+          if (dq < 170) this.hoverQB = Math.max(this.hoverQB, h.hover);
+          else {
+            let bi = -1, bd = 95;
+            this.recv.forEach((w, i) => { const dd = Math.hypot(P.x - w.x, P.y - w.y); if (dd < bd) { bd = dd; bi = i; } });
+            if (bi >= 0 && (!this.hoverWR || h.hover > this.hoverWR.a)) this.hoverWR = { i: bi, a: h.hover, h };
+          }
+        } else if (this.state === 'live' && this.qbHasBall() && this.playType === 'pass') {
+          const dq = Math.hypot(P.x - this.qb.x, P.y - this.qb.y);
+          if (dq < 150) this.hoverQB = Math.max(this.hoverQB, h.hover);
+          else if (P.y > SIDE[0] - 20 && P.y < SIDE[1] + 20 && h.hover > bestAim) { bestAim = h.hover; this.hoverAim = { x: P.x, y: P.y, a: h.hover, h }; }
+        }
       }
     }
-    const D = Math.hypot(tx - qb.x, ty - qb.y);
-    const apex = (40 + D * 0.32) * (fast ? 0.55 : 1.35);
-    this.ball = { x0: qb.x, y0: qb.y, x: qb.x, y: qb.y, z: 50, tx, ty, T, t: 0, apex, spin: 0, trail: [], state: 'air', target: best ? best.i : -1, tipped: new Set() };
-    this.stats.att++;
-    sfx.play('whoosh', { x: qb.x / this.W, vol: 0.5, pitch: fast ? 1.4 : 0.9 });
+    for (const [id, rec] of this.recs) if (!live.has(id)) { this.touchEnd(rec); this.recs.delete(id); }
+    // fans reach up toward a hand hovering over the stands
+    this.standHands = hands.list.filter((h) => h.y < 130 || h.y > H - 130);
   }
 
-  predictWR(i, ahead) {
-    const w = this.wr[i];
-    if (this.state === 'live') return this.routePos(i, this.t + ahead);
-    return [w.x, w.y];
-  }
-
-  // Most open receiver (for the auto quarterback).
-  openReceiver() {
-    let best = 0, bs = -1;
-    this.wr.forEach((w, i) => {
-      const [px, py] = this.predictWR(i, 0.9);
-      let near = 1e9;
-      for (const d of this.db) near = Math.min(near, Math.hypot(d.x - px, d.y - py));
-      for (const c of this.cupDefs()) near = Math.min(near, Math.hypot(c.x - px, c.y - py) - 60);
-      const score = near + (px - this.los) * this.dir * 0.25 + Math.random() * 60;
-      if (score > bs) { bs = score; best = i; }
-    });
-    return best;
-  }
-
-  cupDefs() {
-    return this.app.cups.cups.map((c) => ({ id: c.id, x: c.x * this.W, y: c.y * this.H }));
-  }
-
-  endPlay(kind, text, sub, x, y) {
-    this.state = 'dead';
-    this.t = 0;
-    this.result = kind;
-    this.calls.list = []; // one verdict at a time
-    const [cx, cy] = [clamp(x ?? 960, 640, 1280), CY]; // verdicts sit mid-field, readable from both sides
-    const big = kind === 'td';
-    const glow = kind === 'int' ? NAVY : ORANGE;
-    this.calls.add(text, big ? 960 : cx, big ? CY : cy, { px: big ? 104 : 74, color: kind === 'int' ? '#cfe0ff' : '#ffffff', glow, gap: big ? 150 : 95, life: big ? 3.6 : 2.4, sub });
-  }
-
-  touchdown(p) {
-    this.stats.td++;
-    this.endPlay('td', 'TOUCHDOWN!', 'MILE HIGH!', 960, CY);
-    const ez = this.dir > 0 ? [GOAL[1], END[1]] : [END[0], GOAL[0]];
-    const ex = (ez[0] + ez[1]) / 2;
-    this.flameBurst(this.dir > 0 ? 1 : 0, 2);
-    for (let i = 0; i < 5; i++) this.fw.launch(ex + rand(-60, 60), rand(200, 780), ex - this.dir * rand(100, 400), rand(220, 760), rand(380, 560), i % 2 ? ORANGE : '255,255,255', 0.3 + i * 0.25);
-    this.horseGlow = 1;
-    this.stompWave(0, ex);
-    this.stompWave(1, ex);
-    sfx.play('horn', { x: ex / this.W, vol: 0.7 });
-    sfx.play('cheer', { x: ex / this.W, vol: 0.9 });
-    setTimeout(() => sfx.play('win', { vol: 0.5 }), 600);
-    this.app.backdrop.splash(ex / this.W, 0.5, 2.5, 3);
-    p.spike = 0;
-  }
-
-  // Flame cannons along an end zone (0 = left/orange, 1 = right/navy).
-  flameBurst(side, rounds = 1) {
-    // cannons along the goal line and at the back corners (kept in from the edge: tall flames lean
-    // outward in perspective)
-    const gx = side ? GOAL[1] + 14 : GOAL[0] - 14, bx = side ? END[1] - 60 : END[0] + 60;
-    for (let r = 0; r < rounds; r++) {
-      const t0 = r * 0.9;
-      [180, 335, 491, 647, 802].forEach((y, i) => this.flames.fire(gx, y, { dur: 0.7, height: 360, delay: t0 + Math.abs(i - 2) * 0.07 }));
-      for (const y of [300, 682]) this.flames.fire(bx, y, { dur: 0.5, height: 200, delay: t0 + 0.25 });
-      setTimeout(() => sfx.play('fire', { x: gx / this.W, vol: 0.7 }), t0 * 1000);
+  touchStart(rec, h) {
+    const H = this.H;
+    if (h.y < 105 || h.y > H - 105) {
+      rec.mode = 'slap';
+      if (!inMenuZone(h.x, h.y, H)) this.stompWave(h.y < H / 2 ? 0 : 1, rec.x);
+      return;
+    }
+    if (this.state === 'presnap') {
+      if (Math.hypot(rec.x - this.qb.x, rec.y - this.qb.y) < 125) {
+        rec.mode = 'aim';
+        this.aimRec = rec;
+        this.snap(true);
+        return;
+      }
+      let bi = -1, bd = 90;
+      this.recv.forEach((w, i) => { const dd = Math.hypot(rec.x - w.x, rec.y - w.y); if (dd < bd) { bd = dd; bi = i; } });
+      if (bi >= 0) { rec.mode = 'route'; rec.ri = bi; rec.path = [{ x: this.recv[bi].x, y: this.recv[bi].y }]; sfx.play('tick', { x: h.x / this.W, vol: 0.4 }); }
+    } else if (this.state === 'live' && this.qbHasBall() && this.playType === 'pass' && !this.aimRec) {
+      rec.mode = 'aim';
+      this.aimRec = rec;
+      this.byHuman = true;
+      sfx.play('tick', { x: h.x / this.W, vol: 0.3, pitch: 0.8 });
     }
   }
+
+  touchEnd(rec) {
+    if (rec.mode === 'route') this.finishRoute(rec);
+    if (rec.mode === 'aim' && this.aimRec === rec) {
+      this.aimRec = null;
+      const qb = this.qb;
+      if (this.state === 'live' && this.qbHasBall() && Math.hypot(rec.x - qb.x, rec.y - qb.y) > 90) {
+        const spd = rec.spd.reduce((m, s) => Math.max(m, s.s), 0);
+        const k = clamp((spd - 260) / 900, 0, 1);
+        this.throwBall(rec.x, rec.y, k, 0.6);
+      }
+    }
+  }
+
+  finishRoute(rec) {
+    const i = rec.ri;
+    if (this.state !== 'presnap' || i === undefined) return;
+    const w = this.recv[i];
+    const pts = [[w.hx, w.hy]];
+    for (const p of rec.path) {
+      const l = pts[pts.length - 1];
+      if (Math.hypot(p.x - l[0], p.y - l[1]) > 28) pts.push([p.x, p.y]);
+    }
+    let len = 0;
+    for (let k = 1; k < pts.length; k++) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+    if (len < 90) return;
+    this.custom[i] = simplify(pts).map(([x, y]) => [(x - w.hx) * this.dir, y - w.hy]);
+    this.assignRoute(i);
+    sfx.play('chime', { x: w.x / this.W, vol: 0.45, pitch: 1.2 + i * 0.15 });
+    this.calls.add('PLAY CALLED', clamp(w.x + this.dir * 260, 520, 1400), clamp(w.y, 340, 640), { px: 40, color: '#ffd9c7', glow: ORANGE, gap: 70, life: 1.3 });
+  }
+
+  qbHasBall() { return this.ball && this.ball.mode === 'held' && this.ball.holder === this.qb; }
 
   // ------------------------------------------------------------------ update
   update(dt, field) {
     this.time += dt;
-    this.t += dt;
-    const W = this.W, H = this.H, d = this.dir;
+    this.view = stillView(this.app);
     const m = this.app.music;
-    this.tracker.update(dt, field.touches);
+    this.handleHands(dt, field);
+    if (field.touches.length) this.idle = 0; else this.idle += dt;
+    if (this.hands.list.length) this.noHands = 0; else this.noHands += dt;
+
+    // slow motion on the big moments
+    this.slow = Math.max(0, this.slow - dt);
+    this.timeScale += ((this.slow > 0 ? 0.28 : 1) - this.timeScale) * Math.min(1, dt * (this.slow > 0 ? 14 : 4));
+    const sdt = dt * this.timeScale;
+    this.t += sdt;
+
     this.horseGlow = Math.max(0, this.horseGlow - dt * 0.4);
     this.beatHop = Math.max(0, this.beatHop - dt * 5);
     this.clapFlash = Math.max(0, this.clapFlash - dt * 4);
-    if (field.touches.length) this.idle = 0;
-    else this.idle += dt;
+    this.hype.O = Math.max(0, this.hype.O - dt * 0.3);
+    this.hype.D = Math.max(0, this.hype.D - dt * 0.3);
+    this.shake = Math.max(0, this.shake - dt * 30);
+    if (this.punch && (this.punch.t += dt) > 0.5) this.punch = null;
 
-    // slap the edge: the crowd stomps
-    for (const tr of this.tracker.started) {
-      if (inMenuZone(tr.x, tr.y, H)) continue;
-      if (tr.y < 105) this.stompWave(0, tr.x);
-      else if (tr.y > H - 105) this.stompWave(1, tr.x);
-    }
+    for (const p of this.players) { p.wvx = 0; p.wvy = 0; p.look = null; }
 
-    // input by state
-    if (this.state === 'presnap') {
-      for (const tr of this.tracker.started) {
-        if (tr.y < 105 || tr.y > H - 105) continue;
-        if (Math.hypot(tr.x - this.qb.x, tr.y - this.qb.y) < 125) { this.aimId = tr.id; this.snap(true); break; }
-        // a finger on a receiver starts tracing a route
-        let bi = -1, bd = 90;
-        this.wr.forEach((w, i) => { const dd = Math.hypot(tr.x - w.x, tr.y - w.y); if (dd < bd) { bd = dd; bi = i; } });
-        if (bi >= 0) { this.drawing.set(tr.id, bi); sfx.play('tick', { x: tr.x / W, vol: 0.4 }); }
-      }
-      for (const tr of this.tracker.tracks) {
-        if (!this.drawing.has(tr.id)) continue;
-        const L = tr.path.length;
-        if (L > (tr._ticks || 0) + 4) { tr._ticks = L; sfx.play('tick', { x: tr.x / W, vol: 0.15, pitch: 1.4 }); }
-      }
-      for (const tr of this.tracker.ended) this.finishRoute(tr);
-      if (this.idle > 12 && !this.drawing.size) this.snap(false);
-    } else if (this.state === 'live') {
-      for (const tr of this.tracker.ended) this.finishRoute(tr);
-      const aimTr = this.tracker.tracks.find((t) => t.id === this.aimId);
-      if (aimTr) this.aim = { x: aimTr.x, y: aimTr.y };
-      const endedAim = this.tracker.ended.find((t) => t.id === this.aimId);
-      if (endedAim && !this.ball) {
-        this.aimId = null;
-        const moved = this.aim && Math.hypot(this.aim.x - this.qb.x, this.aim.y - this.qb.y) > 100;
-        if (moved) this.throwTo(this.aim.x, this.aim.y, endedAim.speed > 700);
-        else this.autoThrowAt = Math.min(this.autoThrowAt, this.t + 0.9);
-        this.aim = null;
-      }
-      if (!this.ball && this.t > this.autoThrowAt && !this.sacked) {
-        if (aimTr && this.aim && Math.hypot(this.aim.x - this.qb.x, this.aim.y - this.qb.y) > 100) this.throwTo(this.aim.x, this.aim.y, false);
-        else {
-          const i = this.openReceiver();
-          const [px, py] = this.predictWR(i, 0.9);
-          this.throwTo(px, py, Math.random() < 0.4);
-        }
-        this.aimId = null;
-        this.aim = null;
-      }
-      this.updateLive(dt);
-    } else if (this.state === 'run') {
-      this.updateRun(dt);
-    } else if (this.state === 'dead') {
-      if (this.ball) this.updateLooseBall(dt);
-      if (this.carrier && this.carrier.spike !== undefined) this.carrier.spike += dt;
-      if (this.t > (this.result === 'td' ? 3.6 : 2.6)) this.nextPlay();
-    } else if (this.state === 'reset') {
-      let moving = false;
-      for (const p of this.players) {
-        const dx = p.hx - p.x, dy = p.hy - p.y, dd = Math.hypot(dx, dy);
-        if (dd > 3) {
-          moving = true;
-          const st = Math.min(dd, 330 * dt);
-          p.x += (dx / dd) * st;
-          p.y += (dy / dd) * st;
-          p.heading = turn(p.heading, Math.atan2(dy, dx), dt * 8);
-          p.phase += dt * 12;
-        } else p.heading = turn(p.heading, p.team === 'O' ? (d > 0 ? 0 : Math.PI) : d > 0 ? Math.PI : 0, dt * 6);
-      }
-      if (!moving || this.t > 2.5) { this.state = 'presnap'; this.t = 0; for (const p of this.players) { p.x = p.hx; p.y = p.hy; } }
-    }
+    if (this.state === 'presnap') this.updatePresnap(sdt);
+    else if (this.state === 'live') this.updateLive(sdt);
+    else if (this.state === 'dead') this.updateDead(sdt);
+    else if (this.state === 'reset') this.updateReset(sdt);
 
-    // crowd waves
+    for (const p of this.players) integrate(p, sdt);
+    this.collide(sdt);
+    this.updateBall(sdt);
+    this.updateRefs(sdt);
+    this.updateChains(dt);
+
     for (const w of this.waves) w.t += dt;
     this.waves = this.waves.filter((w) => w.t < 2);
-
-    // music: stomp, stomp, CLAP
     if (m) {
       if (m.onBeat) {
         const k = m.count % 4;
@@ -420,241 +557,1045 @@ export default class MileHighScene {
         this.stompWave(1, 1620);
       }
     }
-
+    for (const p of this.puffs) { p.t += sdt; p.x += p.vx * sdt; p.y += p.vy * sdt; }
+    this.puffs = this.puffs.filter((p) => p.t < p.life);
+    for (const c of this.confetti) {
+      c.t += sdt;
+      c.vz = Math.max(-90, c.vz - 260 * sdt);
+      c.x += c.vx * sdt; c.y += c.vy * sdt; c.z += c.vz * sdt;
+      c.vx *= 1 - sdt * 0.8; c.vy *= 1 - sdt * 0.8;
+      c.ph += c.spin * sdt;
+    }
+    this.confetti = this.confetti.filter((c) => c.z > 0 && c.t < 5);
     this.flames.update(dt);
     this.fw.update(dt);
     this.calls.update(dt);
     this.pings = this.pings.filter((p) => (p.t += dt) < 0.8);
   }
 
-  finishRoute(tr) {
-    const i = this.drawing.get(tr.id);
-    if (i === undefined) return;
-    this.drawing.delete(tr.id);
-    if (this.state !== 'presnap') return;
-    const w = this.wr[i];
-    const pts = [[w.hx, w.hy]];
-    for (const p of tr.path) {
-      const l = pts[pts.length - 1];
-      if (Math.hypot(p.x - l[0], p.y - l[1]) > 28) pts.push([p.x, p.y]);
-    }
-    let len = 0;
-    for (let k = 1; k < pts.length; k++) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
-    if (len < 90) return;
-    this.custom[i] = pts.map(([x, y]) => [(x - w.hx) * this.dir, y - w.hy]);
-    this.routes[i] = this.routeFor(i);
-    sfx.play('chime', { x: w.x / this.W, vol: 0.45, pitch: 1.2 + i * 0.15 });
-    this.calls.add('PLAY CALLED', clamp(w.x + this.dir * 260, 520, 1400), clamp(w.y, 340, 640), { px: 40, color: '#ffd9c7', glow: ORANGE, gap: 70, life: 1.3 });
-  }
-
-  updateLive(dt) {
-    const d = this.dir, qb = this.qb;
-    // receivers run their routes; if a ball is coming their way they go and get it
-    this.wr.forEach((w, i) => {
-      let [tx, ty] = this.routePos(i, this.t);
-      const b = this.ball;
-      const homing = b && b.state === 'air' && b.target === i && b.T - b.t < 1.3;
-      if (homing) { tx = b.tx; ty = b.ty; }
-      this.moveTo(w, tx, ty, homing ? 380 : 300, dt);
-    });
-    // QB drops back
-    this.moveTo(qb, qb.hx - d * 45, qb.hy, 120, dt);
+  updateReset(dt) {
+    let far = 0;
     for (const p of this.players) {
-      if (p.role === 'OL') this.moveTo(p, p.hx - d * 12, p.hy, 50, dt);
-      if (p.role === 'RB') this.moveTo(p, p.hx + d * 10, p.hy - 40, 80, dt);
-      if (p.role === 'DL') {
-        // rush the passer (the line holds them up for a while)
-        const push = this.t < 1.2 ? 20 : 58;
-        this.moveTo(p, qb.x, qb.y + (p.hy - CY) * 0.3, push, dt);
-        if (!this.ball && !this.sacked && Math.hypot(p.x - qb.x, p.y - qb.y) < 40) this.sack(p);
-      }
+      if (p.state !== 'up') continue;
+      const dd = Math.hypot(p.hx - p.x, p.hy - p.y);
+      far = Math.max(far, dd);
+      if (dd > 4) steer(p, p.hx, p.hy, 0.62, 60);
+      else p.look = p.face;
     }
-    // man coverage, a step slower than the receivers
-    for (const db of this.db) {
-      if (db.man >= 0) {
-        const w = this.wr[db.man];
-        // trail a step behind, on the inside shoulder
-        this.moveTo(db, w.x - d * 26, w.y + Math.sign(CY - w.y) * 30, 240, dt);
-      } else {
-        let deep = this.wr[0];
-        for (const w of this.wr) if ((w.x - deep.x) * d > 0) deep = w;
-        this.moveTo(db, Math.max(deep.x * d + 120, db.hx * d) * d, (deep.y + CY) / 2, 225, dt);
-      }
+    if (far < 8 || this.t > 3.2) {
+      this.state = 'presnap';
+      this.t = 0;
+      for (const p of this.players) { p.x = p.hx; p.y = p.hy; p.vx = p.vy = 0; p.heading = p.face; if (p.state !== 'up') { p.state = 'up'; p.z = 0; } }
     }
-    if (this.ball) this.updateBall(dt);
   }
 
-  sack(p) {
-    this.sacked = true;
-    p.z = 0;
-    stadiumSfx.thump(this.qb.x / this.W, 0.8);
-    stadiumSfx.whistle(0.5, 0.4);
-    this.losYd = clamp(this.losYd - 7, 1, 95);
-    this.endPlay('sack', 'SACKED!', 'LOSS OF 7', this.qb.x, this.qb.y);
+  updatePresnap(dt) {
+    for (const p of this.players) {
+      p.look = p.face;
+      steer(p, p.hx, p.hy, 0.3, 30);
+    }
+    // the QB reads the defense while a hand hovers over him: head on a swivel
+    if (this.hoverQB > 0.2) this.qb.look = this.qb.face + Math.sin(this.time * 2.6) * 0.9;
+    // autoplay: snap quickly when nobody's around, or after a while without a touch
+    const quiet = this.noHands > 4 && this.t > 1.7;
+    if ((quiet || this.idle > (this.hands.list.length ? 20 : 12)) && !this.recs.size) this.snap(false);
+  }
+
+  snap(byHuman) {
+    this.state = 'live';
+    this.t = 0;
+    this.idle = 0;
+    this.byHuman = byHuman;
+    const customAny = this.custom.some((c) => c);
+    this.playType = !byHuman && !customAny && Math.random() < 0.26 ? 'run' : 'pass';
+    this.callDefense(true);
+    for (const p of this.players) { p.x = p.hx; p.y = p.hy; p.vx = p.vy = 0; p.state = 'up'; p.z = 0; }
+    // pass protection: every rusher is picked up by the nearest lineman; the RB picks up a blitzer
+    const rushers = this.players.filter((p) => p.team === 'D' && p.job.type === 'rush');
+    const base = this.t + (this.playType === 'run' ? rand(0.7, 1.2) : rand(2.5, 3.6)) - (this.blitzers.length ? 0.5 : 0);
+    let first = true;
+    const used = new Set();
+    for (const r of [...rushers].sort(() => Math.random() - 0.5)) {
+      let best = null, bd = 1e9;
+      const pool = r.job.blitz && this.playType === 'pass' ? [this.rb, ...this.ol] : this.ol;
+      for (const o of pool) { if (used.has(o)) continue; const dd = Math.hypot(o.x - r.x, o.y - r.y); if (dd < bd) { bd = dd; best = o; } }
+      r.shedAt = first ? base : base + rand(0.3, 1.6);
+      first = false;
+      if (best && bd < 260) {
+        used.add(best);
+        r.engaged = best; best.engaged = r;
+        r.ex = (r.x + best.x) / 2; r.ey = (r.y + best.y) / 2;
+        if (best === this.rb) { this.rb.route = null; r.shedAt = base + rand(0.4, 1.0); }
+      } else r.shedAt = 0; // unblocked
+    }
+    this.pocketT = base;
+    // the auto quarterback's progression
+    this.reads = [0, 1, 2, 3].sort(() => Math.random() - 0.5);
+    this.readI = 0;
+    this.readT = 0.8;
+    this.holeY = CY + (Math.random() < 0.5 ? -1 : 1) * (Math.random() < 0.5 ? 40 : 120);
+    stadiumSfx.thump(this.qb.x / this.W, 0.5);
+    sfx.play('click', { x: this.qb.x / this.W, vol: 0.5 });
+    if (!byHuman) this.calls.add(this.playType === 'run' ? 'HANDOFF' : this.concept[0], clamp(this.los, 520, 1400), CY, { px: 34, color: '#ffe8d0', glow: ORANGE, gap: 300, life: 1.2 });
+  }
+
+  // ------------------------------------------------------------------ the play
+  updateLive(dt) {
+    const qb = this.qb, b = this.ball;
+    this.aimPt = this.aimRec ? { x: this.aimRec.x, y: this.aimRec.y } : this.hoverAim ? { x: this.hoverAim.x, y: this.hoverAim.y } : this.eyes;
+    const holder = b.mode === 'held' ? b.holder : null;
+    this.updateTrenches(dt);
+    if (holder === qb) this.updateQB(dt);
+    else if (qb.state === 'up' && qb !== this.carrier) {
+      if (qb.engaged) { qb.engaged.engaged = null; qb.engaged = null; }
+      steer(qb, qb.x + this.dir * 10, qb.y, 0.2, 20);
+    }
+    if (this.carrier) this.carrierAI(this.carrier, dt);
+    // receivers (defenders read a slightly lagged picture of them)
+    const lk = 1 - Math.exp(-dt / 0.22);
+    for (const w of this.recv) {
+      if (w.lx === undefined) { w.lx = w.x; w.ly = w.y; w.lvx = 0; w.lvy = 0; }
+      w.lx += (w.x - w.lx) * lk; w.ly += (w.y - w.ly) * lk;
+      w.lvx += (w.vx - w.lvx) * lk; w.lvy += (w.vy - w.lvy) * lk;
+    }
+    for (const w of this.recv) {
+      if (w === this.carrier || w.state !== 'up' || w.engaged) continue;
+      if (b.mode === 'air') this.playBall(w, dt, true);
+      else if (b.mode === 'loose') this.chaseLoose(w);
+      else if (this.carrier) this.blockFor(w, this.carrier);
+      else if (this.playType === 'run' && w.role === 'RB') { /* handled by the handoff */ }
+      else this.runRoute(w, dt);
+    }
+    if (this.playType === 'run' && holder === qb) this.handoff(dt);
+    for (const o of this.ol) {
+      if (o.state !== 'up' || o.engaged) continue;
+      if (this.carrier && this.carrier !== qb) this.blockFor(o, this.carrier);
+      else if (b.mode === 'loose') this.chaseLoose(o);
+      else steer(o, o.hx - this.dir * 18, o.hy, 0.4, 30);
+    }
+    // defense
+    for (const p of this.players) {
+      if (p.team !== 'D' || p.state !== 'up' || p.engaged) continue;
+      if (p.job.type === 'rush' && holder === qb && !this.carrier) {
+        steer(p, qb.x, qb.y, 1, 0);
+        continue;
+      }
+      if (this.carrier && this.carrier.team === 'O') this.pursue(p, this.carrier);
+      else if (this.carrier) this.blockFor(p, this.carrier);
+      else if (b.mode === 'air') this.playBall(p, dt, false);
+      else if (b.mode === 'loose') this.chaseLoose(p);
+      else this.cover(p, dt);
+    }
+    // an interception return: the offense turns into tacklers
+    if (this.carrier && this.carrier.team === 'D') for (const p of this.players) if (p.team === 'O' && p.state === 'up' && !p.engaged && p !== this.carrier) this.pursue(p, this.carrier);
+    this.checkTackles(dt);
+    if (this.t > 14 && this.state === 'live') this.endPlay('tackle', (holder || b).x);
+  }
+
+  // Offensive line vs defensive line: engaged pairs lean on a shared contact point that drifts
+  // toward the quarterback (pass) or gets driven off the hole (run). At its shed time a rusher
+  // swims past and the blocker can lose his feet.
+  updateTrenches(dt) {
+    const qb = this.qb, d = this.dir, b = this.ball;
+    const run = this.playType === 'run';
+    for (const r of this.players) {
+      if (r.team !== 'D' || !r.engaged) continue;
+      const o = r.engaged;
+      if (o.state !== 'up' || r.state !== 'up' || o.engaged !== r) { r.engaged = null; if (o.engaged === r) o.engaged = null; continue; }
+      const thrown = b.mode !== 'held' || b.holder !== qb;
+      if (this.t >= r.shedAt || (thrown && this.t > r.shedAt - 1.2 && !run)) {
+        r.engaged = null; o.engaged = null;
+        const side = Math.random() < 0.5 ? -1 : 1;
+        r.vx += -d * 60; r.vy += side * 140;
+        if (Math.random() < 0.35) knockDown(o, -d * 40, -side * 60, 60);
+        else o.stumble = 0.5;
+        this.puff(o.x, o.y, 3);
+        if (!thrown && !run) stadiumSfx.thump(r.x / this.W, 0.25);
+        continue;
+      }
+      const tgt = this.carrier && run ? this.carrier : qb;
+      let ux = tgt.x - r.ex, uy = tgt.y - r.ey;
+      const ul = Math.hypot(ux, uy) || 1;
+      ux /= ul; uy /= ul;
+      if (run) {
+        r.ex += d * 22 * dt;
+        r.ey += Math.sign(r.ey - this.holeY || 1) * 34 * dt;
+      } else if (!thrown) {
+        const push = 10 + 9 * this.t;
+        r.ex += ux * push * dt;
+        r.ey += uy * push * dt;
+      }
+      const j = Math.sin(this.time * 9 + r.seed) * 5;
+      const jx = -uy * j, jy = ux * j;
+      steer(r, r.ex - ux * 14 + jx, r.ey - uy * 14 + jy, 1, 25);
+      steer(o, r.ex + ux * 14 + jx, r.ey + uy * 14 + jy, 1, 25);
+      r.look = Math.atan2(uy, ux);
+      o.look = Math.atan2(-uy, -ux);
+      r.handsUp = qb.throwAnim > 0 || (b.mode === 'air' && b.t < 0.3);
+    }
+  }
+
+  updateQB(dt) {
+    const qb = this.qb, d = this.dir;
+    const setX = qb.hx - d * 44;
+    // the most dangerous free rusher
+    let fr = null, fd = 1e9;
+    for (const p of this.players) {
+      if (p.team !== 'D' || p.state !== 'up' || p.engaged) continue;
+      const dd = Math.hypot(p.x - qb.x, p.y - qb.y);
+      if (dd < fd) { fd = dd; fr = p; }
+    }
+    this.pressure = fr ? clamp(1 - (fd - 40) / 200, 0, 1) : 0;
+    if (this.t < 0.7) steer(qb, setX, qb.hy, 0.85, 20);
+    else if (fr && fd < 170) {
+      // feel the rush: slide away inside the pocket
+      const ax = qb.x - fr.x, ay = qb.y - fr.y, al = Math.hypot(ax, ay) || 1;
+      steer(qb, clamp(qb.x + (ax / al) * 80, Math.min(this.los - d * 170, this.los - d * 30), Math.max(this.los - d * 170, this.los - d * 30)), clamp(qb.y + (ay / al) * 80, CY - 170, CY + 170), 0.75, 0);
+    } else steer(qb, setX, qb.y + (qb.hy - qb.y) * 0.3, 0.4, 30);
+    const aim = this.aimPt;
+    if (aim) qb.look = Math.atan2(aim.y - qb.y, aim.x - qb.x);
+    // the auto quarterback: progression reads (also takes over if a human snapped and walked off)
+    const human = this.byHuman && (this.aimRec || this.hands.list.length || this.noHands < 1.2);
+    if (human) return;
+    const w = this.recv[this.reads[this.readI]];
+    const usable = w.route && w.state === 'up';
+    const o = usable ? this.openness(w, 0.4) : null;
+    if (o) this.eyes = { x: o.x, y: o.y };
+    if (this.t < this.readT) return;
+    const thresh = 0.14 - Math.max(0, this.t - 1) * 0.25;
+    const hurry = this.pressure > 0.6;
+    let pick = o && (o.o > thresh || (hurry && o.o > -0.15)) ? o : null;
+    if (!pick && (hurry || this.t > 1.9)) {
+      // late in the down: take the best look on the field
+      for (const r of this.recv) {
+        if (!r.route || r.state !== 'up') continue;
+        const q = this.openness(r, 0.4);
+        q.score = q.o - Math.hypot(q.x - qb.x, q.y - qb.y) / 1500;
+        if (q.o > (hurry ? -0.1 : thresh) && (!pick || q.score > pick.score)) pick = q;
+      }
+    }
+    if (pick) {
+      const D = Math.hypot(pick.x - qb.x, pick.y - qb.y);
+      this.throwBall(pick.x, pick.y, clamp(1 - D / 900, 0.1, 0.85) * rand(0.7, 1.1), 0.85);
+    } else if (this.pressure > 0.8 && Math.random() < 0.5 && this.t > 2) {
+      // throw it away: over everyone's head, out of bounds
+      const sy = qb.y < CY ? SIDE[0] - 60 : SIDE[1] + 60;
+      this.throwBall(qb.x + d * rand(120, 300), sy, 0.5, 0);
+      this.calls.add('THROWN AWAY', clamp(qb.x, 520, 1400), CY, { px: 36, color: '#ffffff', gap: 250, life: 1.1 });
+    } else {
+      this.readI = (this.readI + 1) % this.reads.length;
+      this.readT = this.t + 0.4;
+    }
+  }
+
+  handoff(dt) {
+    const qb = this.qb, rb = this.rb, d = this.dir;
+    const meshX = qb.hx - d * 10, meshY = (qb.hy + rb.hy) / 2;
+    steer(qb, meshX, meshY + (qb.hy - rb.hy) * 0.3, 0.7, 10);
+    steer(rb, meshX + d * 10, meshY, 1, 0);
+    if (this.t > 0.42 || Math.hypot(qb.x - rb.x, qb.y - rb.y) < 34) {
+      this.ball.holder = rb;
+      this.carrier = rb;
+      rb.runA = d > 0 ? 0 : Math.PI;
+      sfx.play('tick', { x: rb.x / this.W, vol: 0.3, pitch: 0.7 });
+    }
+  }
+
+  runRoute(w, dt) {
+    const pts = w.route;
+    if (!pts) { steer(w, w.hx - this.dir * 10, w.hy, 0.3, 20); return; }
+    if (w.wi < pts.length) {
+      const [tx, ty] = pts[w.wi];
+      if (Math.hypot(tx - w.x, ty - w.y) < 16) {
+        const nx = pts[w.wi + 1];
+        if (nx) {
+          // a crisp cut: plant and redirect the momentum
+          const a0 = Math.atan2(w.vy, w.vx), a1 = Math.atan2(nx[1] - ty, nx[0] - tx);
+          const amt = Math.abs(angDiff(a1, a0));
+          if (amt > 0.45) {
+            const sp = Math.hypot(w.vx, w.vy) * (1 - 0.32 * Math.min(1, amt / 1.6));
+            w.vx = Math.cos(a1) * sp; w.vy = Math.sin(a1) * sp;
+            w.cut = 0.25;
+            this.puff(w.x, w.y, 2);
+          }
+        }
+        w.wi++;
+      } else steer(w, tx, ty, 1, 0);
+    } else if (w.stopRoute) {
+      // sit down in the hole, face the quarterback, slide away from the closest defender
+      let nd = null, ndd = 1e9;
+      for (const p of this.players) if (p.team === 'D' && p.state === 'up') { const dd = Math.hypot(p.x - w.x, p.y - w.y); if (dd < ndd) { ndd = dd; nd = p; } }
+      if (nd && ndd < 90) steer(w, w.x + (w.x - nd.x) * 0.6, w.y + (w.y - nd.y) * 0.6, 0.35, 0);
+      w.look = Math.atan2(this.qb.y - w.y, this.qb.x - w.x);
+    } else {
+      const a = pts[pts.length - 2], z = pts[pts.length - 1];
+      const L = Math.hypot(z[0] - a[0], z[1] - a[1]) || 1;
+      steer(w, clamp(w.x + ((z[0] - a[0]) / L) * 200, END[0] + 30, END[1] - 30), clamp(w.y + ((z[1] - a[1]) / L) * 200, SIDE[0] + 30, SIDE[1] - 30), 1, 40);
+    }
+  }
+
+  // Coverage before the throw: man, zone and deep help, shading toward the QB's eyes / your aim.
+  cover(p, dt) {
+    const d = this.dir, qb = this.qb, L = this.los, job = p.job, aim = this.aimPt;
+    let tx = p.x, ty = p.y, frac = 0.9, read = 0.15;
+    if (job.type === 'man') {
+      const w = job.w;
+      if (!w.route) { // his man stayed in to block: spy the quarterback
+        tx = L + d * 110; ty = qb.y; frac = 0.5;
+      } else {
+        // trail technique off a lagged read of his man: a step underneath, on the inside hip.
+        // Sharp cuts beat the lag, so separation is earned at the break.
+        const inside = Math.sign(CY - w.y) || 1;
+        tx = w.lx + w.lvx * 0.3 - d * 16;
+        ty = w.ly + w.lvy * 0.3 + inside * 20;
+        frac = 1;
+      }
+    } else if (job.type === 'zone') {
+      read = 0.35;
+      let threat = null, tb = -1e9;
+      for (const w of this.recv) {
+        if (!w.route || w.state !== 'up') continue;
+        const dd = Math.hypot(w.x - job.ax, w.y - job.ay);
+        const depth = (w.x - L) * d;
+        if (job.deep) {
+          if (Math.abs(w.y - job.ay) < job.r && depth > (job.ax - L) * d - 260) { const sc = depth; if (sc > tb) { tb = sc; threat = w; } }
+        } else if (dd < job.r) { const sc = -dd; if (sc > tb) { tb = sc; threat = w; } }
+      }
+      if (threat) {
+        if (job.deep) {
+          tx = (Math.max((threat.x - L) * d + 70, (job.ax - L) * d - 40)) * d + L;
+          ty = threat.y + (job.ay - threat.y) * 0.25;
+        } else {
+          const qx = qb.x - threat.x, qy = qb.y - threat.y, ql = Math.hypot(qx, qy) || 1;
+          tx = threat.x + threat.vx * 0.25 + (qx / ql) * 28;
+          ty = threat.y + threat.vy * 0.25 + (qy / ql) * 28;
+        }
+        frac = 1;
+      } else { tx = job.ax; ty = job.ay; frac = 0.6; p.look = Math.atan2(qb.y - p.y, qb.x - p.x); }
+    } else if (job.type === 'deep') {
+      let deep = null;
+      for (const w of this.recv) if (w.route && (!deep || (w.x - deep.x) * d > 0)) deep = w;
+      tx = L + d * Math.max((deep.x - L) * d + 110, 380);
+      ty = (deep.y + CY) / 2;
+      frac = 1;
+      read = 0.25;
+    }
+    // read the quarterback: shade toward where he's looking / where your hand is
+    if (aim) {
+      const w8 = read * clamp(1 - Math.hypot(aim.x - p.x, aim.y - p.y) / 480, 0, 1);
+      tx += (aim.x - tx) * w8;
+      ty += (aim.y - ty) * w8;
+    }
+    steer(p, tx, ty, frac, 25);
+  }
+
+  // Ball in the air: the intended receiver (or anyone close) goes to where it comes down;
+  // defenders break on it once they've read the throw.
+  playBall(p, dt, offense) {
+    const b = this.ball, land = b.land;
+    const toL = Math.hypot(land.x - p.x, land.y - p.y), left = Math.max(0, land.t - b.t);
+    const dh = Math.hypot(b.x - p.x, b.y - p.y);
+    if (offense) {
+      const mine = p.idx === b.target || toL < 230;
+      if (mine) {
+        steer(p, land.x, land.y, 1, 10);
+        if (left < 0.5) p.look = Math.atan2(b.y - p.y, b.x - p.x);
+      } else this.runRoute(p, dt);
+    } else if (b.t > p.react) {
+      const can = toL / p.sp < left + 0.5;
+      if (can && toL < 480) steer(p, land.x + (b.x - land.x) * 0.06, land.y + (b.y - land.y) * 0.06, 1, 0);
+      else steer(p, land.x, land.y, 0.7, 40);
+      if (left < 0.6) p.look = Math.atan2(b.y - p.y, b.x - p.x);
+    } else this.cover(p, dt);
+    // go up for it / lay out for it
+    if (p.z === 0 && dh < 70 && b.vz < 0 && b.z - p.z > 68 && b.z < 140 && p.role !== 'DL') { p.vz = 300; }
+    if (offense && p.idx === b.target && left < 0.22 && toL > 32 && toL < 80 && !p.dive) {
+      p.dive = 0.35;
+      const a = Math.atan2(land.y - p.y, land.x - p.x);
+      knockDown(p, Math.cos(a) * 330, Math.sin(a) * 330, 120, true);
+    }
+  }
+
+  chaseLoose(p) {
+    const b = this.ball;
+    if (Math.hypot(b.x - p.x, b.y - p.y) < 480) steer(p, b.x + b.vx * 0.2, b.y + b.vy * 0.2, 1, 0);
+    else steer(p, b.x, b.y, 0.4, 60);
+  }
+
+  // Angle of pursuit: run at where the carrier is going to be.
+  pursue(q, c) {
+    const dd = Math.hypot(c.x - q.x, c.y - q.y);
+    const lead = clamp(dd / q.sp, 0, 1.1) * 0.75;
+    steer(q, c.x + c.vx * lead, c.y + c.vy * lead, q.role === 'DL' || q.role === 'OL' ? 0.9 : 1, 0);
+  }
+
+  // Lead blocking for the ball carrier: get between him and the nearest chaser.
+  blockFor(o, c) {
+    if (o.blockT > 0 && o.blockOn && o.blockOn.state === 'up') {
+      const q = o.blockOn;
+      steer(o, q.x + (c.x - q.x) * 0.1, q.y + (c.y - q.y) * 0.1, 1, 0);
+      o.look = Math.atan2(q.y - o.y, q.x - o.x);
+      return;
+    }
+    let best = null, bd = 1e9;
+    for (const q of this.players) {
+      if (q.team === o.team || q.state !== 'up' || q.blockT > 0) continue;
+      const dq = Math.hypot(q.x - c.x, q.y - c.y);
+      if (dq > 300) continue;
+      const dd = Math.hypot(q.x - o.x, q.y - o.y);
+      if (dd < bd) { bd = dd; best = q; }
+    }
+    if (best && bd < 320) {
+      const ux = c.x - best.x, uy = c.y - best.y, ul = Math.hypot(ux, uy) || 1;
+      steer(o, best.x + (ux / ul) * 22, best.y + (uy / ul) * 22, 1, 0);
+      if (bd < 30) {
+        o.blockT = best.blockT = rand(0.45, 0.9);
+        o.blockOn = best;
+        best.vx *= 0.3; best.vy *= 0.3;
+        stadiumSfx.thump(o.x / this.W, 0.18);
+      }
+    } else steer(o, c.x - this.dir * (o.team === 'O' ? 40 : -40), c.y + (o.y - c.y) * 0.5, 0.55, 50);
+  }
+
+  // Ball carrier: pick the best lane among a fan of headings, juke or spin when a tackler closes.
+  carrierAI(c, dt) {
+    if (c.state !== 'up') return;
+    const g = c.team === 'O' ? this.dir : -this.dir;
+    c.laneT = (c.laneT || 0) - dt;
+    if (c.laneT <= 0) {
+      c.laneT = 0.1;
+      const base = g > 0 ? 0 : Math.PI;
+      let best = base, bs = -1e9;
+      for (let k = -5; k <= 5; k++) {
+        const a = base + k * 0.27;
+        const px = c.x + Math.cos(a) * 110, py = c.y + Math.sin(a) * 110;
+        let s = (px - c.x) * g;
+        for (const q of this.players) {
+          if (q.team === c.team || q.state !== 'up' || q.blockT > 0 || q.engaged) continue;
+          const dq = Math.hypot(q.x - px, q.y - py);
+          s -= 190 * Math.exp(-Math.max(0, dq - 20) / 75);
+        }
+        for (const cu of this.cupDefs()) s -= 200 * Math.exp(-Math.max(0, Math.hypot(cu.x - px, cu.y - py) - 60) / 60);
+        if (py < SIDE[0] + 34 || py > SIDE[1] - 34) s -= 220;
+        if (this.playType === 'run' && c === this.rb && (c.x - this.los) * this.dir < 10) s -= Math.abs(py - this.holeY) * 0.7;
+        s -= Math.abs(angDiff(a, c.runA ?? base)) * 25; // don't zig-zag for nothing
+        if (s > bs) { bs = s; best = a; }
+      }
+      c.runA = best;
+    }
+    steer(c, c.x + Math.cos(c.runA) * 200, c.y + Math.sin(c.runA) * 200, 1, 0);
+    // jukes and spins
+    c.jukeCd = (c.jukeCd || 0) - dt;
+    if (c.jukeCd > 0) return;
+    let np = null, nd = 1e9;
+    for (const q of this.players) {
+      if (q.team === c.team || q.state !== 'up' || q.blockT > 0 || q.engaged) continue;
+      const dd = Math.hypot(q.x - c.x, q.y - c.y);
+      if (dd < nd) { nd = dd; np = q; }
+    }
+    if (!np || nd > 85) return;
+    const ux = (c.x - np.x) / nd, uy = (c.y - np.y) / nd;
+    const closing = (np.vx - c.vx) * ux + (np.vy - c.vy) * uy;
+    if (closing < 70) return;
+    c.jukeCd = 1.1;
+    const r = Math.random();
+    if (r < 0.5) {
+      const sp = Math.hypot(c.vx, c.vy) || 1;
+      const px = -c.vy / sp, py = c.vx / sp;
+      const s = px * (np.x - c.x) + py * (np.y - c.y) > 0 ? -1 : 1;
+      c.vx = c.vx * 0.55 + px * s * 250; c.vy = c.vy * 0.55 + py * s * 250;
+      c.juke = 0.35;
+      c.runA = Math.atan2(c.vy, c.vx);
+      this.puff(c.x, c.y, 3);
+      if (Math.random() < 0.4) { np.stumble = 0.6; if (Math.random() < 0.35) { knockDown(np, np.vx, np.vy, 30); this.calls.add('ANKLES!', clamp(c.x, 520, 1400), CY, { px: 40, color: '#ffe2d4', glow: ORANGE, gap: 250, life: 1 }); } }
+      sfx.play('whoosh', { x: c.x / this.W, vol: 0.25, pitch: 1.6 });
+    } else if (r < 0.75) {
+      c.spinT = 0.42;
+      c.juke = 0.3;
+      sfx.play('whoosh', { x: c.x / this.W, vol: 0.25, pitch: 1.2 });
+    }
+  }
+
+  checkTackles(dt) {
+    const b = this.ball;
+    if (b.mode !== 'held' || this.state !== 'live') return;
+    const c = b.holder;
+    const d = this.dir;
+    if (c.state !== 'up' && !this.tackle) this.tackle = { t: 0, c }; // down by contact (a diving catch)
+    if (c.state === 'up') {
+      // touchdown?
+      if (c.team === 'O' && (d > 0 ? c.x > GOAL[1] + 4 : c.x < GOAL[0] - 4)) return this.touchdown(c);
+      if (c.team === 'D' && (d > 0 ? c.x < GOAL[0] - 4 : c.x > GOAL[1] + 4)) return this.touchdown(c);
+      // out of bounds
+      if (c !== this.qb || this.carrier === c) {
+        if (c.y < SIDE[0] - 2 || c.y > SIDE[1] + 2 || c.x < END[0] || c.x > END[1]) {
+          stadiumSfx.whistle(c.x / this.W, 0.4);
+          return this.endPlay('oob', c.x);
+        }
+      }
+      for (const q of this.players) {
+        if (q.team === c.team || q.state !== 'up' || q.engaged || q.tackleCd > 0) continue;
+        if (Math.hypot(q.x - c.x, q.y - c.y) < 28 && Math.abs(q.z - c.z) < 40) { this.tryTackle(q, c); if (c.state !== 'up') break; }
+      }
+      if (c.state === 'up' && c.team === 'O') {
+        for (const cu of this.cupDefs()) {
+          if (Math.hypot(cu.x - c.x, cu.y - c.y) < 70) {
+            const a = Math.atan2(c.y - cu.y, c.x - cu.x);
+            knockDown(c, c.vx * 0.3 + Math.cos(a) * 120, c.vy * 0.3 + Math.sin(a) * 120, 90);
+            this.tackle = { t: 0, c, kind: 'cup' };
+            this.shakeIt(6, c.x, c.y);
+            stadiumSfx.thump(c.x / this.W, 0.9);
+            this.calls.add('CUP STOP!', clamp(c.x, 520, 1400), CY, { px: 46, color: '#cfe0ff', glow: NAVY, gap: 250, life: 1.2 });
+            break;
+          }
+        }
+      }
+    }
+    if (this.tackle) {
+      this.tackle.t += dt;
+      if (c.state === 'down' || this.tackle.t > 0.9) {
+        stadiumSfx.whistle(c.x / this.W, 0.4);
+        this.endPlay(c === this.qb && !this.carrier ? 'sack' : 'tackle', c.x);
+      }
+    }
+  }
+
+  tryTackle(q, c) {
+    q.tackleCd = 0.6;
+    const rvx = q.vx - c.vx, rvy = q.vy - c.vy, rel = Math.hypot(rvx, rvy);
+    let p = 0.74;
+    if (c.juke > 0) p -= 0.3;
+    if (c.spinT > 0) p -= 0.25;
+    if (c === this.qb && !this.carrier) p += 0.25;
+    if (q.role === 'DL' && c !== this.qb) p -= 0.12;
+    if (rel > 300) p += 0.1;
+    if (Math.random() < p) {
+      // wrapped up: both bodies keep their combined momentum and go down together
+      const mq = q.m, mc = c.m;
+      const vx = (c.vx * mc + q.vx * mq) / (mc + mq), vy = (c.vy * mc + q.vy * mq) / (mc + mq);
+      knockDown(c, vx * 0.95, vy * 0.95, 60 + rel * 0.18);
+      knockDown(q, vx * 0.85 + rand(-30, 30), vy * 0.85 + rand(-30, 30), 50);
+      this.tackle = { t: 0, c, q };
+      stadiumSfx.thump(c.x / this.W, Math.min(1, 0.5 + rel / 600));
+      this.puff(c.x, c.y, 5);
+      const big = rel > 330;
+      if (big) {
+        this.shakeIt(10, c.x, c.y);
+        this.hype.D = 1;
+        sfx.play('boom', { x: c.x / this.W, vol: 0.35 });
+        this.calls.add(c === this.qb && !this.carrier ? 'SACK!' : 'BIG HIT!', clamp(c.x, 520, 1400), CY, { px: 50, color: '#cfe0ff', glow: NAVY, gap: 260, life: 1.1 });
+      } else this.shakeIt(3, c.x, c.y);
+      if (Math.random() < (big ? 0.22 : 0.04) && c !== this.qb) this.fumble(c);
+    } else {
+      // broken tackle
+      if (Math.random() < 0.55) knockDown(q, q.vx * 0.6, q.vy * 0.6, 40);
+      else q.stumble = 0.6;
+      c.stumble = 0.22;
+      c.vx *= 0.8; c.vy *= 0.8;
+      this.puff(c.x, c.y, 3);
+      stadiumSfx.thump(c.x / this.W, 0.35);
+      if (Math.random() < 0.5) this.calls.add('BROKE A TACKLE!', clamp(c.x, 520, 1400), CY, { px: 38, color: '#ffe2d4', glow: ORANGE, gap: 260, life: 1 });
+    }
+  }
+
+  fumble(c) {
+    const b = this.ball;
+    const a = Math.random() * TAU;
+    b.mode = 'loose';
+    b.holder = null;
+    b.x = c.x; b.y = c.y; b.z = 40;
+    b.vx = c.vx * 0.5 + Math.cos(a) * rand(70, 160);
+    b.vy = c.vy * 0.5 + Math.sin(a) * rand(70, 160);
+    b.vz = rand(170, 280);
+    b.tumbleRate = rand(-16, 16);
+    b.tried = new Map();
+    this.carrier = null;
+    this.tackle = null;
+    this.fumbleT = 0;
+    this.state = 'live';
+    this.calls.add('FUMBLE!', clamp(c.x, 520, 1400), CY, { px: 64, color: '#ffffff', glow: GOLD, gap: 140, life: 1.4 });
+    sfx.play('buzz', { x: c.x / this.W, vol: 0.2 });
+  }
+
+  // ------------------------------------------------------------------ the ball
+  // Throw from the QB to (tx, ty). k: 0 = high lob ... 1 = flat bullet. assist: how much the
+  // throw is pulled onto the receiver who'll be nearest the spot when the ball gets there.
+  throwBall(tx, ty, k, assist) {
+    const b = this.ball, qb = this.qb;
+    if (b.mode !== 'held' || b.holder !== qb || this.state !== 'live') return;
+    const z0 = 64;
+    let T = this.flightT(Math.hypot(tx - qb.x, ty - qb.y), k);
+    let best = null;
+    if (assist > 0) {
+      for (let pass = 0; pass < 2; pass++) {
+        let bd = 150;
+        best = null;
+        for (const w of this.recv) {
+          if (!w.route || w.state !== 'up') continue;
+          const [px, py] = this.predict(w, T);
+          const dd = Math.hypot(px - tx, py - ty);
+          if (dd < bd) { bd = dd; best = { w, px, py }; }
+        }
+        if (!best) break;
+        tx += (best.px - tx) * assist;
+        ty += (best.py - ty) * assist;
+        T = this.flightT(Math.hypot(tx - qb.x, ty - qb.y), k);
+      }
+    }
+    const D = Math.hypot(tx - qb.x, ty - qb.y);
+    const err = (this.byHuman ? 6 : 12 + D * 0.025) * (1 + (this.pressure || 0) * 1.5);
+    tx += gauss() * err;
+    ty += gauss() * err;
+    const hx = qb.x + Math.cos(qb.heading + 1.2) * 12, hy = qb.y + Math.sin(qb.heading + 1.2) * 12;
+    b.mode = 'air';
+    b.holder = null;
+    b.pass = true;
+    b.x = hx; b.y = hy; b.z = z0;
+    b.vx = (tx - hx) / T;
+    b.vy = (ty - hy) / T;
+    b.vz = (42 - z0) / T + (G * T) / 2;
+    b.t = 0;
+    b.spin = Math.random() * TAU;
+    b.spinRate = TAU * rand(4, 5) * (k > 0.5 ? 1.25 : 1);
+    b.wobble = 0.05 + (this.pressure || 0) * 0.3 + rand(0, 0.05);
+    b.tumble = 0; b.tumbleRate = 0;
+    b.trail = [];
+    b.tried = new Map();
+    b.tipped = false;
+    b.target = best ? best.w.idx : -1;
+    b.T = T;
+    b.land = landOf(b);
+    qb.throwAnim = 0.3;
+    for (const p of this.players) p.react = rand(0.1, 0.32) + (p.job && p.job.type === 'man' ? 0.12 : 0);
+    this.stats.att++;
+    this.eyes = null;
+    sfx.play('whoosh', { x: qb.x / this.W, vol: 0.5, pitch: k > 0.5 ? 1.4 : 0.9 });
   }
 
   updateBall(dt) {
     const b = this.ball;
+    if (!b) return;
+    if (b.mode === 'held') {
+      const p = b.holder;
+      const qbAim = p === this.qb && this.state === 'live' && !this.carrier;
+      const side = qbAim ? 1.4 : 1.1;
+      b.x = p.x + Math.cos(p.heading + side) * 13;
+      b.y = p.y + Math.sin(p.heading + side) * 13;
+      b.z = p.z + (qbAim && (this.aimRec || p.throwAnim > 0) ? 66 : 34);
+      b.trail.length = 0;
+      return;
+    }
     b.t += dt;
-    b.spin += dt * 34;
-    const k = Math.min(1, b.t / b.T);
-    b.x = b.x0 + (b.tx - b.x0) * k;
-    b.y = b.y0 + (b.ty - b.y0) * k;
-    b.z = 50 + (32 - 50) * k + 4 * b.apex * k * (1 - k);
-    b.trail.push({ x: b.x, y: b.y, z: b.z });
-    if (b.trail.length > 18) b.trail.shift();
-    // defenders: a cup has a long reach; the man defenders only get a hand on it close up
-    for (const c of this.cupDefs()) {
-      const dd = Math.hypot(c.x - b.x, c.y - b.y);
-      if (dd < 100 && b.z < 120 && k > 0.12) return this.intercept(c.x, c.y, 'cup');
+    b.vz -= G * dt;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    b.z += b.vz * dt;
+    b.spin += b.spinRate * dt;
+    b.tumble += b.tumbleRate * dt;
+    if (b.mode === 'air' || b.mode === 'loose') {
+      b.trail.push({ x: b.x, y: b.y, z: b.z });
+      if (b.trail.length > (b.mode === 'air' ? 20 : 8)) b.trail.shift();
+    } else if (b.trail.length) b.trail.shift();
+    if (b.mode === 'air') this.ballContacts();
+    if (b.mode === 'loose' && this.state === 'live') this.looseContacts(dt);
+    if (b.z <= 0 && b.vz < 0) {
+      if (b.mode === 'air') {
+        b.mode = 'dead';
+        if (this.state === 'live') {
+          stadiumSfx.whistle(b.x / this.W, 0.4);
+          sfx.play('buzz', { x: b.x / this.W, vol: 0.15 });
+          this.endPlay('inc', b.x);
+        }
+      }
+      this.bounce(b);
     }
-    for (const db of this.db) {
-      if (k < 0.7 || b.tipped.has(db) || Math.hypot(db.x - b.x, db.y - b.y) > 32 || b.z > 75) continue;
-      b.tipped.add(db);
+    if (b.z < 0) b.z = 0;
+    if (b.z === 0 && b.vz === 0) {
+      const f = Math.exp(-3 * dt);
+      b.vx *= f; b.vy *= f; b.tumbleRate *= f;
+    }
+  }
+
+  // A pointed ball: nose-first landings kick off at odd angles and pop up; flat ones skid.
+  bounce(b) {
+    b.z = 0;
+    if (Math.abs(b.vz) < 70) { b.vz = 0; return; }
+    const nose = Math.abs(Math.cos(b.tumble));
+    const sp = Math.hypot(b.vx, b.vy);
+    const a = Math.atan2(b.vy, b.vx) + (nose > 0.6 ? rand(-1.4, 1.4) : rand(-0.35, 0.35));
+    const ns = sp * (nose > 0.6 ? rand(0.35, 0.85) : rand(0.6, 0.85));
+    b.vx = Math.cos(a) * ns; b.vy = Math.sin(a) * ns;
+    b.vz = Math.abs(b.vz) * (nose > 0.6 ? rand(0.45, 0.75) : rand(0.12, 0.3));
+    b.tumbleRate = rand(-20, 20);
+    b.spinRate *= 0.3;
+    if (b.bounces++ < 5) stadiumSfx.thump(b.x / this.W, 0.22);
+  }
+
+  ballContacts() {
+    const b = this.ball;
+    if (b.t < 0.1) return;
+    let best = null, bd = 1e9;
+    for (const p of this.players) {
+      if (p.state !== 'up' && !(p.dive > 0)) continue;
+      if (p.role === 'OL' || (p === this.qb && b.t < 0.6)) continue;
+      const reach = p.dive > 0 ? 58 : p.role === 'DL' ? 30 : p.team === 'O' ? 34 : 31;
+      const top = p.z + (p.role === 'DL' ? (p.handsUp ? 84 : 56) : p.team === 'O' ? 96 : 88);
+      const dh = Math.hypot(p.x - b.x, p.y - b.y);
+      if (dh > reach || b.z > top || b.z < 3) continue;
+      const tr = b.tried.get(p);
+      if (tr !== undefined && this.time < tr) continue;
+      if (dh < bd) { bd = dh; best = p; }
+    }
+    // cups have long arms
+    if (b.t > 0.2) {
+      for (const c of this.cupDefs()) {
+        const key = 'cup' + c.id;
+        if (b.tried.has(key) || Math.hypot(c.x - b.x, c.y - b.y) > 95 || b.z > 115) continue;
+        b.tried.set(key, Infinity);
+        this.cupJump = { id: c.id, t: 0 };
+        if (Math.random() < 0.5) {
+          this.stats.int++;
+          this.cupPick = { x: c.x, y: c.y };
+          b.mode = 'dead'; b.vx *= 0.05; b.vy *= 0.05; b.vz = 0; b.z = 0;
+          this.hype.D = 1;
+          stadiumSfx.thump(c.x / this.W, 0.8);
+          stadiumSfx.whistle(c.x / this.W, 0.4);
+          this.app.backdrop.splash(c.x / this.W, c.y / this.H, 1.4, 1.6);
+          return this.endPlay('cupint', c.x);
+        }
+        this.tip(b, null);
+        return;
+      }
+    }
+    if (best) this.contest(best);
+  }
+
+  contest(p) {
+    const b = this.ball;
+    const opp = (team, r) => this.players.some((q) => q.team !== team && q.state === 'up' && Math.hypot(q.x - p.x, q.y - p.y) < r);
+    if (p.team === 'O') {
+      const hz = b.z - p.z;
+      let q = hz < 14 ? 0.55 : hz < 72 ? 0.96 : 0.72;
+      if (Math.hypot(b.vx, b.vy) > 950) q -= 0.12;
+      if (b.tumbleRate) q -= 0.15;
+      const contested = opp('O', 40);
+      if (contested) q *= 0.62;
+      if (p.dive > 0) q *= 0.78;
       const r = Math.random();
-      if (r < 0.15) return this.intercept(db.x, db.y, db);
-      if (r < 0.35) { this.endPlay('inc', 'BROKEN UP!', 'INCOMPLETE', b.x, b.y); this.dropBall(); stadiumSfx.whistle(b.x / this.W); return; }
+      if (r < q) return this.catchBall(p, contested);
+      if (r < q + (1 - q) * 0.5) return this.bobble(p);
+      // off his hands and down
+      b.tried.set(p, Infinity);
+      b.vx *= 0.25; b.vy *= 0.25; b.vz = -Math.abs(b.vz) * 0.3 - 60;
+      b.tumbleRate = rand(10, 18);
+      b.land = landOf(b);
+      if (Math.random() < 0.6) this.calls.add('DROPPED!', clamp(p.x, 520, 1400), CY, { px: 40, color: '#ffffff', gap: 260, life: 1 });
+    } else {
+      let pInt = p.role === 'DL' ? 0 : p.role === 'LB' ? 0.07 : 0.13;
+      if (opp('D', 34)) pInt *= 0.7;
+      const r = Math.random();
+      if (r < pInt) return this.intercept(p);
+      if (r < pInt + 0.38 || p.role === 'DL') return this.tip(b, p);
+      b.tried.set(p, Infinity);
     }
-    if (k >= 1) {
-      let best = null, bd = 80;
-      this.wr.forEach((w, i) => {
-        const dd = Math.hypot(w.x - b.x, w.y - b.y) - (i === b.target ? 60 : 0); // the intended man can dive for it
-        if (dd < bd) { bd = dd; best = w; }
-      });
-      if (best) this.catchBall(best);
-      else {
-        this.endPlay('inc', 'INCOMPLETE', null, b.x, b.y);
-        this.dropBall();
-        stadiumSfx.whistle(b.x / this.W, 0.45);
-        sfx.play('buzz', { x: b.x / this.W, vol: 0.2 });
+  }
+
+  tip(b, p) {
+    b.vx = b.vx * 0.35 + rand(-90, 90);
+    b.vy = b.vy * 0.35 + rand(-90, 90);
+    b.vz = rand(140, 300);
+    b.tumbleRate = rand(12, 20) * (Math.random() < 0.5 ? -1 : 1);
+    b.spinRate *= 0.4;
+    b.tipped = true;
+    if (p) b.tried.set(p, this.time + 0.5);
+    b.land = landOf(b);
+    b.target = -1;
+    stadiumSfx.thump(b.x / this.W, 0.4);
+    this.calls.add(p && p.role === 'DL' ? 'BATTED AT THE LINE!' : 'TIPPED!', clamp(b.x, 520, 1400), CY, { px: 40, color: '#cfe0ff', glow: NAVY, gap: 260, life: 1 });
+  }
+
+  bobble(p) {
+    const b = this.ball;
+    b.vz = rand(150, 240);
+    b.vx = b.vx * 0.12 + rand(-50, 50);
+    b.vy = b.vy * 0.12 + rand(-50, 50);
+    b.tumbleRate = rand(10, 18) * (Math.random() < 0.5 ? -1 : 1);
+    b.tried.set(p, this.time + 0.28);
+    b.land = landOf(b);
+    b.target = p.idx ?? -1;
+    stadiumSfx.thump(p.x / this.W, 0.3);
+    this.calls.add('BOBBLED…', clamp(p.x, 520, 1400), CY, { px: 40, color: '#ffffff', gap: 260, life: 0.9 });
+  }
+
+  catchBall(p, contested) {
+    const b = this.ball;
+    this.stats.comp++;
+    b.mode = 'held';
+    b.holder = p;
+    this.carrier = p;
+    p.runA = this.dir > 0 ? 0 : Math.PI;
+    p.jukeCd = 0.3;
+    stadiumSfx.thump(p.x / this.W, 0.7);
+    sfx.play('cheer', { x: p.x / this.W, vol: 0.45 });
+    this.hype.O = Math.max(this.hype.O, 0.6);
+    const inEZ = this.dir > 0 ? p.x > GOAL[1] : p.x < GOAL[0];
+    if (inEZ) return this.touchdown(p);
+    this.calls.add(b.tipped ? 'TIPPED… CAUGHT!' : contested ? 'CONTESTED CATCH!' : 'CAUGHT!', clamp(p.x, 520, 1400), CY, { px: 48, color: '#ffe2d4', glow: ORANGE, gap: 260, life: 1.1 });
+  }
+
+  intercept(p) {
+    const b = this.ball;
+    this.stats.int++;
+    b.mode = 'held';
+    b.holder = p;
+    this.carrier = p;
+    p.runA = this.dir > 0 ? Math.PI : 0;
+    p.jukeCd = 0.4;
+    this.hype.D = 1;
+    stadiumSfx.thump(p.x / this.W, 0.8);
+    sfx.play('buzz', { x: p.x / this.W, vol: 0.25 });
+    this.app.backdrop.splash(p.x / this.W, p.y / this.H, 1.4, 1.6);
+    this.shakeIt(5, p.x, p.y);
+    this.calls.add('INTERCEPTED!', clamp(p.x, 520, 1400), CY, { px: 64, color: '#cfe0ff', glow: NAVY, gap: 150, life: 1.6 });
+  }
+
+  looseContacts(dt) {
+    const b = this.ball;
+    this.fumbleT += dt;
+    if (b.z > 22) return;
+    let best = null, bd = 1e9;
+    for (const p of this.players) {
+      if (p.state !== 'up') continue;
+      const dd = Math.hypot(p.x - b.x, p.y - b.y);
+      const tr = b.tried.get(p);
+      if (dd > (this.fumbleT > 3 ? 60 : 24) || (tr !== undefined && this.time < tr)) continue;
+      if (dd < bd) { bd = dd; best = p; }
+    }
+    if (!best) return;
+    b.tried.set(best, this.time + 0.25);
+    if (Math.random() > (this.fumbleT > 3 ? 1 : 0.45)) { // squirts away
+      b.vx += rand(-120, 120); b.vy += rand(-120, 120); b.vz = rand(40, 120);
+      return;
+    }
+    b.mode = 'held';
+    b.holder = best;
+    this.carrier = best;
+    best.runA = (best.team === 'O' ? this.dir : -this.dir) > 0 ? 0 : Math.PI;
+    if (best.team === 'D') this.hype.D = 1;
+    this.calls.add(best.team === 'O' ? 'RECOVERED!' : 'DEFENSE BALL!', clamp(best.x, 520, 1400), CY, { px: 50, color: best.team === 'O' ? '#ffe2d4' : '#cfe0ff', glow: best.team === 'O' ? ORANGE : NAVY, gap: 260, life: 1.2 });
+    stadiumSfx.thump(best.x / this.W, 0.6);
+    if (Math.random() < 0.5) { // falls on it
+      knockDown(best, best.vx * 0.4, best.vy * 0.4, 40);
+      this.tackle = { t: 0, c: best };
+    }
+  }
+
+  // ------------------------------------------------------------------ results
+  touchdown(p) {
+    const d = this.dir;
+    const team = p.team;
+    this.slow = 0.65;
+    this.shakeIt(6, p.x, p.y);
+    const ezRight = team === 'O' ? d > 0 : d < 0;
+    const ex = ezRight ? (GOAL[1] + END[1]) / 2 : (END[0] + GOAL[0]) / 2;
+    this.flameBurst(ezRight ? 1 : 0, 2);
+    const col = team === 'O' ? ORANGE : NAVY;
+    for (let i = 0; i < 5; i++) this.fw.launch(ex + rand(-60, 60), rand(200, 780), ex - (ezRight ? 1 : -1) * rand(100, 400), rand(220, 760), rand(380, 560), i % 2 ? col : isNye(this.app.config || {}) ? GOLD : '255,255,255', 0.3 + i * 0.25);
+    this.horseGlow = 1;
+    this.hype[team] = 1;
+    this.stompWave(0, ex);
+    this.stompWave(1, ex);
+    sfx.play('horn', { x: ex / this.W, vol: 0.7 });
+    sfx.play('cheer', { x: ex / this.W, vol: 0.9 });
+    setTimeout(() => sfx.play('win', { vol: 0.5 }), 600);
+    this.app.backdrop.splash(ex / this.W, 0.5, 2.5, 3);
+    this.celebrate = { p, t: 0, spiked: false, team };
+    // gold confetti
+    for (let i = 0; i < 90; i++) {
+      const a = Math.random() * TAU, s = rand(60, 260);
+      this.confetti.push({ x: p.x, y: p.y, z: rand(220, 380), vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: rand(-20, 140), t: rand(-0.3, 0), ph: Math.random() * TAU, spin: rand(6, 14), c: i % 3 === 0 ? '255,255,255' : i % 3 === 1 ? GOLD : team === 'O' ? ORANGE : '150,190,255' });
+    }
+    this.endPlay(team === 'O' ? 'td' : 'pick6', p.x);
+  }
+
+  // Close the play: downs, distance, possession, the referee's signal, the verdict text.
+  endPlay(kind, x) {
+    if (this.state !== 'live') return;
+    const d = this.dir;
+    this.state = 'dead';
+    this.t = 0;
+    this.result = kind;
+    this.calls.list = this.calls.list.filter((c) => c.t < 0.4);
+    this.spot = x;
+    const spotYd = clamp(ydOfX(x, d), 0, 100);
+    const b = this.ball;
+    const holder = b.mode === 'held' ? b.holder : null;
+    let text, sub = null, sig = 'dead', glow = ORANGE, big = false;
+    const next = { flip: false, losYd: this.losYd, down: this.down + 1, fdYd: this.fdYd };
+    if (kind === 'td') {
+      this.stats.td++;
+      text = 'TOUCHDOWN!'; sub = 'MILE HIGH!'; sig = 'td'; big = true;
+      Object.assign(next, { flip: true, losYd: START_YD, down: 1, fdYd: START_YD + 10 });
+    } else if (kind === 'pick6') {
+      text = 'PICK SIX!'; sub = 'DEFENSIVE TOUCHDOWN'; sig = 'td'; glow = NAVY; big = true;
+      Object.assign(next, { losYd: START_YD, down: 1, fdYd: START_YD + 10 });
+    } else if (kind === 'inc') {
+      text = 'INCOMPLETE'; sig = 'inc';
+    } else if (kind === 'cupint' || (holder && holder.team === 'D')) {
+      text = kind === 'cupint' ? 'INTERCEPTED!' : 'TURNOVER!';
+      sub = kind === 'cupint' ? 'THE CUP READ IT' : 'BALL ON THE ' + Math.round(Math.min(spotYd, 100 - spotYd));
+      sig = 'turn'; glow = NAVY;
+      Object.assign(next, { flip: true, losYd: clamp(100 - spotYd, 10, 80), down: 1 });
+      next.fdYd = next.losYd + 10;
+    } else {
+      const gain = Math.round(spotYd - this.losYd);
+      next.losYd = clamp(this.losYd + gain, 1, 99);
+      sub = gain >= 0 ? `GAIN OF ${gain}` : `LOSS OF ${-gain}`;
+      text = kind === 'sack' ? 'SACKED!' : kind === 'oob' ? 'OUT OF BOUNDS' : 'TACKLED';
+      if (kind === 'sack') glow = NAVY;
+      if (next.losYd >= this.fdYd) {
+        Object.assign(next, { down: 1, fdYd: next.losYd + 10 });
+        text = 'FIRST DOWN!'; sig = 'first';
+        sfx.play('cheer', { x: x / this.W, vol: 0.4 });
+        this.hype.O = Math.max(this.hype.O, 0.7);
+      }
+    }
+    if (next.down > 4 && !next.flip) {
+      text = 'TURNOVER ON DOWNS'; sig = 'turn'; glow = NAVY;
+      Object.assign(next, { flip: true, losYd: clamp(100 - next.losYd, 10, 80), down: 1 });
+      next.fdYd = next.losYd + 10;
+    } else if (!next.flip && next.down > 1 && kind !== 'td' && kind !== 'pick6') sub = (sub ? sub + ' · ' : '') + downText(next.down, next.fdYd - next.losYd);
+    this.next = next;
+    for (const r of this.refs) { r.sig = sig; r.st = 0; }
+    this.calls.add(text, big ? 960 : clamp(x, 640, 1280), CY, { px: big ? 104 : 70, color: glow === NAVY ? '#cfe0ff' : '#ffffff', glow, gap: big ? 150 : 95, life: big ? 3.8 : 2.4, sub });
+  }
+
+  updateDead(dt) {
+    const c = this.celebrate, b = this.ball;
+    if (c) {
+      c.t += dt;
+      const p = c.p;
+      if (p.state === 'up') {
+        steer(p, p.x + p.vx * 0.2, p.y + p.vy * 0.2, 0.15, 0);
+        if (!c.spiked && c.t > 0.45 && b.mode === 'held' && b.holder === p) {
+          c.spiked = true;
+          b.mode = 'dead'; b.holder = null;
+          b.x = p.x; b.y = p.y; b.z = 70;
+          b.vx = p.vx * 0.3 + rand(-60, 60); b.vy = p.vy * 0.3 + rand(-60, 60); b.vz = -620;
+          b.tumble = 0; b.tumbleRate = rand(-6, 6);
+          stadiumSfx.thump(p.x / this.W, 0.9);
+          this.puff(p.x, p.y, 4);
+        }
+        if (c.t > 0.8) { // the dance: spins and hops
+          if (p.z === 0 && Math.sin(c.t * 7) > 0.9) p.vz = 200;
+          p.spinA = c.t * 9;
+        }
+      }
+      let i = 0;
+      for (const q of this.players) {
+        if (q === p || q.state !== 'up') continue;
+        if (q.team === c.team) {
+          const a = (i++ / 5) * TAU + c.t * 0.6;
+          const tx = p.x + Math.cos(a) * 52, ty = p.y + Math.sin(a) * 52;
+          const dd = Math.hypot(tx - q.x, ty - q.y);
+          if (dd < 900 || c.t > 1) steer(q, tx, ty, 0.95, 30);
+          if (dd < 40 && q.z === 0 && Math.sin(c.t * 9 + q.seed) > 0.85) q.vz = 230;
+          if (dd < 60) q.look = Math.atan2(p.y - q.y, p.x - q.x);
+        } else steer(q, q.x - Math.sign(q.vx || 1) * 30, q.y, 0.2, 0); // heads down, walking off
+      }
+    } else {
+      // the pile: tacklers nearby jump on
+      const sx = this.spot ?? 960, sy = this.tackle ? this.tackle.c.y : CY;
+      for (const q of this.players) {
+        if (q.state !== 'up') continue;
+        const dd = Math.hypot(q.x - sx, q.y - sy);
+        if (this.t < 0.6 && this.tackle && q.team === 'D' && dd < 170) {
+          steer(q, sx, sy, 1, 0);
+          if (dd < 34 && Math.random() < 0.08) knockDown(q, q.vx * 0.5, q.vy * 0.5, 70);
+        } else steer(q, q.x + (sx - q.x) * 0.2, q.y + (sy - q.y) * 0.2, 0.25, 80);
+      }
+    }
+    if (this.t > (c ? 4.3 : 2.5)) this.nextPlay();
+  }
+
+  nextPlay() {
+    const n = this.next;
+    if (n) {
+      if (n.flip) {
+        this.dir = -this.dir;
+        this.custom = this.custom.map((r) => r); // drawn plays carry over (mirrored by dir)
+      }
+      this.losYd = n.losYd;
+      this.down = n.down;
+      this.fdYd = Math.min(100, n.fdYd);
+      if (n.down === 1 && !n.flip) sfx.play('chime', { vol: 0.25, pitch: 1.5 });
+    }
+    this.next = null;
+    this.setupPlay(false);
+  }
+
+  // Flame cannons along an end zone (0 = left/orange, 1 = right/navy).
+  flameBurst(side, rounds = 1) {
+    const gx = side ? GOAL[1] + 14 : GOAL[0] - 14, bx = side ? END[1] - 60 : END[0] + 60;
+    for (let r = 0; r < rounds; r++) {
+      const t0 = r * 0.9;
+      [180, 335, 491, 647, 802].forEach((y, i) => this.flames.fire(gx, y, { dur: 0.7, height: 360, delay: t0 + Math.abs(i - 2) * 0.07 }));
+      for (const y of [300, 682]) this.flames.fire(bx, y, { dur: 0.5, height: 200, delay: t0 + 0.25 });
+      setTimeout(() => sfx.play('fire', { x: gx / this.W, vol: 0.7 }), t0 * 1000);
+    }
+  }
+
+  // Bodies bump: overlapping players are pushed apart and trade some momentum.
+  collide(dt) {
+    const ps = this.players;
+    for (let i = 0; i < ps.length; i++) {
+      const a = ps[i];
+      if (a.state !== 'up') continue;
+      for (let j = i + 1; j < ps.length; j++) {
+        const b = ps[j];
+        if (b.state !== 'up' || a.engaged === b) continue;
+        const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
+        if (d2 > 24 * 24 || d2 < 0.01) continue;
+        const dd = Math.sqrt(d2), nx = dx / dd, ny = dy / dd, ov = 24 - dd;
+        const wa = b.m / (a.m + b.m), wb = a.m / (a.m + b.m);
+        a.x -= nx * ov * wa; a.y -= ny * ov * wa;
+        b.x += nx * ov * wb; b.y += ny * ov * wb;
+        const rv = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        if (rv < 0) {
+          const j2 = -rv * 0.6;
+          a.vx -= nx * j2 * wa; a.vy -= ny * j2 * wa;
+          b.vx += nx * j2 * wb; b.vy += ny * j2 * wb;
+        }
       }
     }
   }
 
-  dropBall() {
+  updateRefs(dt) {
     const b = this.ball;
-    if (!b) return;
-    const k = Math.min(1, b.t / b.T);
-    b.state = 'loose';
-    b.vx = ((b.tx - b.x0) / b.T) * 0.5 * (k < 1 ? 0.6 : 1);
-    b.vy = ((b.ty - b.y0) / b.T) * 0.5 * (k < 1 ? 0.6 : 1);
-    b.vz = 60;
-    b.bounces = 0;
-    stadiumSfx.thump(b.x / this.W, 0.35);
-  }
-
-  updateLooseBall(dt) {
-    const b = this.ball;
-    if (b.state !== 'loose') return;
-    b.spin += dt * 10;
-    b.vz -= 900 * dt;
-    b.x += b.vx * dt;
-    b.y += b.vy * dt;
-    b.z += b.vz * dt;
-    if (b.z < 6) {
-      b.z = 6;
-      b.vz = Math.abs(b.vz) * 0.45;
-      b.vx *= 0.6;
-      b.vy *= 0.6;
-      if (b.bounces++ < 3) stadiumSfx.thump(b.x / this.W, 0.2);
-    }
-    b.trail.push({ x: b.x, y: b.y, z: b.z });
-    if (b.trail.length > 10) b.trail.shift();
-  }
-
-  catchBall(w) {
-    this.stats.comp++;
-    this.ball = null;
-    this.carrier = w;
-    w.z = 0;
-    w.leap = 0;
-    this.state = 'run';
-    this.t = 0;
-    stadiumSfx.thump(w.x / this.W, 0.7);
-    sfx.play('cheer', { x: w.x / this.W, vol: 0.5 });
-    this.calls.add('CAUGHT!', clamp(w.x, 520, 1400), clamp(w.y, 340, 640), { px: 50, color: '#ffe2d4', glow: ORANGE, gap: 75, life: 1.1 });
-  }
-
-  intercept(x, y, who) {
-    const b = this.ball;
-    this.stats.int++;
-    this.ball = null;
-    stadiumSfx.thump(x / this.W, 0.8);
-    stadiumSfx.whistle(x / this.W, 0.4);
-    sfx.play('buzz', { x: x / this.W, vol: 0.25 });
-    this.app.backdrop.splash(x / this.W, y / this.H, 1.4, 1.6);
-    if (who !== 'cup') { who.z = 0; who.leap = 0; this.carrier = who; }
-    else this.cupPick = { x, y, t: 0 };
-    this.endPlay('int', 'INTERCEPTED!', who === 'cup' ? 'THE CUP READ IT' : 'PICKED OFF', x, y);
-    this.flip = true;
-  }
-
-  updateRun(dt) {
-    const c = this.carrier, d = this.dir;
-    c.leap = (c.leap || 0) + dt;
-    c.z = c.leap < 0.35 ? Math.sin((c.leap / 0.35) * Math.PI) * 34 : 0;
-    // run for the end zone, cutting away from the closest defender
-    let nd = null, ndd = 1e9;
-    for (const p of this.players) {
-      if (p.team !== 'D') continue;
-      const dd = Math.hypot(p.x - c.x, p.y - c.y);
-      if (dd < ndd) { ndd = dd; nd = p; }
-    }
-    let ty = c.y;
-    if (nd && ndd < 220) ty += (c.y > nd.y ? 1 : -1) * 120;
-    ty = clamp(ty, SIDE[0] + 40, SIDE[1] - 40);
-    this.moveTo(c, c.x + d * 200, ty, 310, dt);
-    for (const p of this.players) {
-      if (p.team !== 'D') continue;
-      const sp = p.role === 'DL' ? 150 : 268;
-      this.moveTo(p, c.x + d * 20, c.y, sp, dt);
-    }
-    for (const p of this.players) if (p.team === 'O' && p !== c) p.phase += dt * 4;
-    // into the end zone?
-    if ((d > 0 && c.x > GOAL[1] + 8) || (d < 0 && c.x < GOAL[0] - 8)) return this.touchdown(c);
-    // tackled by a defender or wrapped up by a cup
-    const cupHit = this.cupDefs().some((q) => Math.hypot(q.x - c.x, q.y - c.y) < 70);
-    if ((nd && ndd < 30) || cupHit || this.t > 3) {
-      const gain = Math.round(((c.x - this.los) * d) / YD);
-      this.losYd = clamp(this.losYd + gain, 1, 95);
-      stadiumSfx.thump(c.x / this.W, 0.9);
-      stadiumSfx.whistle(c.x / this.W, 0.35);
-      this.endPlay('tackle', gain >= 10 ? 'FIRST DOWN!' : 'TACKLED', gain >= 0 ? `GAIN OF ${gain}` : `LOSS OF ${-gain}`, c.x, c.y);
-      if (gain >= 10) sfx.play('cheer', { x: c.x / this.W, vol: 0.4 });
+    const tx = this.state === 'dead' ? (this.spot ?? this.los) - this.dir * 60 : this.state === 'live' ? b.x - this.dir * 90 : this.los - this.dir * 90;
+    for (const r of this.refs) {
+      r.st += dt;
+      const dx = clamp(tx, GOAL[0] - 20, GOAL[1] + 20) - r.x;
+      const v = clamp(dx * 3, -230, 230);
+      r.x += v * dt;
+      r.ph += Math.abs(v) * dt / 14;
+      r.run = Math.abs(v) > 30;
     }
   }
 
-  nextPlay() {
-    if (this.result === 'td' || this.flip) {
-      this.dir = -this.dir;
-      this.losYd = START_YD;
-      this.flip = false;
-      this.custom = this.custom.map((r) => r); // drawn plays carry over (mirrored by dir)
-    }
-    this.cupPick = null;
-    this.setupPlay(false);
-  }
-
-  moveTo(p, tx, ty, speed, dt) {
-    const dx = tx - p.x, dy = ty - p.y, dd = Math.hypot(dx, dy);
-    if (dd < 2) { p.speed = 0; return; }
-    const st = Math.min(dd, speed * dt);
-    p.x += (dx / dd) * st;
-    p.y += (dy / dd) * st;
-    const want = Math.atan2(dy, dx);
-    const before = p.heading;
-    p.heading = turn(p.heading, want, dt * 9);
-    p.lean = clamp(angDiff(p.heading, before) / Math.max(dt, 0.001) * 0.04, -0.3, 0.3);
-    p.speed = st / Math.max(dt, 0.001);
-    p.phase += dt * (6 + p.speed / 25);
+  updateChains(dt) {
+    const want = { a: xOfYd(Math.max(0, this.fdYd - 10), this.dir), b: this.fdX, los: this.los };
+    if (!this.chain) this.chain = { ...want };
+    const k = Math.min(1, dt * 2.5);
+    if (this.state !== 'dead') for (const key of ['a', 'b', 'los']) this.chain[key] += (want[key] - this.chain[key]) * k;
   }
 
   onEvent(name, e) {
-    const x = (e.x ?? 0.5) * this.W, y = (e.y ?? 0.5) * this.H;
+    const p = this.view.toPhoto((e.x ?? 0.5) * this.W, (e.y ?? 0.5) * this.H);
     if (name === 'cupAdded') {
       sfx.play('clink', { x: e.x, vol: 0.4 });
       stadiumSfx.thump(e.x, 0.4);
-      this.pings.push({ x, y, t: 0 });
+      this.pings.push({ x: p.x, y: p.y, t: 0 });
     } else if (name === 'bounce') {
       this.flameBurst(Math.random() < 0.5 ? 0 : 1, 1);
     }
@@ -662,96 +1603,58 @@ export default class MileHighScene {
 
   // ------------------------------------------------------------------ render
   render(ctx) {
-    const W = this.W, H = this.H, t = this.time, d = this.dir;
-    const m = this.app.music;
+    const W = this.W, H = this.H, t = this.time;
+    if (!this.spr.O && this.imgO.ready) this.spr.O = makeBodySprites(this.imgO);
+    if (!this.spr.D && this.imgD.ready) this.spr.D = makeBodySprites(this.imgD);
+    this.nye = isNye(this.app.config || {});
+    const [z, , , , e, f] = this.view.matrix;
+    let s = 1, fx = 0, fy = 0;
+    if (this.punch) { const k = 1 - this.punch.t / 0.5; s = 1 + 0.028 * this.punch.a * k * k; fx = this.punch.x; fy = this.punch.y; }
+    const sh = this.shake;
+    ctx.save();
+    ctx.setTransform(z * s, 0, 0, z * s, e + z * fx * (1 - s) + (Math.random() - 0.5) * sh, f + z * fy * (1 - s) + (Math.random() - 0.5) * sh);
 
-    // painted turf: end zone lettering and the horse at midfield
     this.renderPaint(ctx);
-
-    // line of scrimmage and the first-down line, like the TV broadcast
-    if (this.state !== 'dead') {
-      const los = this.los, fd = clamp(los + d * 10 * YD, GOAL[0], GOAL[1]);
+    this.renderLines(ctx);
+    this.renderChains(ctx);
+    this.renderRoutes(ctx, t);
+    this.renderHover(ctx, t);
+    this.renderCups(ctx, t);
+    // dust
+    if (this.puffs.length) {
       ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = 'rgba(80,150,255,0.35)';
-      ctx.fillRect(los - 4, SIDE[0], 8, SIDE[1] - SIDE[0]);
-      ctx.fillStyle = 'rgba(255,220,40,0.4)';
-      ctx.fillRect(fd - 4, SIDE[0], 8, SIDE[1] - SIDE[0]);
+      for (const p of this.puffs) {
+        const k = p.t / p.life;
+        ctx.globalAlpha = 0.45 * (1 - k);
+        const S = p.s * (1 + k);
+        ctx.drawImage(glowSprite(p.col, 32), p.x - S / 2, p.y - S / 2, S, S);
+      }
       ctx.restore();
     }
-
-    // routes: chalk lines with arrowheads, like a playbook
-    if (this.state === 'presnap' || this.state === 'live' || this.state === 'reset') {
-      const a = this.state === 'live' ? 0.35 : 0.85;
-      this.routes.forEach((r, i) => drawRoute(ctx, r, this.custom[i] ? `rgba(255,150,90,${a})` : `rgba(255,255,255,${a * 0.75})`, this.custom[i] ? 7 : 5, t));
-    }
-    for (const tr of this.tracker.tracks) {
-      const i = this.drawing.get(tr.id);
-      if (i === undefined) continue;
-      const pts = [[this.wr[i].x, this.wr[i].y], ...tr.path.map((p) => [p.x, p.y])];
-      drawRoute(ctx, pts, 'rgba(255,170,110,0.95)', 9, t);
-    }
-
-    // cups are defenders: navy reach rings
-    for (const c of this.cupDefs()) {
-      const threat = this.ball && this.ball.state === 'air' && Math.hypot(c.x - this.ball.x, c.y - this.ball.y) < 260;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = threat ? 0.9 : 0.5;
-      ctx.drawImage(glowSprite(NAVY, 64), c.x - 120, c.y - 120, 240, 240);
-      ctx.strokeStyle = threat ? 'rgba(150,200,255,0.95)' : 'rgba(110,160,255,0.6)';
-      ctx.lineWidth = threat ? 7 : 5;
-      ctx.setLineDash([12, 10]);
-      ctx.lineDashOffset = t * 25;
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, 100, 0, 6.283);
-      ctx.stroke();
-      ctx.restore();
-      // the defender stands in front of the cup, facing the quarterback
-      const a = Math.atan2(this.qb.y - c.y, this.qb.x - c.x);
-      const jump = threat ? Math.abs(Math.sin(t * 6)) * 18 : 0;
-      drawPlayer(ctx, this.imgD, c.x + Math.cos(a) * 58, c.y + Math.sin(a) * 58, 84, a, { z: jump });
-    }
-
-    // players, far ones first
-    const hop = this.beatHop * 10;
+    // players: bodies on the ground first, then by depth
     const list = [...this.players].sort((p, q) => p.z - q.z || p.y - q.y);
-    for (const p of list) {
-      const run = p.speed > 20 || this.state === 'reset';
-      const bob = run ? Math.abs(Math.sin(p.phase)) * 5 : 0;
-      let z = p.z + bob + (this.state === 'presnap' ? hop : 0);
-      let heading = p.heading;
-      if (p === this.carrier && p.spike !== undefined) { z += Math.max(0, Math.sin(p.spike * 5)) * 30; heading += p.spike * 8; }
-      const glow = p === this.carrier ? (p.team === 'O' ? ORANGE : NAVY) : this.ball && this.ball.target >= 0 && this.wr[this.ball.target] === p ? '255,200,150' : null;
-      drawPlayer(ctx, p.team === 'O' ? this.imgO : this.imgD, p.x, p.y, p.role === 'OL' || p.role === 'DL' ? 92 : 84, heading, { z, lean: (p.lean || 0) + (run ? Math.sin(p.phase) * 0.06 : 0), glow });
-    }
-
-    // the quarterback's aim: a 3D arc preview to the finger
-    if (this.state === 'live' && this.aim && !this.ball) this.renderAim(ctx);
-    // presnap: a pulsing ring on the QB
-    if (this.state === 'presnap') {
-      const pulse = 0.5 + 0.5 * Math.sin(t * 4);
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.strokeStyle = `rgba(${ORANGE},${0.45 + pulse * 0.4})`;
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.arc(this.qb.x, this.qb.y, 70 + pulse * 10, 0, 6.283);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    if (this.ball) this.renderBall(ctx, this.ball);
+    for (const p of list) if (p.state === 'down') this.drawBody(ctx, p);
+    for (const p of list) if (p.state !== 'down') this.drawBody(ctx, p);
+    this.renderBall(ctx, this.ball);
     if (this.cupPick) {
-      this.cupPick.t += 1 / 60;
       const p = proj(this.cupPick.x, this.cupPick.y, 40);
-      ctx.drawImage(this.ballSpr[0], p.x - 20, p.y - 12, 40, 24);
+      ctx.drawImage(this.ballSpr[0], p.x - 20, p.y - 12, 40, 25);
     }
-
+    this.renderRefs(ctx);
     this.flames.render(ctx);
     this.fw.render(ctx);
+    if (this.confetti.length) {
+      ctx.save();
+      for (const c of this.confetti) {
+        if (c.t < 0) continue;
+        const p = proj(c.x, c.y, c.z);
+        ctx.fillStyle = `rgba(${c.c},${Math.min(1, (5 - c.t) * 2)})`;
+        const w = (7 * Math.abs(Math.cos(c.ph)) + 1.5) * p.s;
+        ctx.fillRect(p.x - w / 2, p.y - 2.5 * p.s, w, 5 * p.s);
+      }
+      ctx.restore();
+    }
     this.renderCrowd(ctx);
-    this.renderStrips(ctx);
     for (const p of this.pings) {
       const k = p.t / 0.8;
       ctx.save();
@@ -759,16 +1662,28 @@ export default class MileHighScene {
       ctx.strokeStyle = `rgba(${NAVY},${1 - k})`;
       ctx.lineWidth = 10 * (1 - k) + 2;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 40 + k * 200, 0, 6.283);
+      ctx.arc(p.x, p.y, 40 + k * 200, 0, TAU);
       ctx.stroke();
       ctx.restore();
     }
+    ctx.restore();
+
+    // camera: a spotlight closes in during slow motion and big hits
+    const spot = Math.max(this.slow > 0 ? Math.min(1, this.slow * 3) : (1 - this.timeScale) * 1.2, this.punch ? 0.6 * this.punch.a * (1 - this.punch.t / 0.5) : 0);
+    if (spot > 0.02) {
+      const focus = this.celebrate ? this.celebrate.p : this.punch || this.ball;
+      const R = 2600;
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.85, spot);
+      ctx.drawImage(this.vig, focus.x * z + e - R, focus.y * z + f - R, R * 2, R * 2);
+      ctx.restore();
+    }
+    this.renderStrips(ctx);
     this.calls.render(ctx);
   }
 
   renderPaint(ctx) {
     ctx.save();
-    // end zone lettering, reading from each end (decoration, painted on the turf)
     ctx.globalAlpha = 0.5;
     ctx.font = font(78, 900);
     ctx.textAlign = 'center';
@@ -785,7 +1700,6 @@ export default class MileHighScene {
       ctx.restore();
     }
     ctx.restore();
-    // the bucking horse at midfield, one facing each side
     if (this.horse.ready) {
       const g = this.horseGlow;
       ctx.save();
@@ -807,49 +1721,327 @@ export default class MileHighScene {
     }
   }
 
-  renderAim(ctx) {
-    const qb = this.qb, a = this.aim;
-    const D = Math.hypot(a.x - qb.x, a.y - qb.y);
-    const apex = (40 + D * 0.32) * 1.35;
+  // Line of scrimmage (blue) and the line to gain (yellow), like the TV broadcast.
+  renderLines(ctx) {
+    if (this.state === 'dead' || !this.chain) return;
+    const los = this.chain.los, fd = this.chain.b;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = 'rgba(255,200,150,0.9)';
-    for (let i = 1; i < 24; i++) {
-      const k = i / 24;
-      const p = proj(qb.x + (a.x - qb.x) * k, qb.y + (a.y - qb.y) * k, 50 - 18 * k + 4 * apex * k * (1 - k));
-      const r = 4.5 * p.s;
-      ctx.globalAlpha = 0.35 + 0.6 * k;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, 6.283);
-      ctx.fill();
+    ctx.fillStyle = 'rgba(80,150,255,0.35)';
+    ctx.fillRect(los - 4, SIDE[0], 8, SIDE[1] - SIDE[0]);
+    if (this.fdYd < 100) {
+      ctx.fillStyle = 'rgba(255,220,40,0.42)';
+      ctx.fillRect(fd - 4, SIDE[0], 8, SIDE[1] - SIDE[0]);
     }
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = `rgba(${ORANGE},0.95)`;
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.arc(a.x, a.y, 46, 0, 6.283);
-    ctx.moveTo(a.x - 66, a.y); ctx.lineTo(a.x - 26, a.y);
-    ctx.moveTo(a.x + 26, a.y); ctx.lineTo(a.x + 66, a.y);
-    ctx.moveTo(a.x, a.y - 66); ctx.lineTo(a.x, a.y - 26);
-    ctx.moveTo(a.x, a.y + 26); ctx.lineTo(a.x, a.y + 66);
-    ctx.stroke();
+    ctx.restore();
+  }
+
+  // The chain crew on both sidelines: two poles 10 yards apart and the down marker at the ball.
+  renderChains(ctx) {
+    const c = this.chain;
+    if (!c) return;
+    const cap = this.nye ? GOLD : ORANGE;
+    ctx.save();
+    for (const [y, rot] of [[SIDE[1] - 12, 0], [SIDE[0] + 12, Math.PI]]) {
+      ctx.strokeStyle = this.nye ? 'rgba(255,214,140,0.85)' : 'rgba(255,190,150,0.8)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(c.a, y);
+      ctx.lineTo(c.b, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (const x of [c.a, c.b]) {
+        const top = proj(x, y, 40, {});
+        ctx.strokeStyle = '#f4f4f4';
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(top.x, top.y); ctx.stroke();
+        ctx.fillStyle = `rgb(${cap})`;
+        ctx.beginPath(); ctx.arc(top.x, top.y, 8, 0, TAU); ctx.fill();
+      }
+      // the down box
+      const top = proj(c.los, y, 40, {});
+      ctx.strokeStyle = '#f4f4f4';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(c.los, y); ctx.lineTo(top.x, top.y); ctx.stroke();
+      ctx.save();
+      ctx.translate(top.x, top.y);
+      ctx.rotate(rot);
+      ctx.fillStyle = `rgb(${cap})`;
+      ctx.fillRect(-14, -14, 28, 28);
+      ctx.fillStyle = '#10182c';
+      ctx.font = font(22, 900);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(this.down), 0, 1);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  renderRoutes(ctx, t) {
+    if (this.state === 'presnap' || this.state === 'reset' || (this.state === 'live' && this.playType === 'pass' && this.qbHasBall())) {
+      const a = this.state === 'live' ? 0.22 : 0.8;
+      const hw = this.hoverWR;
+      this.recv.forEach((w, i) => {
+        if (!w.route) return;
+        const hov = hw && hw.i === i ? hw.a : 0;
+        const col = hov > 0.05 ? `rgba(${GOLD},${0.5 + hov * 0.5})` : this.custom[i] ? `rgba(255,150,90,${a})` : `rgba(255,255,255,${a * 0.7})`;
+        drawRoute(ctx, this.state === 'live' ? w.route.slice(Math.max(0, w.wi - 1)) : w.route, col, hov > 0.05 ? 9 : this.custom[i] ? 7 : 5, t);
+      });
+    }
+    for (const rec of this.recs.values()) {
+      if (rec.mode !== 'route') continue;
+      drawRoute(ctx, rec.path.map((p) => [p.x, p.y]), `rgba(${GOLD},0.95)`, 9, t);
+    }
+  }
+
+  // Hover / aim previews (under the players).
+  renderHover(ctx, t) {
+    const qb = this.qb;
+    // presnap: a pulsing ring on the QB (gold when a hand is over him)
+    if (this.state === 'presnap') {
+      const pulse = 0.5 + 0.5 * Math.sin(t * 4);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = `rgba(${this.hoverQB > 0.1 ? GOLD : ORANGE},${0.45 + pulse * 0.4})`;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(qb.x, qb.y, 70 + pulse * 10 - this.hoverQB * 8, 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // QB hover: read the defense — open / tight / covered rings, and a ghost throw to the best
+    const live = this.state === 'live' && this.playType === 'pass' && this.qbHasBall();
+    if (this.hoverQB > 0.05 && (this.state === 'presnap' || live)) {
+      const a = this.hoverQB;
+      let best = null;
+      for (const w of this.recv) {
+        if (!w.route) continue;
+        const o = this.openness(w);
+        if (!best || o.o > best.o.o) best = { w, o };
+        statusRing(ctx, w.x, w.y, this.statusColor(o.o), a, t);
+      }
+      if (best) drawArc(ctx, this, qb.x, qb.y, best.o.x, best.o.y, 0.35, a * 0.55, false, t);
+      const h = this.hands.nearest(qb.x * this.view.matrix[0] + this.view.matrix[4], qb.y * this.view.matrix[0] + this.view.matrix[5], 400);
+      if (h && this.state === 'presnap') {
+        const rot = h.edgeRot ?? h.rot;
+        const vx = -Math.sin(rot), vy = Math.cos(rot);
+        ctx.save();
+        ctx.globalAlpha = a;
+        textAt(ctx, 'TOUCH TO SNAP', qb.x - vx * 120, qb.y - vy * 120, rot, { px: 26, weight: 900, color: `rgb(${GOLD})`, halo: 0.85 });
+        ctx.restore();
+      }
+    }
+    // receiver hover before the snap: his route as a ghost runner
+    const hw = this.hoverWR;
+    if (hw && (this.state === 'presnap' || this.state === 'reset')) {
+      const w = this.recv[hw.i];
+      if (w.route) {
+        const len = pathLen(w.route);
+        const s = ((t * w.sp * 0.9) % (len + 160));
+        const [gx, gy, ga] = alongPath(w.route, s);
+        const spr = this.spr.O;
+        if (spr) {
+          ctx.save();
+          ctx.globalAlpha = 0.45 * hw.a;
+          ctx.translate(gx, gy);
+          ctx.rotate(ga + Math.PI / 2);
+          if (Math.sin(t * 16) > 0) ctx.scale(-1, 1);
+          ctx.drawImage(spr.n, -40, -40, 80, 80);
+          ctx.restore();
+        }
+        const rot = hw.h.edgeRot ?? hw.h.rot;
+        const vx = -Math.sin(rot), vy = Math.cos(rot);
+        ctx.save();
+        ctx.globalAlpha = hw.a;
+        textAt(ctx, w.routeName, w.x - vx * 80, w.y - vy * 80, rot, { px: 28, weight: 900, color: `rgb(${GOLD})`, halo: 0.85 });
+        textAt(ctx, 'TRACE TO CHANGE', w.x - vx * 112, w.y - vy * 112, rot, { px: 18, weight: 800, color: '#ffffff', halo: 0.8 });
+        ctx.restore();
+      }
+    }
+    if (!live) return;
+    // the pocket clock
+    if (this.pocketT) {
+      const frac = clamp(1 - this.t / this.pocketT, 0, 1);
+      const col = frac > 0.5 ? '120,255,150' : frac > 0.2 ? GOLD : '255,80,70';
+      const flash = frac < 0.2 ? 0.5 + 0.5 * Math.sin(t * 20) : 1;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+      ctx.lineWidth = 9;
+      ctx.beginPath(); ctx.arc(qb.x, qb.y, 54, 0, TAU); ctx.stroke();
+      ctx.strokeStyle = `rgba(${col},${0.9 * flash})`;
+      ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.arc(qb.x, qb.y, 54, -Math.PI / 2, -Math.PI / 2 + TAU * frac); ctx.stroke();
+      ctx.restore();
+    }
+    // aiming: hover = ghost arc, touch = solid arc + power meter
+    const rec = this.aimRec;
+    const aim = rec ? { x: rec.x, y: rec.y, a: 1, h: rec.h } : this.hoverAim;
+    if (!aim) return;
+    const D = Math.hypot(aim.x - qb.x, aim.y - qb.y);
+    if (D < 90) return;
+    let k = 0.35;
+    if (rec) { const spd = rec.spd.reduce((m, q) => Math.max(m, q.s), 0); k = clamp((spd - 260) / 900, 0, 1); }
+    drawArc(ctx, this, qb.x, qb.y, aim.x, aim.y, k, rec ? 1 : aim.a * 0.85, !!rec, t);
+    // who would it go to?
+    let bw = null, bd = 150;
+    const T = this.flightT(D, k);
+    for (const w of this.recv) {
+      if (!w.route || w.state !== 'up') continue;
+      const [px, py] = this.predict(w, T);
+      const dd = Math.hypot(px - aim.x, py - aim.y);
+      if (dd < bd) { bd = dd; bw = w; }
+    }
+    if (bw) statusRing(ctx, bw.x, bw.y, this.statusColor(this.openness(bw, k).o), rec ? 1 : aim.a, t);
+    if (rec) {
+      const n = Math.round(clamp(D / 1100, 0, 1) * 12);
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 12; i++) {
+        const a0 = Math.atan2(aim.y - qb.y, aim.x - qb.x) - 1.1 + (i / 12) * 2.2;
+        const col = i < 5 ? '120,255,150' : i < 9 ? GOLD : ORANGE;
+        ctx.strokeStyle = i < n ? `rgba(${col},0.95)` : 'rgba(255,255,255,0.18)';
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.arc(qb.x, qb.y, 82, a0, a0 + 0.13);
+        ctx.stroke();
+      }
+      ctx.restore();
+      const h = rec.h;
+      const rot = h ? h.edgeRot ?? h.rot : 0;
+      const label = k < 0.33 ? 'LOB' : k < 0.66 ? 'TOUCH' : 'BULLET';
+      const ux = (qb.x - aim.x) / D, uy = (qb.y - aim.y) / D;
+      textAt(ctx, label, qb.x + ux * 125, qb.y + uy * 125, rot, { px: 30, weight: 900, color: `rgb(${GOLD})`, halo: 0.85 });
+    }
+  }
+
+  renderCups(ctx, t) {
+    const b = this.ball;
+    for (const c of this.cupDefs()) {
+      const threat = b.mode === 'air' && Math.hypot(c.x - b.x, c.y - b.y) < 260;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = threat ? 0.9 : 0.5;
+      ctx.drawImage(glowSprite(NAVY, 64), c.x - 120, c.y - 120, 240, 240);
+      ctx.strokeStyle = threat ? 'rgba(150,200,255,0.95)' : 'rgba(110,160,255,0.6)';
+      ctx.lineWidth = threat ? 7 : 5;
+      ctx.setLineDash([12, 10]);
+      ctx.lineDashOffset = t * 25;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 100, 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+      // the defender stands in front of the cup, facing the ball
+      const a = Math.atan2(b.y - c.y, b.x - c.x);
+      const jump = threat ? Math.abs(Math.sin(t * 6)) * 22 : 0;
+      const spr = this.spr.D;
+      const px = c.x + Math.cos(a) * 58, py = c.y + Math.sin(a) * 58;
+      drawShadow(ctx, px, py, jump, 27);
+      if (spr) {
+        const p = proj(px, py, jump);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(a + Math.PI / 2);
+        ctx.drawImage(spr.n, -42 * p.s, -42 * p.s, 84 * p.s, 84 * p.s);
+        ctx.restore();
+      }
+    }
+  }
+
+  drawBody(ctx, p) {
+    const spr = this.spr[p.team];
+    const size = p.size;
+    let z = p.z, rot, sx = 1, sy = 1, mir = false, img;
+    if (p.state === 'up') {
+      const k = Math.min(1, p.speed / p.sp);
+      rot = p.heading + Math.PI / 2 + p.lean * 0.9;
+      if (p.speed > 30) {
+        z += Math.abs(Math.sin(p.phase)) * 5 * k;
+        rot += Math.sin(p.phase) * 0.07 * k;
+        mir = Math.sin(p.phase) > 0;
+        sy = 1 + 0.05 * k * Math.cos(2 * p.phase);
+      } else if (this.state === 'presnap' && (p.role === 'OL' || p.role === 'DL')) { sx = 1.06; sy = 0.9; }
+      else if (this.state === 'presnap') z += this.beatHop * 8;
+      if (p.spinT > 0) rot += (1 - p.spinT / 0.42) * TAU;
+      if (p.spinA) rot += p.spinA;
+      if (p.throwAnim > 0) rot += p.throwAnim > 0.15 ? -0.4 : 0.3;
+      img = spr && (mir ? spr.m : spr.n);
+    } else if (p.state === 'fall') {
+      rot = p.fallDir + Math.PI / 2 + p.roll;
+      sx = 1.02; sy = 1.06;
+      img = spr && spr.n;
+    } else {
+      const lie = p.state === 'rise' ? Math.max(0, 1 - p.st / 0.4) : 1;
+      rot = p.fallDir + Math.PI / 2 + p.roll * lie;
+      sx = 1 - 0.08 * lie; sy = 1 + 0.12 * lie;
+      img = spr && (lie > 0.5 ? spr.d : spr.n);
+    }
+    drawShadow(ctx, p.x, p.y, z, size * 0.32);
+    const pp = proj(p.x, p.y, z);
+    const S = size * pp.s;
+    const b = this.ball;
+    const hot = b.mode === 'held' && b.holder === p && p !== this.qb ? (p.team === 'O' ? (this.nye ? GOLD : ORANGE) : '120,160,255')
+      : b.mode === 'air' && b.target >= 0 && this.recv[b.target] === p ? '255,200,150' : null;
+    ctx.save();
+    ctx.translate(pp.x, pp.y);
+    if (hot) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.8;
+      ctx.drawImage(glowSprite(hot, 64), -S * 0.7, -S * 0.7, S * 1.4, S * 1.4);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.rotate(rot);
+    ctx.scale(sx, sy);
+    if (img) ctx.drawImage(img, -S / 2, -S / 2, S, S);
+    else { ctx.fillStyle = p.team === 'O' ? '#fb4f14' : '#28509a'; ctx.beginPath(); ctx.arc(0, 0, S * 0.25, 0, TAU); ctx.fill(); }
     ctx.restore();
   }
 
   renderBall(ctx, b) {
-    drawShadow(ctx, b.x, b.y, b.z, 12);
-    // spiral contrail: a ribbon twisting around the flight path
+    if (!b) return;
+    if (b.mode === 'held') {
+      const p = proj(b.x, b.y, b.z);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(b.holder.heading);
+      ctx.drawImage(this.ballSpr[3], -15 * p.s, -9.5 * p.s, 30 * p.s, 19 * p.s);
+      ctx.restore();
+      return;
+    }
+    // the shadow stays on the turf (light from the stadium rig), peeling away as the ball climbs
+    const head = Math.atan2(b.vy, b.vx);
+    const zk = b.z;
+    ctx.save();
+    ctx.globalAlpha = clamp(1 / (1 + zk / 450), 0.45, 0.95);
+    ctx.translate(b.x + zk * 0.22, b.y + zk * 0.3);
+    ctx.rotate(head);
+    const ss = 34 * (1 + zk / 500);
+    ctx.drawImage(shadowSprite(), -ss * 0.75, -ss * 0.45, ss * 1.5, ss * 0.9);
+    if (zk > 40) { // a faint tracker ring so the shadow reads on the dark turf
+      ctx.globalAlpha = Math.min(0.5, (zk - 40) / 300);
+      ctx.strokeStyle = `rgb(${this.nye ? GOLD : '255,220,180'})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, ss * 0.62, ss * 0.4, 0, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.restore();
+    // spiral contrail
     if (b.trail.length > 2) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.lineCap = 'round';
       let prev = null;
+      const tc = this.nye ? [255, 214, 150] : [255, 190, 140];
       b.trail.forEach((q, i) => {
         const k = i / b.trail.length;
-        const tw = Math.sin(b.spin * 0.5 - i * 0.9) * 9 * k;
+        const tw = Math.sin(b.spin * 0.5 - i * 0.9) * 8 * k;
         const p = proj(q.x, q.y + tw, q.z + tw * 0.5, {});
         if (prev) {
-          ctx.strokeStyle = `rgba(255,${180 + k * 60},${120 + k * 100},${k * 0.7})`;
+          ctx.strokeStyle = `rgba(${tc[0]},${tc[1]},${tc[2]},${k * 0.65})`;
           ctx.lineWidth = 7 * k * p.s;
           ctx.beginPath();
           ctx.moveTo(prev.x, prev.y);
@@ -861,24 +2053,70 @@ export default class MileHighScene {
       ctx.restore();
     }
     const p = proj(b.x, b.y, b.z);
-    const head = b.state === 'air' ? Math.atan2(b.ty - b.y0, b.tx - b.x0) : Math.atan2(b.vy, b.vx);
-    const frame = Math.floor(b.spin) % this.ballSpr.length;
-    const s = p.s * p.s * 1.05;
+    const s = p.s * (1 + b.z / 600);
+    const vh = Math.hypot(b.vx, b.vy);
+    let ang, len;
+    if (!b.tumbleRate || b.mode === 'air' && !b.tipped && b.tumbleRate === 0) {
+      ang = head + b.wobble * Math.sin(b.t * 11);
+      len = Math.max(0.55, Math.cos(Math.atan2(Math.abs(b.vz), vh)));
+    } else {
+      ang = head + b.tumble * 0.25;
+      len = Math.max(0.32, Math.abs(Math.cos(b.tumble)));
+    }
+    const frame = (((Math.floor((b.spin / TAU) * 12) % 12) + 12) % 12);
     ctx.save();
     ctx.translate(p.x, p.y);
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = 0.45;
-    ctx.drawImage(glowSprite('255,220,180', 64), -34 * s, -34 * s, 68 * s, 68 * s);
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.rotate(head);
-    ctx.drawImage(this.ballSpr[frame], -24 * s, -15 * s, 48 * s, 30 * s);
+    if (b.mode === 'air') {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.4;
+      ctx.drawImage(glowSprite(this.nye ? GOLD : '255,220,180', 64), -30 * s, -30 * s, 60 * s, 60 * s);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.rotate(ang);
+    ctx.drawImage(this.ballSpr[frame], -19 * s * len, -12 * s, 38 * s * len, 24 * s);
     ctx.restore();
   }
 
+  // Referees on both sidelines, each one signalling to his own side of the table.
+  renderRefs(ctx) {
+    const d = this.dir;
+    for (const r of this.refs) {
+      const bob = r.run ? Math.abs(Math.sin(r.ph)) * 3 : 0;
+      ctx.save();
+      ctx.translate(r.x, r.y - (r.rot ? -bob : bob));
+      ctx.rotate(r.rot);
+      ctx.globalAlpha = 0.5;
+      ctx.drawImage(shadowSprite(), -20, 22, 40, 14);
+      ctx.globalAlpha = 1;
+      const st = r.st, sig = r.sig;
+      const fwd = (r.rot ? -1 : 1) * d; // which way is downfield for this referee's viewers
+      let la = -2.75, ra = 2.75;
+      if (r.run) { la = -2.75 + Math.sin(r.ph) * 0.5; ra = 2.75 + Math.sin(r.ph) * 0.5; }
+      if (sig === 'td') { la = -0.12 + Math.sin(st * 8) * 0.06; ra = 0.12 - Math.sin(st * 8) * 0.06; }
+      else if (sig === 'inc') { const k = 0.5 + 0.5 * Math.sin(st * 8); la = -1.6 + k * 3.3; ra = 1.6 - k * 3.3; }
+      else if (sig === 'first' || sig === 'turn') { const dir = sig === 'first' ? fwd : -fwd; if (dir > 0) ra = Math.PI / 2; else la = -Math.PI / 2; }
+      else if (sig === 'dead' && st < 1.2) ra = 0.15;
+      ctx.lineCap = 'round';
+      for (const [sxh, a] of [[-11, la], [11, ra]]) {
+        const ex = sxh + Math.sin(a) * 27, ey = -19 - Math.cos(a) * 27;
+        ctx.strokeStyle = '#111';
+        ctx.lineWidth = 8;
+        ctx.beginPath(); ctx.moveTo(sxh, -19); ctx.lineTo(ex, ey); ctx.stroke();
+        ctx.strokeStyle = '#f2f2f2';
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(sxh, -19); ctx.lineTo(sxh + Math.sin(a) * 14, -19 - Math.cos(a) * 14); ctx.stroke();
+        ctx.fillStyle = '#e8c4a0';
+        ctx.beginPath(); ctx.arc(ex, ey, 4, 0, TAU); ctx.fill();
+      }
+      ctx.drawImage(this.refSpr, -24, -48, 48, 80);
+      ctx.restore();
+    }
+  }
+
   renderCrowd(ctx) {
-    const m = this.app.music;
     const stomp = this.beatHop;
+    const hands = this.standHands || [];
     ctx.save();
     for (const f of this.fans) {
       let lift = stomp * 0.35;
@@ -887,6 +2125,9 @@ export default class MileHighScene {
         const r = w.t * 1100, dd = Math.abs(Math.abs(f.x - w.x) - r);
         if (dd < 140) lift = Math.max(lift, (1 - dd / 140) * (1 - w.t / 2));
       }
+      const hy = f.navy ? this.hype.D : this.hype.O;
+      if (hy > 0.05) lift = Math.max(lift, hy * (0.5 + 0.5 * Math.sin(this.time * 9 + f.ph)));
+      for (const h of hands) if ((h.y < this.H / 2) === (f.band === 0) && Math.abs(h.px - f.x) < 110) lift = Math.max(lift, 0.55 * Math.max(h.hover, h.press));
       const idle = Math.sin(this.time * 3 + f.ph) * 0.05;
       const z = (lift + Math.max(0, idle)) * 30;
       const p = proj(f.x, f.y, z);
@@ -895,46 +2136,179 @@ export default class MileHighScene {
       if (lift > 0.25) {
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = lift * 0.6;
-        ctx.drawImage(glowSprite(ORANGE, 64), p.x - 22, p.y - 22, 44, 44);
+        ctx.drawImage(glowSprite(f.navy ? NAVY : ORANGE, 64), p.x - 22, p.y - 22, 44, 44);
         ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = 'source-over';
       }
     }
     // the clap: camera-flash sparkle through the stands
-    if (this.clapFlash > 0.05) {
+    const flash = Math.max(this.clapFlash, this.celebrate ? Math.max(0, 1 - this.celebrate.t / 4) * (Math.random() < 0.5 ? 1 : 0) : 0);
+    if (flash > 0.05) {
       ctx.globalCompositeOperation = 'lighter';
       for (let i = 0; i < this.fans.length; i += 7) {
         const f = this.fans[(i + Math.floor(this.time * 30)) % this.fans.length];
-        ctx.globalAlpha = this.clapFlash * 0.8;
+        ctx.globalAlpha = flash * 0.8;
         ctx.drawImage(glowSprite('255,255,255', 64), f.x - 12, f.y - 12, 24, 24);
       }
     }
     ctx.restore();
   }
 
-  // Sideline strips between the stands and the field: scoreboard + instructions, facing each side.
+  // Sideline strips (screen space): hint, down & distance, and the score, facing each side.
   renderStrips(ctx) {
     const s = this.stats;
-    const score = `TD ${s.td}   INT ${s.int}   COMP ${s.comp}/${s.att}`;
-    const hints = ['DRAG FROM THE QB TO THROW', 'TRACE A ROUTE FROM A RECEIVER', 'CUPS ARE DEFENDERS', 'SLAP THE EDGE TO STOMP'];
-    const hint = this.state === 'live' && this.byHuman ? 'LET GO TO THROW' : hints[Math.floor(this.time / 4) % hints.length];
-    for (const [y, rot, xs] of [[879, 0, [430, 1460]], [103, Math.PI, [1490, 460]]]) {
-      textAt(ctx, hint, xs[0], y, rot, { px: 30, weight: 900, color: '#ffd2bf', halo: 0.85 });
-      textAt(ctx, score, xs[1], y, rot, { px: 28, weight: 900, color: '#ffffff', halo: 0.85 });
+    const score = `TD ${s.td}   INT ${s.int}   ${s.comp}/${s.att}`;
+    const togo = this.fdYd >= 100 ? 'GOAL' : String(Math.max(1, Math.round(this.fdYd - this.losYd)));
+    const on = this.losYd <= 50 ? `OWN ${Math.round(this.losYd)}` : `OPP ${Math.round(100 - this.losYd)}`;
+    const dd = `${ordinal(this.down)} & ${togo}  ·  ${on}`;
+    const hints = ['TOUCH THE QB TO SNAP', 'HOVER OVER THE QB TO READ THE D', 'TRACE A ROUTE FROM A RECEIVER', 'CUPS ARE DEFENDERS', 'SLAP THE EDGE TO STOMP'];
+    let hint = hints[Math.floor(this.time / 4) % hints.length];
+    if (this.state === 'live' && this.playType === 'pass' && this.qbHasBall()) hint = this.aimRec ? 'LIFT TO THROW' : 'HOVER TO AIM · TOUCH TO THROW';
+    else if (this.state === 'live' || this.state === 'dead') hint = '';
+    const gold = this.nye ? '#ffd88a' : '#ffd2bf';
+    for (const [y, rot, xs] of [[879, 0, [430, 1290, 1650]], [103, Math.PI, [1490, 630, 270]]]) {
+      if (hint) textAt(ctx, hint, xs[0], y, rot, { px: 28, weight: 900, color: '#ffd2bf', halo: 0.85 });
+      textAt(ctx, dd, xs[1], y, rot, { px: 28, weight: 900, color: gold, halo: 0.85 });
+      textAt(ctx, score, xs[2], y, rot, { px: 26, weight: 900, color: '#ffffff', halo: 0.85 });
     }
   }
 }
 
 // --------------------------------------------------------------------------------- helpers
 
-function turn(a, b, k) {
-  return a + clamp(angDiff(b, a), -k, k);
+function xOfYd(yd, d) { return d > 0 ? GOAL[0] + yd * YD : GOAL[1] - yd * YD; }
+function ydOfX(x, d) { return d > 0 ? (x - GOAL[0]) / YD : (GOAL[1] - x) / YD; }
+function ordinal(n) { return ['1ST', '2ND', '3RD', '4TH'][clamp(n, 1, 4) - 1]; }
+function downText(down, togo) { return `${ordinal(down)} & ${Math.max(1, Math.round(togo))}`; }
+function gauss() { return (Math.random() + Math.random() + Math.random() - 1.5) * 1.15; }
+
+function mkPlayer(x, y, team, role, face, extra) {
+  const s = SPEC[role];
+  return {
+    x, y, hx: x, hy: y, vx: 0, vy: 0, wvx: 0, wvy: 0, heading: face, face, team, role,
+    sp: s.sp * rand(0.95, 1.05), ac: s.ac, size: s.size, m: s.m, phase: Math.random() * TAU,
+    z: 0, vz: 0, state: 'up', st: 0, roll: 0, rollRate: 0, fallDir: face, lean: 0, speed: 0, look: null,
+    engaged: null, stumble: 0, blockT: 0, blockOn: null, tackleCd: 0, jukeCd: 0, juke: 0, spinT: 0, spinA: 0,
+    throwAnim: 0, cut: 0, dive: 0, react: 0.2, seed: Math.random() * 10, job: null, ...extra,
+  };
 }
+
+// Ask a player to run toward (tx, ty) at a fraction of his top speed (easing in within `arrive` px).
+function steer(p, tx, ty, frac, arrive = 0) {
+  const dx = tx - p.x, dy = ty - p.y, dd = Math.hypot(dx, dy);
+  if (dd < 0.5) { p.wvx = 0; p.wvy = 0; return; }
+  let sp = p.sp * frac;
+  if (arrive && dd < arrive) sp *= dd / arrive;
+  p.wvx = (dx / dd) * sp;
+  p.wvy = (dy / dd) * sp;
+}
+
+// Momentum: velocity chases the wanted velocity with limited acceleration; falls slide and roll.
+function integrate(p, dt) {
+  if (dt <= 0) return;
+  p.st += dt;
+  p.stumble = Math.max(0, p.stumble - dt);
+  p.blockT = Math.max(0, p.blockT - dt);
+  if (p.blockT <= 0) p.blockOn = null;
+  p.tackleCd = Math.max(0, p.tackleCd - dt);
+  p.juke = Math.max(0, p.juke - dt);
+  p.spinT = Math.max(0, p.spinT - dt);
+  p.throwAnim = Math.max(0, p.throwAnim - dt);
+  p.cut = Math.max(0, p.cut - dt);
+  p.dive = Math.max(0, p.dive - dt);
+  if (p.state === 'up') {
+    const slow = (p.stumble > 0 ? 0.5 : 1) * (p.blockT > 0 ? 0.35 : 1);
+    let dvx = p.wvx * slow - p.vx, dvy = p.wvy * slow - p.vy;
+    const m = Math.hypot(dvx, dvy), lim = p.ac * dt * (p.stumble > 0 ? 0.6 : 1);
+    if (m > lim) { dvx *= lim / m; dvy *= lim / m; }
+    p.vx += dvx; p.vy += dvy;
+    const sp = Math.hypot(p.vx, p.vy);
+    const lat = sp > 20 ? (p.vx * dvy - p.vy * dvx) / sp / dt : 0;
+    p.lean += (clamp(lat / 2600, -0.35, 0.35) - p.lean) * Math.min(1, dt * 10);
+    if (p.z > 0 || p.vz > 0) { p.vz -= G * dt; p.z += p.vz * dt; if (p.z <= 0) { p.z = 0; p.vz = 0; } }
+  } else if (p.state === 'fall') {
+    const f = Math.exp(-2.2 * dt);
+    p.vx *= f; p.vy *= f;
+    p.vz -= G * dt; p.z += p.vz * dt;
+    if (p.z <= 0) { p.z = 0; p.vz = 0; }
+    p.roll += p.rollRate * dt;
+    p.rollRate *= Math.exp(-3 * dt);
+    p.lean *= 0.9;
+    if (p.st > 0.55 && p.z === 0) { p.state = 'down'; p.st = 0; p.downFor = rand(0.8, 1.6); }
+  } else if (p.state === 'down') {
+    const f = Math.exp(-7 * dt);
+    p.vx *= f; p.vy *= f;
+    if (p.st > p.downFor) { p.state = 'rise'; p.st = 0; }
+  } else {
+    p.vx = p.vy = 0;
+    if (p.st > 0.4) { p.state = 'up'; p.st = 0; p.heading = p.fallDir; p.roll = 0; }
+  }
+  p.x += p.vx * dt;
+  p.y += p.vy * dt;
+  const sp = Math.hypot(p.vx, p.vy);
+  p.speed = sp;
+  if (p.state === 'up') {
+    const want = p.look != null ? p.look : sp > 25 ? Math.atan2(p.vy, p.vx) : p.heading;
+    p.heading = turn(p.heading, want, dt * (p.look != null ? 7 : 11));
+  }
+  p.phase += (dt * sp) / 16;
+}
+
+// Down he goes: keeps his momentum, hops a little and tumbles.
+function knockDown(p, vx, vy, hop, dive = false) {
+  if (p.engaged) { if (p.engaged.engaged === p) p.engaged.engaged = null; p.engaged = null; }
+  p.state = 'fall';
+  p.st = 0;
+  p.vx = vx; p.vy = vy;
+  p.vz = hop;
+  p.fallDir = Math.hypot(vx, vy) > 20 ? Math.atan2(vy, vx) : p.heading;
+  p.roll = 0;
+  p.rollRate = dive ? rand(-0.8, 0.8) : rand(4, 8) * (Math.random() < 0.5 ? -1 : 1);
+  if (dive) p.dive = 0.35;
+}
+
+// Where (and when, in ball time) a ball in flight comes down to catching height.
+function landOf(b) {
+  const zc = 45, disc = b.vz * b.vz + 2 * G * (b.z - zc);
+  const t = disc > 0 ? (b.vz + Math.sqrt(disc)) / G : 0;
+  return { x: b.x + b.vx * t, y: b.y + b.vy * t, t: b.t + t };
+}
+
+function turn(a, b, k) { return a + clamp(angDiff(b, a), -k, k); }
 function angDiff(b, a) {
   let d = b - a;
-  while (d > Math.PI) d -= 6.283;
-  while (d < -Math.PI) d += 6.283;
+  while (d > Math.PI) d -= TAU;
+  while (d < -Math.PI) d += TAU;
   return d;
+}
+
+// Thin a traced path to its corners (cuts), at most 8 points.
+function simplify(pts) {
+  if (pts.length <= 3) return pts;
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = out[out.length - 1], b = pts[i], c = pts[i + 1];
+    const a1 = Math.atan2(b[1] - a[1], b[0] - a[0]), a2 = Math.atan2(c[1] - b[1], c[0] - b[0]);
+    if (Math.abs(angDiff(a2, a1)) > 0.35) out.push(b);
+  }
+  out.push(pts[pts.length - 1]);
+  while (out.length > 8) out.splice(1 + ((Math.random() * (out.length - 2)) | 0), 1);
+  return out;
+}
+
+function pathLen(pts) {
+  let L = 0;
+  for (let k = 1; k < pts.length; k++) L += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+  return L;
+}
+function alongPath(pts, s) {
+  for (let k = 1; k < pts.length; k++) {
+    const dx = pts[k][0] - pts[k - 1][0], dy = pts[k][1] - pts[k - 1][1], L = Math.hypot(dx, dy);
+    if (s <= L) return [pts[k - 1][0] + (dx * s) / L, pts[k - 1][1] + (dy * s) / L, Math.atan2(dy, dx)];
+    s -= L;
+  }
+  const a = pts[pts.length - 2], b = pts[pts.length - 1];
+  return [b[0], b[1], Math.atan2(b[1] - a[1], b[0] - a[0])];
 }
 
 function drawRoute(ctx, pts, color, width, t) {
@@ -953,7 +2327,6 @@ function drawRoute(ctx, pts, color, width, t) {
   ctx.lineDashOffset = -t * 40;
   ctx.stroke();
   ctx.setLineDash([]);
-  // arrowhead
   const [x1, y1] = pts[pts.length - 1], [x0, y0] = pts[Math.max(0, pts.length - 2)];
   const a = Math.atan2(y1 - y0, x1 - x0);
   ctx.fillStyle = color;
@@ -966,40 +2339,159 @@ function drawRoute(ctx, pts, color, width, t) {
   ctx.restore();
 }
 
-// A football in 8 spin frames: the laces roll around as it spirals.
+// Open (green) / tight (gold) / covered (red) ring at a receiver's feet.
+function statusRing(ctx, x, y, col, a, t) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = a * 0.45;
+  ctx.drawImage(glowSprite(col, 64), x - 55, y - 55, 110, 110);
+  ctx.globalAlpha = a;
+  ctx.strokeStyle = `rgba(${col},0.95)`;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(x, y, 42 + Math.sin(t * 6) * 3, 0, TAU);
+  ctx.stroke();
+  ctx.restore();
+}
+
+const _ap = { x: 0, y: 0, s: 1 };
+// The flight a throw would take: dots along the real 3D arc (bigger as they climb), its ground
+// track, and a landing reticle. Ghosted (pulsing) for hover, solid while aiming.
+function drawArc(ctx, scene, x0, y0, tx, ty, k, a, solid, t) {
+  const dx = tx - x0, dy = ty - y0, D = Math.hypot(dx, dy);
+  const T = scene.flightT(D, k), vz = (42 - 64) / T + (G * T) / 2;
+  const col = scene.nye ? GOLD : '255,200,150';
+  ctx.save();
+  ctx.globalAlpha = a * 0.6;
+  ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([10, 10]);
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(tx, ty); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = `rgb(${col})`;
+  const n = 26;
+  for (let i = 1; i < n; i++) {
+    const u = i / n, tt = u * T;
+    const z = 64 + vz * tt - (G * tt * tt) / 2;
+    const p = proj(x0 + dx * u, y0 + dy * u, z, _ap);
+    const r = (3 + z / 45) * p.s;
+    ctx.globalAlpha = a * (0.35 + 0.6 * u) * (solid ? 1 : 0.55 + 0.45 * Math.sin(t * 8 - i * 0.6));
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, TAU);
+    ctx.fill();
+  }
+  ctx.globalAlpha = a;
+  ctx.strokeStyle = `rgba(${solid ? ORANGE : col},0.95)`;
+  ctx.lineWidth = solid ? 6 : 4;
+  ctx.beginPath();
+  ctx.arc(tx, ty, solid ? 44 : 36, 0, TAU);
+  if (solid) {
+    ctx.moveTo(tx - 64, ty); ctx.lineTo(tx - 26, ty);
+    ctx.moveTo(tx + 26, ty); ctx.lineTo(tx + 64, ty);
+    ctx.moveTo(tx, ty - 64); ctx.lineTo(tx, ty - 26);
+    ctx.moveTo(tx, ty + 26); ctx.lineTo(tx, ty + 64);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Player bodies, pre-scaled: normal, mirrored (the other stride) and shaded (lying on the turf).
+function makeBodySprites(img) {
+  const mk = (fn) => { const c = document.createElement('canvas'); c.width = c.height = 128; fn(c.getContext('2d')); return c; };
+  return {
+    n: mk((g) => g.drawImage(img, 0, 0, 128, 128)),
+    m: mk((g) => { g.translate(128, 0); g.scale(-1, 1); g.drawImage(img, 0, 0, 128, 128); }),
+    d: mk((g) => { g.drawImage(img, 0, 0, 128, 128); g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(0,0,0,0.38)'; g.fillRect(0, 0, 128, 128); }),
+  };
+}
+
+// A referee seen front-on (striped shirt, black trousers, white cap); arms are drawn live.
+function makeRefSprite() {
+  const c = document.createElement('canvas');
+  c.width = 48; c.height = 80;
+  const g = c.getContext('2d');
+  g.fillStyle = '#111';
+  g.fillRect(15, 52, 7, 26);
+  g.fillRect(26, 52, 7, 26);
+  g.save();
+  g.beginPath();
+  g.roundRect ? g.roundRect(12, 24, 24, 31, 6) : g.rect(12, 24, 24, 31);
+  g.fillStyle = '#f4f4f4';
+  g.fill();
+  g.clip();
+  g.fillStyle = '#111';
+  for (let x = 13; x < 36; x += 7) g.fillRect(x, 24, 3.2, 31);
+  g.restore();
+  g.strokeStyle = '#111';
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.roundRect ? g.roundRect(12, 24, 24, 31, 6) : g.rect(12, 24, 24, 31);
+  g.stroke();
+  g.fillStyle = '#d9a77f';
+  g.beginPath(); g.arc(24, 14, 8, 0, TAU); g.fill();
+  g.fillStyle = '#f8f8f8';
+  g.beginPath(); g.arc(24, 12, 8.5, Math.PI, TAU); g.fill();
+  g.fillRect(17, 10, 14, 3);
+  g.strokeStyle = '#111';
+  g.beginPath(); g.arc(24, 12, 8.5, Math.PI, TAU); g.stroke();
+  return c;
+}
+
+function makeVignette() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  grd.addColorStop(0, 'rgba(0,0,0,0)');
+  grd.addColorStop(0.16, 'rgba(0,0,0,0)');
+  grd.addColorStop(0.4, 'rgba(0,0,0,0.55)');
+  grd.addColorStop(1, 'rgba(0,0,0,0.85)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 256, 256);
+  return c;
+}
+
+// A football in 12 spin frames (2x resolution): the laces roll around the long axis.
 function makeBallSprites() {
   const out = [];
-  for (let f = 0; f < 8; f++) {
+  for (let f = 0; f < 12; f++) {
     const c = document.createElement('canvas');
-    c.width = 48;
-    c.height = 30;
+    c.width = 96;
+    c.height = 60;
     const g = c.getContext('2d');
-    g.translate(24, 15);
+    g.translate(48, 30);
+    g.scale(2, 2);
+    const roll = (f / 12) * TAU;
     const grd = g.createLinearGradient(0, -12, 0, 12);
-    grd.addColorStop(0, '#b0622c');
-    grd.addColorStop(0.5, '#7a3a14');
-    grd.addColorStop(1, '#4a2208');
+    const hi = 0.5 + 0.35 * Math.sin(roll);
+    grd.addColorStop(0, '#7a3a14');
+    grd.addColorStop(clamp(hi - 0.3, 0, 1), '#a85a26');
+    grd.addColorStop(clamp(hi, 0, 1), '#c87a3e');
+    grd.addColorStop(clamp(hi + 0.3, 0, 1), '#7a3a14');
+    grd.addColorStop(1, '#3e1c06');
     g.fillStyle = grd;
-    g.strokeStyle = 'rgba(0,0,0,0.7)';
-    g.lineWidth = 2;
+    g.strokeStyle = 'rgba(0,0,0,0.75)';
+    g.lineWidth = 1.6;
     g.beginPath();
-    g.ellipse(0, 0, 21, 12, 0, 0, 6.283);
+    g.moveTo(-22, 0);
+    g.bezierCurveTo(-14, -13, 14, -13, 22, 0);
+    g.bezierCurveTo(14, 13, -14, 13, -22, 0);
     g.fill();
     g.stroke();
-    // white stripes near the tips
-    g.strokeStyle = 'rgba(255,255,255,0.8)';
+    // white stripes near the tips, rolling too
+    g.strokeStyle = 'rgba(255,255,255,0.85)';
     g.lineWidth = 2;
-    for (const sx of [-13, 13]) { g.beginPath(); g.ellipse(sx, 0, 2, 10.5, 0, 0, 6.283); g.stroke(); }
-    // the laces, rolling with the spin
-    const ly = Math.sin((f / 8) * 6.283) * 8;
-    const vis = Math.cos((f / 8) * 6.283);
+    for (const sx of [-12.5, 12.5]) { g.beginPath(); g.ellipse(sx, 0, 1.8, 9, 0, 0, TAU); g.stroke(); }
+    const ly = Math.sin(roll) * 8;
+    const vis = Math.cos(roll);
     if (vis > -0.3) {
       g.globalAlpha = clamp(vis + 0.3, 0, 1);
       g.strokeStyle = '#ffffff';
-      g.lineWidth = 2;
+      g.lineWidth = 1.8;
       g.beginPath();
       g.moveTo(-7, ly); g.lineTo(7, ly);
-      for (let i = -6; i <= 6; i += 3) { g.moveTo(i, ly - 2.5); g.lineTo(i, ly + 2.5); }
+      for (let i = -6; i <= 6; i += 3) { g.moveTo(i, ly - 2.4); g.lineTo(i, ly + 2.4); }
       g.stroke();
     }
     out.push(c);

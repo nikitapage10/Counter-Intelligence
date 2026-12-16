@@ -169,6 +169,15 @@ export const RULES = {
       'Tap anywhere to launch fireworks and confetti',
     ],
   },
+  milehigh: {
+    goal: 'Run the offense: touch the QB to snap and throw a touchdown.',
+    lines: [
+      'Hover over the QB to read the defense: green = open, gold = tight, red = covered',
+      'Touch the QB to snap, drag to aim, lift to throw (fast flick = bullet, slow = lob)',
+      'Before the snap, trace a route from a receiver to draw up your own play',
+      'Cups are defenders: they can tip, pick off and tackle',
+    ],
+  },
   balldrop: {
     goal: 'Watch the crystal ball drop from 11 PM to midnight.',
     lines: [
