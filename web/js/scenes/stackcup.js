@@ -33,7 +33,13 @@ const MIN_CUPS = 3, MAX_CUPS = 10;
 const LB_KEY = 'counter-intelligence-stackcup-v1';
 const ADJ = ['Frosty', 'Jolly', 'Turbo', 'Sneaky', 'Mighty', 'Sparkly', 'Cosmic', 'Speedy', 'Fuzzy', 'Golden', 'Rowdy', 'Merry', 'Icy', 'Spicy', 'Zippy', 'Nifty'];
 const NOUN = ['Falcon', 'Moose', 'Yeti', 'Reindeer', 'Penguin', 'Elf', 'Narwhal', 'Snowman', 'Otter', 'Bison', 'Walrus', 'Ferret', 'Llama', 'Gnome', 'Husky', 'Panda'];
-const randomName = () => `${ADJ[(Math.random() * ADJ.length) | 0]} ${NOUN[(Math.random() * NOUN.length) | 0]}`;
+// New Year's Eve mode (config.theme !== 'christmas'): no Christmas words, more party ones.
+const ADJ_NYE = ['Frosty', 'Turbo', 'Sneaky', 'Mighty', 'Sparkly', 'Cosmic', 'Speedy', 'Golden', 'Rowdy', 'Midnight', 'Fizzy', 'Glitter', 'Bubbly', 'Dazzling', 'Icy', 'Zippy'];
+const NOUN_NYE = ['Falcon', 'Moose', 'Yeti', 'Confetti', 'Penguin', 'Disco Ball', 'Narwhal', 'Firework', 'Otter', 'Bison', 'Party Hat', 'Noisemaker', 'Llama', 'Sparkler', 'Husky', 'Panda'];
+const pick = (a) => a[(Math.random() * a.length) | 0];
+const randomName = (app) => ((app?.config?.theme || 'newyear') !== 'christmas'
+  ? `${pick(ADJ_NYE)} ${pick(NOUN_NYE)}`
+  : `${pick(ADJ)} ${pick(NOUN)}`);
 
 // ------------------------------------------------------------------------------ stack tracker
 // Counts the cups one team has delivered into its stack ring. See the header for the idea.
@@ -218,13 +224,16 @@ export default class StackCupScene {
       menu: B(56, { cooldown: 1 }),
       discard: B(52, { hold: 1 }),
     };
-    this.name = randomName();
+    this.name = randomName(this.app);
+    this.nameTheme = this.app.config.theme || 'newyear';
     this.board = loadBoard();
     this.chase = 0;
     this.reset();
   }
 
   reset() {
+    const theme = this.app.config.theme || 'newyear';
+    if (theme !== this.nameTheme) { this.nameTheme = theme; this.name = randomName(this.app); } // theme switched: re-roll the name
     this.go('menu');
     this.mode = 'race';
     this.ready = [false, false];
@@ -391,7 +400,7 @@ export default class StackCupScene {
     } else if (this.state === 'solosetup') {
       for (const s of [0, 1]) {
         this.cupButtons(s, up, click);
-        if (up(b.name[s])) { click(b.name[s], 1.2); this.name = randomName(); }
+        if (up(b.name[s])) { click(b.name[s], 1.2); this.name = randomName(this.app); }
         if (up(b.ready[s])) { click(b.ready[s]); this.soloSide = s; this.startCountdown(); }
         if (up(b.back[s])) { click(b.back[s]); this.go('menu'); }
       }

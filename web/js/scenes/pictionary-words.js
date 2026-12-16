@@ -6,6 +6,11 @@ const RAW = {
     easy: 'Snowman, Candy cane, Christmas tree, Present, Stocking, Reindeer, Santa, Star, Bell, Wreath, Ornament, Jingle bells, Sleigh, Gingerbread man, Snowflake, Mittens, Scarf, Candle, Cookie, Chimney, Hot cocoa, Fireplace, Angel, Bow, Igloo, Penguin, Holly, Snowball',
     medium: 'Mistletoe, Nutcracker, Ugly sweater, Gift wrap, Advent calendar, Menorah, Dreidel, Eggnog, Caroling, Hot tub, Snow angel, Chestnuts roasting, North Pole, Stocking stuffer, Tinsel, Fruitcake, Sugar plum, Yule log, New Year countdown, Champagne toast, Fireworks, Party hat, Snow globe, Gingerbread house, Rudolph, Frosty, Elf on the shelf, Workshop, Wrapping paper, Ice sculpture',
   },
+  // New Year's Eve mode replaces Holiday with this one (see wordsFor below).
+  'New Year': {
+    easy: 'Champagne, Fireworks, Party hat, Clock, Balloon, Confetti, Disco ball, Calendar, Sparkler, Kiss, Bow tie, Streamers, Cake, Crown, Glitter, Star, Moon, Bottle, Glass, Dance, Noisemaker, Cork, Bubbles, Sunrise, Taxi, Pajamas, Snowman, Snowflake',
+    medium: 'Ball drop, Countdown, Midnight kiss, Champagne toast, Resolution, Hangover, Times Square, Gym membership, Dry January, Auld Lang Syne, Baby New Year, Father Time, Popping a cork, Polar bear plunge, Photo booth, Twelve grapes, Kazoo, Balloon drop, Slow dance, Fresh start, Hourglass, New Year brunch, Falling asleep on the couch, Conga line, Fireworks over a city, Vision board',
+  },
   Colorado: {
     easy: 'Mountain, Skis, Snowboard, Moose, Bear, Pine tree, Tent, Campfire, River, Cowboy hat, Horse, Bike, Hot air balloon, Waterfall, Sunrise, Elk, Fly fishing, Canoe, Cabin, Ski lift, Snowshoes, Boots',
     medium: 'Red Rocks, Mile High, Fourteener, Hot springs, Gondola, Avalanche, Rocky Mountains, Ski jump, Hiking trail, Bighorn sheep, Rodeo, Gold rush, Mining cart, Aspen leaves, Sand dunes, Train ride, Whitewater rafting, Chairlift, Broncos fan, Mountain goat, Altitude sickness, Snowplow, Ice climbing, Trail map, Pikes Peak, Bison, Lift ticket, Craft beer',
@@ -36,4 +41,10 @@ for (const [cat, d] of Object.entries(RAW)) {
       if (word) WORDS.push({ word, cat, diff });
     }
   }
+}
+
+// Word list for the current theme: New Year's Eve (default) swaps the Holiday category for New Year.
+export function wordsFor(theme) {
+  const nye = (theme || 'newyear') !== 'christmas';
+  return WORDS.filter((w) => w.cat !== (nye ? 'Holiday' : 'New Year'));
 }

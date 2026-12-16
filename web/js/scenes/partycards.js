@@ -6,6 +6,7 @@
 // (tap the card to pass to the next player and restart it); when it runs out, whoever is stuck drinks.
 // Each mode's deck never repeats a prompt until it has been used up.
 // Hybrid look: photo-real walnut floor with gold ribbon and tree skirt under a warm veil; cards and tabs float on dark halos.
+// New Year's Eve mode (config.theme !== 'christmas'): New Year's prompts and a champagne-bubbles backdrop (swapped in reset()).
 
 import { sfx } from '../sfx.js';
 import { Sparkles, glowSprite, clamp, rand, loadImage } from '../fx.js';
@@ -77,6 +78,52 @@ const CATS = [
   'Things you put on a tree',
 ];
 
+// ---------------------------------------------------------------- New Year's Eve decks
+// Used when config.theme is not 'christmas': the Christmas-only prompts are dropped and
+// New Year's ones are added; everything general stays.
+const XMAS_ONLY = new Set([
+  're-gifted a present', 'burned a holiday dinner', 'snooped for my presents before the holidays',
+  'kissed someone under the mistletoe', 'opened a present early and re-wrapped it', 'pretended to like a gift I secretly hated',
+  'cry during a holiday movie', 'secretly still believe in Santa', 'buy themselves a gift while shopping for others',
+  'know every word to every holiday song', 'end up on the naughty list', 'give the best gifts', 'get stuck in a chimney',
+  "What's the worst gift you've ever received?", 'Have you ever re-gifted a present? Who got it?',
+  "What's a holiday tradition you secretly can't stand?",
+  'Christmas movies', 'Holiday songs', 'Things in a stocking', "Santa's reindeer", 'Holiday foods', 'Things you put on a tree',
+]);
+const NEVER_NYE = [
+  'broken a New Year\'s resolution before January 2nd', 'fallen asleep before midnight on New Year\'s Eve',
+  'kissed a stranger at midnight', 'missed the countdown because I was in the bathroom',
+  'spent New Year\'s Day on the couch with a hangover', 'made the same resolution three years in a row',
+  'joined a gym in January and quit by February', 'counted down to midnight at the wrong time',
+  'texted an ex at 12:01', 'done a Dry January (and actually finished it)', 'popped a champagne cork into a ceiling',
+  'stayed up to watch the first sunrise of the year', 'written the wrong year on something in January',
+];
+const LIKELY_NYE = [
+  'fall asleep before midnight', 'break their resolution first', 'cry during "Auld Lang Syne"',
+  'miss the midnight kiss', 'spill champagne at midnight', 'still be partying at 3 a.m. on New Year\'s Day',
+  'start the countdown at the wrong time', 'text their ex at 12:01', 'make a resolution they keep all year',
+  'pop the champagne cork into someone\'s face', 'be first on the dance floor after midnight',
+  'post a "new year, new me" photo tonight', 'sleep until noon on New Year\'s Day', 'kiss the wrong person at midnight',
+];
+const TRUTH_NYE = [
+  "What's your New Year's resolution, and how long will it last?", "What was your best moment of 2026?",
+  "What's something from 2026 you'd like to forget?", 'Who do you want to kiss at midnight?',
+  "What's your boldest prediction for 2027?", "What's the worst New Year's Eve you've ever had?",
+  "What's one thing you want to do in 2027 that you've never done?", "What's the dumbest thing you bought in 2026?",
+  'Who in this room had the best year?', "What's a habit you're leaving behind in 2026?",
+];
+const CATS_NYE = [
+  "New Year's resolutions people break", 'Things you do at midnight', 'Things that go "pop"', 'Party songs',
+  'Kinds of champagne and sparkling wine', 'Big news stories of 2026', 'Things you find at a New Year\'s party',
+  'Hangover cures', 'Countries that ring in the new year before us', 'Things people toast to',
+  'Party foods', 'Words that rhyme with "cheer"',
+];
+const nyeList = (base, extra) => base.filter((p) => !XMAS_ONLY.has(p)).concat(extra);
+const ITEMS = {
+  christmas: [NEVER, LIKELY, TRUTH, CATS],
+  newyear: [nyeList(NEVER, NEVER_NYE), nyeList(LIKELY, LIKELY_NYE), nyeList(TRUTH, TRUTH_NYE), nyeList(CATS, CATS_NYE)],
+};
+
 const MODES = [
   { name: 'Never Have I Ever', tab: ['Never Have', 'I Ever'], items: NEVER, color: ICE, header: 'Never have I ever…', footer: 'If you have, take a sip!', fmt: (p) => '…' + p },
   { name: 'Most Likely To', tab: ['Most', 'Likely To'], items: LIKELY, color: '255,140,170', header: "Who's most likely to…", footer: 'On three, everyone points. Most fingers drinks!', fmt: (p) => '…' + p + '?' },
@@ -105,8 +152,6 @@ export default class PartyCardsScene {
     this.sprIce = glowSprite(ICE);
     this.sprGold = glowSprite(GOLD);
     this.backImg = loadImage('card-back.png');
-    this.decks = MODES.map((m) => new Deck(m.items));
-
     // Tabs: two at each end of the centre line.
     const y = this.cy - TAB_H / 2;
     const xs = [55, 55 + TAB_W + 12, this.W - 55 - 2 * TAB_W - 12, this.W - 55 - TAB_W];
@@ -121,7 +166,16 @@ export default class PartyCardsScene {
   }
 
   reset() {
-    this.decks = MODES.map((m) => new Deck(m.items));
+    // Theme is read here (it can change between rounds). NYE: New Year's prompts and a champagne backdrop.
+    const nye = (this.app.config.theme || 'newyear') !== 'christmas';
+    const lists = ITEMS[nye ? 'newyear' : 'christmas'];
+    this.decks = MODES.map((m, i) => new Deck(lists[i]));
+    if (nye !== this.nye) {
+      this.nye = nye;
+      this.app.backdrop?.tweak?.(nye
+        ? { image: 'bg-champagne.jpg', dim: 0.6, veil: 0.42, atmos: [0.12, 0.08, 0.03] }
+        : { image: PartyCardsScene.backdrop.image, dim: PartyCardsScene.backdrop.dim, veil: PartyCardsScene.backdrop.veil, atmos: PartyCardsScene.backdrop.atmos });
+    }
     this.card = null; // {face, t, mode, timer, timeUp}
     this.leaving = []; // cards flying away
     this.busy = 0;

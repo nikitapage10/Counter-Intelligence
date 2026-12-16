@@ -1,5 +1,5 @@
 // PARTY PHOTOS
-// Photos guests send from their phones (web/guest.html, through the bridge: app.net) become
+// Photos guests send from their phones (docs/guest.html over the internet: app.net) become
 // polaroids drifting slowly over a warm, dim wooden table among ribbons and ornaments. About every
 // 8 s one photo is featured: it glides to the middle and grows, facing one long side and then the
 // other in turn, with the sender's name handwritten on the strip. New photos arrive with a flash

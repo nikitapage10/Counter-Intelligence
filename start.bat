@@ -48,24 +48,11 @@ if not defined CHROME if exist "%LOCALAPPDATA%\Google\Chrome\Application\chrome.
 
 if not defined CHROME goto defaultbrowser
 start "" "%CHROME%" --app=http://localhost:8080/ --user-data-dir="%LOCALAPPDATA%\CounterIntelligence\chrome" --autoplay-policy=no-user-gesture-required --use-fake-ui-for-media-stream --no-first-run
-goto phones
+goto done
 
 :defaultbrowser
 echo Chrome not found - opening your default browser.
 start "" http://localhost:8080/
-
-:phones
-rem ---- phones (guest messages/photos + phone remote): the bridge window shows the address and PIN
-netsh http show urlacl url=http://+:8080/ 2>nul | find /i "8080" >nul
-if errorlevel 1 (
-  echo.
-  echo Phones can't connect yet. To let guests send messages/photos and use the phone remote,
-  echo double-click setup-party-wifi.bat once ^(click Yes^), then run start.bat again.
-) else (
-  echo.
-  echo Phones: join the same Wi-Fi and open the address shown in the bridge window
-  echo ^(http://^<laptop address^>:8080/ for guests, .../remote.html for you; the PIN is there too^).
-)
 goto done
 
 :nocsc
@@ -84,5 +71,6 @@ exit /b 1
 echo.
 echo Running. Drag the app window onto the projector and press F for fullscreen.
 echo Press H in the app for help. Close the bridge window to stop.
+echo Phones (guest wall, photos, phone remote) just scan the QR codes on the table - they need internet.
 timeout /t 8 >nul
 endlocal
