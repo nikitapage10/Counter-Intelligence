@@ -85,7 +85,7 @@ Cup Shuffle (follow the gold disco ball, or the ornament in the Christmas theme:
 real cups), Pictionary (draw with a finger on the table, 327 words, a gallery of the night's drawings).
 Bomb Defusal (co-op: the defusers touch the cracker bomb, the experts read the manual on their phones
 by scanning the code on the table, or open `manual.html` on the laptop; you can also print it).
-Guest scenes: Guest Wall, Party Photos, Party Stats.
+Guest scenes: Memory Lane (notes + photos), Party Stats.
 
 ## Look
 Every scene is a hybrid: a generated photo-real image (`web/assets/bg-*.jpg`) under live GPU
