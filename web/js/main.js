@@ -14,7 +14,7 @@ import { beat } from './scenes/audio-common.js';
 import { sfx } from './sfx.js';
 import { TableUI } from './tableui.js';
 import { MusicViz, STYLES, RANDOM_MODES } from './musicviz.js';
-import { Party, TRANSITIONS, BORDERS } from './party.js';
+import { Party, TRANSITIONS, BORDERS, isNye } from './party.js';
 import { Ambience } from './ambience.js';
 import { Calibrator } from './calibrate.js';
 import { Rehearsal } from './rehearsal.js';
@@ -227,8 +227,19 @@ class App {
       case 'border': this.cycleOption('border', BORDERS, BORDERS[arg] ? arg : undefined); break;
       case 'transition': this.cycleOption('transition', TRANSITIONS, TRANSITIONS[arg] ? arg : undefined); break;
       case 'rehearsal': this.tableui.close(); this.rehearsal.start(); break;
+      case 'midnight': this.party.startMidnight(); break;
+      case 'theme': this.setTheme(arg === 'christmas' || arg === 'newyear' ? arg : isNye(this.config) ? 'christmas' : 'newyear'); break;
       default: break;
     }
+  }
+
+  // New Year's Eve (default) or Christmas: changes the welcome, the border lights, game content and which
+  // scenes the autopilot rotates through. Games read it when a round starts, so the current scene restarts.
+  setTheme(theme) {
+    this.config.theme = theme;
+    this.saveConfig();
+    this.ui.toast(theme === 'christmas' ? 'Theme: Christmas' : "Theme: New Year's Eve");
+    if (this.scene && this.scene.reset) try { this.scene.reset(); } catch (e) { /* ignore */ }
   }
 
   // Extra state for the phone remote (net.js adds scene, scenes, music, autopilot, sound...).
@@ -236,6 +247,7 @@ class App {
     const c = this.config, b = this.party.bench;
     return {
       calm: !!this.party.calm,
+      theme: isNye(c) ? 'newyear' : 'christmas',
       border: BORDERS[c.border || 'off'] || c.border,
       transition: TRANSITIONS[c.transition || 'random'] || c.transition,
       status: this.rehearsal.active ? 'Rehearsal running' : b ? 'Speed check running' : `${Math.round(this.fps)} fps`,
@@ -338,6 +350,7 @@ class App {
       }
       if (this.music) this.drawMusic(ctx);
       p.renderBorder(ctx);
+      p.renderMidnightClock(ctx);
       p.renderTransition(ctx);
       p.renderWelcome(ctx);
       p.renderBench(ctx);

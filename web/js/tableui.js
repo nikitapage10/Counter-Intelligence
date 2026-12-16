@@ -8,7 +8,7 @@
 import { sfx } from './sfx.js';
 import { loadImage } from './fx.js';
 import { teams, popularTeams, drawLogo, brighten } from './teams.js';
-import { BORDERS, TRANSITIONS } from './party.js';
+import { BORDERS, TRANSITIONS, isNye, welcomeText } from './party.js';
 import { rulesFor } from './rules.js';
 import { STYLES } from './musicviz.js';
 
@@ -253,10 +253,13 @@ export class TableUI {
     ]);
     row('BORDER', T + 330, Object.entries(BORDERS).map(([k, v]) => ({ id: 'bd' + k, label: v, on: (c.border || 'off') === k, press: () => app.cycleOption('border', BORDERS, k) })));
     row('SCENE TRANSITIONS', T + 438, Object.entries(TRANSITIONS).map(([k, v]) => ({ id: 'tr' + k, label: v, on: (c.transition || 'random') === k, press: () => app.cycleOption('transition', TRANSITIONS, k) })));
-    row('WELCOME SCREEN', T + 546, [
+    row("WELCOME · THEME · MIDNIGHT (at 23:59 the countdown takes over)", T + 546, [
       { id: 'wshow', label: 'Show it now', press: () => { this.close(); party.showWelcome(); } },
-      { id: 'wtext', label: 'Edit message', press: () => this.openTextInput(facing, 'Welcome message', c.welcomeText || 'HAPPY HOLIDAYS', (v) => { c.welcomeText = v; app.saveConfig(); party.showWelcome(); }) },
+      { id: 'theme', label: isNye(c) ? "New Year's" : 'Christmas', on: true, press: () => app.setTheme(isNye(c) ? 'christmas' : 'newyear') },
+      { id: 'wtext', label: 'Edit message', press: () => this.openTextInput(facing, 'Welcome message', welcomeText(c), (v) => { c.welcomeText = v; app.saveConfig(); party.showWelcome(); }) },
       { id: 'wfrom', label: 'Edit "from"', press: () => this.openTextInput(facing, 'Signed', c.welcomeFrom || 'FROM NIKITA', (v) => { c.welcomeFrom = v; app.saveConfig(); party.showWelcome(); }) },
+      { id: 'mid', label: c.midnightOn === false ? 'Midnight: off' : 'Midnight auto', on: c.midnightOn !== false, press: () => { c.midnightOn = c.midnightOn === false; app.saveConfig(); } },
+      { id: 'midt', label: 'Test countdown', press: () => { this.close(); app.party.startMidnight(); } },
       { id: 'won', label: 'Show at start', on: c.welcomeOn !== false, press: () => { c.welcomeOn = c.welcomeOn === false; app.saveConfig(); } },
     ]);
     row('PARTY TOOLS', T + 654, [

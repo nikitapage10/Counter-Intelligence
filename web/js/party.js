@@ -2,7 +2,10 @@
 // - Autopilot: rotates ambient scenes every few minutes, never while people are touching or playing a game.
 // - Transitions between scenes (dissolve, frost wipe, blizzard, random).
 // - Border styles around the table (edge glow, string lights, frost frame, gold frame, neon).
-// - Welcome screen ("Happy Holidays / from Nikita") made of twinkling lights; touch to start.
+// - Welcome screen ("Happy New Year / from Nikita", or "Happy Holidays" in the Christmas theme) made of
+//   twinkling lights; touch to start.
+// - New Year's Eve: the Ball Drop comes up for the last quarter hour, a small "min to midnight" clock
+//   shows on both sides from 23:50, and at 23:59:00 everything hands over to the Midnight Countdown.
 // - Cup buddies: little characters that keep cups company in ambient scenes that don't use cups.
 // - Speed check: runs every scene, measures fps, and switches slow ones to a lighter mode.
 // - Watchdog: a scene that keeps running slowly is made lighter automatically; a scene that throws
@@ -12,12 +15,19 @@ import { sfx } from './sfx.js';
 import { glowSprite, rand, textBothSides, loadImage, groove } from './fx.js';
 
 // Scenes the autopilot only shows on cue (new guest posts, end of night), never in the normal rotation.
-export const SPECIAL = new Set(['guestwall', 'photoglobe', 'partystats']);
+export const SPECIAL = new Set(['guestwall', 'photoglobe', 'partystats', 'midnight']);
+
+// Scenes that only make sense in the Christmas theme: still in the menu, but the autopilot skips them on New Year's.
+export const XMAS_ONLY = new Set(['workshop', 'gingerbread', 'presents']);
+
+// The theme: 'newyear' (default) or 'christmas'.
+export const isNye = (cfg) => (cfg.theme || 'newyear') !== 'christmas';
 
 export const TRANSITIONS = { dissolve: 'Dissolve', frost: 'Frost wipe', blizzard: 'Blizzard', random: 'Random', off: 'Cut' };
 export const BORDERS = { off: 'No border', glow: 'Edge glow', lights: 'String lights', frost: 'Frost', gold: 'Gold frame', neon: 'Neon' };
 const TRANS_TIME = 1.3;
-const BULBS = ['255,70,70', '80,230,120', '255,205,80', '90,160,255', '255,255,255'];
+const XMAS_BULBS = ['255,70,70', '80,230,120', '255,205,80', '90,160,255', '255,255,255'];
+const NYE_BULBS = ['255,205,90', '255,255,255', '255,160,190', '255,225,150', '120,170,255'];
 
 export class Party {
   constructor(app) {
@@ -48,6 +58,7 @@ export class Party {
     this.idle = touching ? 0 : this.idle + dt;
     if (this.welcome) this.updateWelcome(dt, field);
     if (this.trans && (this.trans.t += dt) > TRANS_TIME) this.trans = null;
+    this.updateMidnight();
     this.updateAutopilot();
     this.updateWatchdog(dt);
     this.updateBench(dt);
@@ -62,6 +73,11 @@ export class Party {
     const every = (c.autopilotMin || 4) * 60;
     const id = app.scene.constructor.id;
     // guest scenes (wall, photos, stats) come up on their own, stay about a minute, then the rotation goes on
+    if (id === 'midnight') {
+      // the celebration runs about four minutes past midnight, then the night goes on
+      if (Date.now() > (app.midnightTarget || 0) + 4 * 60e3 && this.sceneTime > 90 && this.idle > 10) this.nextAmbient();
+      return;
+    }
     if (SPECIAL.has(id)) {
       if (this.sceneTime > (id === 'partystats' ? 120 : 75) && this.idle > 10) this.nextAmbient();
       return;
@@ -78,6 +94,13 @@ export class Party {
       const target = ph >= 3 && photos >= 0 ? photos : p > 0 && wall >= 0 ? wall : ph > 0 && photos >= 0 && this.time - (this.lastGuestShow || -1e9) > 600 ? photos : -1;
       if (target >= 0) { this.lastGuestShow = this.time; this.lastAmbient = app.sceneIndex; app.setScene(target); return; }
     }
+    // the last quarter hour of the year belongs to the Ball Drop (once; people can still pick something else)
+    const toMid = this.msToMidnight();
+    if (toMid != null && toMid < 15 * 60e3 && toMid > 70e3 && !this.ballShown && kind === 'ambient' && id !== 'balldrop' && this.idle > 8 && !this.trans) {
+      const b = app.sceneIndexOf('balldrop');
+      this.ballShown = true;
+      if (b >= 0) { app.setScene(b); return; }
+    }
     if (kind === 'ambient' && this.sceneTime > every && this.idle > 20) this.nextAmbient();
     // a game nobody has touched for 10 minutes goes back to the ambient rotation
     if (kind === 'game' && this.idle > 600 && this.sceneTime > 600) this.nextAmbient();
@@ -85,11 +108,79 @@ export class Party {
 
   nextAmbient() {
     const app = this.app, list = app.sceneList, perf = this.cfg.perf || {};
-    const ok = list.map((S, i) => i).filter((i) => (list[i].kind || 'ambient') === 'ambient' && !SPECIAL.has(list[i].id) && !(perf[list[i].id] < 24));
+    const nye = isNye(this.cfg);
+    const ok = list.map((S, i) => i).filter((i) => (list[i].kind || 'ambient') === 'ambient' && !SPECIAL.has(list[i].id) && !(perf[list[i].id] < 24) && !(nye && XMAS_ONLY.has(list[i].id)));
     if (!ok.length) return;
     let cur = ok.indexOf(app.sceneIndex);
     if (cur < 0 && this.lastAmbient != null) cur = ok.indexOf(this.lastAmbient);
     app.setScene(ok[(cur + 1) % ok.length]);
+  }
+
+  // ---------------------------------------------------------------- New Year's Eve
+  // Milliseconds until the next local midnight if that midnight starts a new year (Dec 31 only), else null.
+  // ?midnight=<minutes> in the URL fakes the clock for testing.
+  msToMidnight() {
+    if (!isNye(this.cfg)) return null;
+    const now = Date.now();
+    if (this._fakeMid == null) { const q = new URLSearchParams(location.search).get('midnight'); this._fakeMid = q != null && q !== '' ? now + +q * 60e3 : 0; }
+    if (this._fakeMid) return this._fakeMid - now;
+    const d = new Date(now);
+    if (d.getMonth() !== 11 || d.getDate() !== 31) return null;
+    return new Date(d.getFullYear() + 1, 0, 1).getTime() - now;
+  }
+
+  // At 23:59:00 whatever is on (even a game) hands over to the Midnight Countdown. Starting the app late (up
+  // to a couple of minutes after midnight) still shows the celebration.
+  updateMidnight() {
+    const app = this.app;
+    if (this.cfg.midnightOn === false || this.bench || (app.calib && app.calib.open) || (app.rehearsal && app.rehearsal.active)) return;
+    let to = this.msToMidnight();
+    if (to == null) {
+      const d = new Date();
+      if (isNye(this.cfg) && d.getMonth() === 0 && d.getDate() === 1 && d.getHours() === 0 && d.getMinutes() < 2) to = -(d.getMinutes() * 60e3 + d.getSeconds() * 1e3);
+    }
+    if (to == null || to > 60e3 || to < -150e3) return;
+    const target = Math.round((Date.now() + to) / 1000) * 1000;
+    if (this.midnightDone === target) return;
+    this.startMidnight(target);
+  }
+
+  // Also the "Test countdown" button and the remote's 'midnight' command (a minute from now).
+  startMidnight(target = Date.now() + 60e3) {
+    const app = this.app, i = app.sceneIndexOf('midnight');
+    this.midnightDone = target;
+    if (i < 0) return;
+    app.midnightTarget = target;
+    if (this.welcome) this.welcome = null;
+    if (app.tableui.open) app.tableui.close();
+    if (app.scene.constructor.id !== 'midnight') this.lastAmbient = app.sceneIndex;
+    app.setScene(i);
+  }
+
+  // From 23:50 a small clock on both long sides, so people mid-game know midnight is coming.
+  renderMidnightClock(ctx) {
+    const to = this.msToMidnight();
+    if (to == null || to > 10 * 60e3 || to < 60e3 || this.welcome) return;
+    const id = this.app.scene.constructor.id;
+    if (id === 'midnight' || id === 'balldrop') return;
+    const m = Math.floor(to / 60e3), sec = Math.floor(to / 1000) % 60;
+    const txt = m >= 1 ? `${m}:${String(sec).padStart(2, '0')} TO MIDNIGHT` : `${sec}s TO MIDNIGHT`;
+    const { W, H } = this;
+    for (const top of [false, true]) {
+      ctx.save();
+      if (top) { ctx.translate(W, H); ctx.rotate(Math.PI); }
+      const x = 300, y = H - 46;
+      ctx.font = '800 26px system-ui, sans-serif';
+      const w = ctx.measureText(txt).width + 44;
+      ctx.fillStyle = 'rgba(10,8,20,0.78)';
+      ctx.strokeStyle = 'rgba(255,205,90,0.9)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.roundRect(x - w / 2, y - 24, w, 48, 24); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffd67a';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(txt, x, y + 1);
+      ctx.restore();
+    }
   }
 
   onSceneStart() {
@@ -228,6 +319,7 @@ export class Party {
     ctx.stroke();
     ctx.globalCompositeOperation = 'lighter';
     const chase = groove.on ? groove.count : Math.floor(t * 2);
+    const BULBS = isNye(this.cfg) ? NYE_BULBS : XMAS_BULBS;
     pts.forEach(([x, y], i) => {
       const c = BULBS[i % BULBS.length];
       const tw = 0.6 + 0.4 * Math.sin(t * 3 + i * 1.7);
@@ -322,8 +414,8 @@ export class Party {
 
   // ---------------------------------------------------------------- welcome
   showWelcome() {
-    const c = this.cfg, text = c.welcomeText || 'HAPPY HOLIDAYS', from = c.welcomeFrom || 'FROM NIKITA';
-    this.welcome = { t: 0, out: 0, hold: 0, text, from, dots: this.sampleText(text), snow: [], sparks: [] };
+    const c = this.cfg, text = welcomeText(c), from = c.welcomeFrom || 'FROM NIKITA';
+    this.welcome = { t: 0, out: 0, hold: 0, text, from, nye: isNye(c), dots: this.sampleText(text, isNye(c)), snow: [], sparks: [] };
   }
 
   hideWelcome() {
@@ -342,7 +434,7 @@ export class Party {
 
   // Points of light that spell the text, twice: one copy facing each long side.
   // They are drawn once into three layers that twinkle out of step, so a frame costs three image draws.
-  sampleText(text) {
+  sampleText(text, nye) {
     const { W, H } = this, c = document.createElement('canvas');
     c.width = W; c.height = H;
     const g = c.getContext('2d', { willReadFrequently: true });
@@ -357,7 +449,9 @@ export class Party {
     g.save(); g.translate(W / 2, H / 2 - 175); g.rotate(Math.PI); g.fillText(text, 0, 0); g.restore();
     const data = g.getImageData(0, 0, W, H).data, dots = [], step = 7;
     for (let y = 0; y < H; y += step) for (let x = 0; x < W; x += step) {
-      if (data[(y * W + x) * 4 + 3] > 140) dots.push({ x, y, c: Math.random() < 0.2 ? '255,90,90' : Math.random() < 0.25 ? '120,255,160' : '255,220,140' });
+      if (data[(y * W + x) * 4 + 3] > 140) dots.push({ x, y, c: nye
+        ? (Math.random() < 0.22 ? '255,255,255' : Math.random() < 0.15 ? '255,170,200' : '255,210,110')
+        : (Math.random() < 0.2 ? '255,90,90' : Math.random() < 0.25 ? '120,255,160' : '255,220,140') });
     }
     this._welcomeLayers = [0, 1, 2].map((k) => {
       const L = document.createElement('canvas');
@@ -400,8 +494,17 @@ export class Party {
     ctx.fillStyle = '#04070f';
     ctx.fillRect(0, 0, W, H);
     ctx.globalAlpha = a;
-    ctx.fillStyle = 'rgba(255,255,255,0.8)';
-    for (const f of w.snow) { ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.283); ctx.fill(); }
+    if (w.nye) {
+      // gold and silver glitter tumbling instead of snow
+      for (const f of w.snow) {
+        ctx.fillStyle = f.s > 3 ? 'rgba(255,214,120,0.9)' : 'rgba(235,235,250,0.85)';
+        const fl = Math.abs(Math.sin(this.time * 4 + f.s * 3));
+        ctx.fillRect(f.x - f.r * 1.4, f.y - f.r * fl, f.r * 2.8, f.r * 2 * fl + 0.6);
+      }
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      for (const f of w.snow) { ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.283); ctx.fill(); }
+    }
     ctx.globalCompositeOperation = 'lighter';
     // lights switch on from left to right, then twinkle in three groups; on exit they zoom and fade
     const reveal = out ? W : Math.min(1, w.t / 1.4) * W;
@@ -592,4 +695,11 @@ export class Party {
     app.tableui.close();
     app.ui.toast('Calm mode: press P again to go back');
   }
+}
+
+// The welcome message: the saved one, or the theme's default (an old saved "HAPPY HOLIDAYS" follows the theme).
+export function welcomeText(c) {
+  const nye = isNye(c), t = (c.welcomeText || '').trim();
+  if (!t || (nye && t.toUpperCase() === 'HAPPY HOLIDAYS') || (!nye && t.toUpperCase() === 'HAPPY NEW YEAR')) return nye ? 'HAPPY NEW YEAR' : 'HAPPY HOLIDAYS';
+  return t;
 }

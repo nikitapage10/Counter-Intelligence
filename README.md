@@ -32,9 +32,17 @@ Tapping outside it closes it. Pong opens an on-table keyboard to search teams an
 
 ## Party mode (runs by itself)
 Everything here is also on the on-table menu's **Party** tab.
-- **Welcome screen**: "HAPPY HOLIDAYS / from Nikita" spelled in twinkling lights, readable from both
-  sides; touch to start. The message and the signature can be edited on the table; it shows at start
-  unless you turn that off.
+- **Theme**: **New Year's Eve** (the default) or **Christmas**, on the Party tab. New Year's changes the
+  welcome, gold and silver string lights, the cards, words and prizes in the games, and the autopilot
+  skips the Christmas-only scenes (Santa, Gingerbread Bakery); they're still in the menu.
+- **Midnight**: from 23:45 on Dec 31 the autopilot puts up the **Ball Drop**, from 23:50 a small
+  "min to midnight" clock shows on both sides whatever is playing, and at **23:59:00 everything hands
+  over to the Midnight Countdown** (big numbers, then HAPPY NEW YEAR 2027 with fireworks), even mid-game.
+  About four minutes later the night goes on. **Test countdown** runs it a minute from now; **Midnight
+  auto** turns the automatic switch off. Check the laptop's clock is right on the day.
+- **Welcome screen**: "HAPPY NEW YEAR / from Nikita" (or "HAPPY HOLIDAYS" in the Christmas theme)
+  spelled in twinkling lights, readable from both sides; touch to start. The message and the
+  signature can be edited on the table; it shows at start unless you turn that off.
 - **Autopilot** (`A`): a new ambient scene every 2, 4 or 8 minutes, only when nobody has touched the
   table for 20 s; it never interrupts a game, and an untouched game returns to scenes after 10 minutes.
 - **Transitions** (`X`): dissolve, frost wipe, blizzard, random, or a plain cut.
