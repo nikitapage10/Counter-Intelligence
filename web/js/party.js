@@ -1,4 +1,3 @@
-import { beat } from './scenes/audio-common.js';
 // Party features that keep the night running by itself:
 // - Autopilot: rotates ambient scenes every few minutes, never while people are touching or playing a game.
 // - Transitions between scenes (dissolve, frost wipe, blizzard, gold shimmer, confetti burst, random).
@@ -145,6 +144,7 @@ export class Party {
     // unlock ~6 min after midnight: Party Stats if there's anything to show, else the rotation
     if (this.locked && (to == null || to < -UNLOCK_AFTER)) {
       this.locked = false;
+      this.showMusicOff();
       if (this.preview) { this.preview = false; this._fakeMid = 0; }
       const st = app.stats, ps = app.sceneIndexOf('partystats');
       if (ps >= 0 && st && !st.empty) { this.lastStatsShow = this.time; app.setScene(ps); } else this.nextAmbient();
@@ -162,8 +162,8 @@ export class Party {
         if (this.welcome) this.welcome = null;
         if (app.tableui.open) app.tableui.close();
         if (this.calm) this.toggleCalm();
-        // a song file played from the laptop would talk over the show's own soundtrack
-        if (app.config.musicMode && beat.want === 'file') app.setMusicSource('off');
+        // the show has no soundtrack of its own: it dances to the room's music through the mic
+        this.showMusicOn();
         if (app.scene.constructor.id !== 'balldropshow') { this.lastAmbient = app.sceneIndex; app.setScene(show); }
         app.ui.toast('Ball Drop: the table is locked until after midnight');
       }
@@ -178,11 +178,27 @@ export class Party {
     this.startMidnight(target);
   }
 
+  // Ball Drop show: listen to the room (music mode on, microphone unless the host picked another
+  // input). If we switched it on, switch it back off when the table unlocks.
+  showMusicOn() {
+    const app = this.app;
+    if (app.config.musicMode) return;
+    this._showTurnedMusicOn = true;
+    app.setMusicSource(app.config.musicSource || 'mic');
+  }
+
+  showMusicOff() {
+    if (!this._showTurnedMusicOn) return;
+    this._showTurnedMusicOn = false;
+    if (this.app.config.musicMode) this.app.setMusicSource('off');
+  }
+
   // Host override (phone remote 'unlock', or L on the keyboard): the table works normally again.
   unlock() {
     if (!this.locked) return;
     this.locked = false;
     this.unlockedBy = true;
+    this.showMusicOff();
     this.app.ui.toast('Table unlocked');
   }
 
@@ -191,7 +207,7 @@ export class Party {
   startPreview(mode) {
     if (mode === 'end') {
       this._fakeMid = 0; this.preview = false; this.unlockedBy = false; this.lockDone = null;
-      if (this.locked) { this.locked = false; this.nextAmbient(); }
+      if (this.locked) { this.locked = false; this.showMusicOff(); this.nextAmbient(); }
       this.app.ui.toast('Preview ended');
       return;
     }

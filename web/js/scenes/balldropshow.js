@@ -36,7 +36,7 @@
 //   invite   the guest QR code: "send a photo or a note, it'll be in the show"
 //   goodbye  23:58 - 23:59: "GOODBYE 2026" typographic moment
 // Taps: glitter bursts (and fireworks after midnight). Cups: sparklers.
-// Soundtrack: nye-score.js (NyeScore) when present; its beat / level / accent drive the lights, the
+// Soundtrack: none by default (the room's music drives it via the mic). nye-score.js (NyeScore) can be opted into; its beat / level / accent drive the lights, the
 // card bob and the countdown pushes; shots change on its phrases.
 
 import { clamp, rand, glowSprite, Sparkles } from '../fx.js';
@@ -61,7 +61,9 @@ const FOV = 0.87;
 const PHRASE = 32;         // 16 bars of the soundtrack
 const CYCLE = ['plunge', 'orbit', 'tunnel', 'city'];
 // the last minute, by song time (s = 900 - seconds to midnight)
-const FINAL = [[840, 'dive'], [854, 'orbitF'], [867, 'tunnel'], [878, 'orbitL'], [890, 'hero']];
+// one calm shot: a tilted view along the table with the whole pole in frame, so the ball is seen
+// sliding all the way down (cuts and orbits here felt too busy)
+const FINAL = [[840, 'descent']];
 const TITLES = { photos: 'TONIGHT AT THE ISLAND', notes: 'NOTES FROM THE PARTY', stats: 'THE NIGHT IN NUMBERS', invite: 'BE IN THE SHOW', wishes: 'WISHES FOR 2027' };
 const SKY = 'bg-balldropsky.jpg';
 const PLAZA = { image: 'bg-balldropshow.jpg', fx: 'still', dim: 0.78, snow: 0.04, veil: 0.12, atmos: [0.02, 0.02, 0.06], vignette: 0.55, glow: [1.2, 0.95, 0.7] };
@@ -130,7 +132,8 @@ export default class BallDropShowScene {
     this.score = null;
     this.scoreFailed = false;
     this.dead = false;
-    this.loadScore();
+    // no soundtrack of its own any more: the show follows the room's music (app beat analyser,
+    // microphone) and only plays sound effects. loadScore() is kept for a possible opt-in.
     this.reset();
   }
 
@@ -274,7 +277,7 @@ export default class BallDropShowScene {
   // the ball's height on the pole: at the top until 23:59, then it comes down (accelerating)
   ballZ(s = this.songT) {
     if (s < 840) return TOP;
-    if (s < 900) return TOP - (TOP - 1) * Math.pow((s - 840) / 60, 1.4);
+    if (s < 900) return TOP - (TOP - 1) * Math.pow((s - 840) / 60, 1.1);
     return 1;
   }
 
@@ -289,7 +292,7 @@ export default class BallDropShowScene {
       while (i + 1 < FINAL.length && FINAL[i + 1][0] <= s) i++;
       const t0 = FINAL[i][0], name = FINAL[i][1];
       const prev = i ? { name: FINAL[i - 1][1], k: 0, t0: FINAL[i - 1][0] } : this.shotAt(839.9);
-      return { name, k: 26 + i, t0, dur: (FINAL[i + 1] ? FINAL[i + 1][0] : 900) - t0, blend: name === 'hero' ? 0.8 : i === 0 ? 2.5 : 1.2, prev };
+      return { name, k: 26 + i, t0, dur: (FINAL[i + 1] ? FINAL[i + 1][0] : 900) - t0, blend: i === 0 ? 5 : 1.2, prev };
     }
     const k = Math.floor((s - 8) / PHRASE), t0 = 8 + k * PHRASE;
     const name = CYCLE[(((k + 1) % 4) + 4) % 4];
@@ -327,6 +330,18 @@ export default class BallDropShowScene {
         P.roll = (k % 2) * Math.PI;
         P.city = 1;
         break;
+      case 'descent': {
+        // look at a point between the ball and the plaza so both stay in frame; the pole lies along
+        // the table's length (roll a quarter turn) so both long sides see the ball travel; a slow,
+        // steady drift and a gentle push-in toward midnight, a small nudge on each of the last 10 s
+        const u = clamp(lt / 60, 0, 1);
+        P.tz = 6.2 - 1.2 * u;                     // a fixed point mid-pole: the ball travels across the frame
+        P.el = 0.6 + 0.08 * u;
+        P.az = -Math.PI / 2 + 0.035 * 840 + 0.035 * lt;
+        P.roll = Math.PI / 2;
+        P.dist = 16 - 3 * Math.pow(u, 1.3) - 0.5 * push;
+        break;
+      }
       case 'dive': {
         const u = clamp(lt / 14, 0, 1);
         P.dist = distForFrac((0.4 + 0.22 * Math.pow(u, 1.5)) * (1 + 0.05 * push), FOV);
@@ -847,7 +862,7 @@ export default class BallDropShowScene {
     const groundA = m < 0 ? 1 : 1 - smooth(1.3, 3.5, m);
     const shock = m >= 0 && m < 2.2 ? { r: 1 + 30 * ease.out(m / 2.2), a: 1.6 * (1 - m / 2.2) } : { r: 0, a: 0 };
     const city = (this.camP && this.camP.city) || 0;
-    const drew = this.stage.drawWorld(ctx, this.cam, { pool: clamp(zb / 6, 0.25, 1), ballZ: zb, poleTop: zb, city, shock: shock.r, shockA: shock.a, beat: this.beat, alpha: groundA, dim: 0.78 + 0.08 * this.level + 0.12 * city });
+    const drew = this.stage.drawWorld(ctx, this.cam, { pool: clamp(zb / 6, 0.25, 1), ballZ: zb, poleTop: s >= 840 && s < 900 ? TOP + 1.4 : zb, city, shock: shock.r, shockA: shock.a, beat: this.beat, alpha: groundA, dim: 0.78 + 0.08 * this.level + 0.12 * city });
     if (!drew && !this.mid) {
       const dark = phase === 'final' ? 0.18 + 0.27 * clamp((60 - rem) / 60, 0, 1) : 0.08;
       ctx.fillStyle = `rgba(2,2,10,${dark})`;
