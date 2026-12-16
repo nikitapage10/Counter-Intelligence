@@ -5,26 +5,35 @@
 // any frame rate, and joining late (or a test that moves app.midnightTarget) lands in the right moment.
 //
 // THE PICTURE: a small 3D world (balldropshow-ball.js): the aerial photo of a packed city plaza as the
-// ground, the pole standing exactly in the plaza's dark circle, the crystal ball on it, confetti in the
-// air, the guests' photos and notes as cards floating around the ball. A directed camera films it.
-// The ball is always in the middle of the table (the camera always looks at it).
+// ground, towers with lit windows round it, thousands of 3D people packed round the plaza (bouncing
+// to the room's music, waves, phone lights), moving-head light pools, searchlights, fireworks over
+// the plaza, the tall pole standing in the plaza's dark circle with the crystal ball at the top,
+// confetti in the air, the guests' photos and notes as cards floating around the ball. A directed
+// camera films it. The ball is always in the middle of the table (the camera always looks at it),
+// except in the last minute, when the camera holds still and the ball travels along the table.
 //
-// THE SHOTS (they change on the soundtrack's 16-bar phrases, every 32 s, with a 3.5 s eased camera
-// flight between them):
+// THE SHOTS (they change every 32 s, with a 3.5 s eased camera flight between them):
 //   plunge   straight down the pole onto the ball, slowly turning; the photo ring orbits around it
 //   orbit    the camera circles the ball at a 40-55° tilt so the facets, the pole and the plaza
 //            below read in depth; halfway it rolls over so the other long side gets it upright
+//   lowup    from low among the crowd's lights looking UP at the ball against the sky, the
+//            searchlights and fireworks (the pole along the table, so both sides get it)
 //   tunnel   looking down the pole while photos and notes stream up past the camera in a spiral
+//   flyover  a slow crane sweep over the crowd: people below at one end, sky and beams at the other
 //   city     high above the plaza, a glowing street grid with streaks of light running into the ball
+// (lowup and flyover need the 3D city; without it the classic four cycle.)
 // The camera also creeps closer over the 15 minutes (the ball grows and glitters more), and a ring of
 // 15 minute-lights on the plaza (11:45 ... 12:00) fills in as the minutes pass.
-// The last minute is cut faster, and the ball now really comes DOWN the pole:
-//   60-46 s dive (top-down, the ball grows as we dive with it), 46-33 fast orbit (see it slide down
-//   the pole), 33-22 tunnel, 22-10 low swoop, 10-0 hero: locked top-down, the ball rushes up from
-//   45 % to the full table height, a push + flash + shake on every second.
+// The last minute is ONE calm shot ('descent'): a still, tilted view with the pole lying along the
+//   table, the whole pole from the crown to the plaza in frame, and the ball sliding all the way down
+//   it (about 70 % of the table length) over the 60 s; lights sweep slower, the crowd waves, then
+//   everyone's hands go up for the last ten seconds.
 //   0:00 the ball lands: impact flash, a shockwave across the plaza, the ball bursts into gold sparks
-//   that fly out past you, the plaza falls away to the night sky, "2027" + HAPPY NEW YEAR, fireworks,
-//   confetti cannons, photo mosaic, notes as lanterns; the ball re-forms with 2027 on its facets.
+//   that fly out past you, "2027" + HAPPY NEW YEAR, confetti cannons, photo mosaic, notes as
+//   lanterns; the ball re-forms with 2027 on its facets. With the 3D city the camera then cranes
+//   up into the 'finale' view: the crowd jumping, a barrage of 3D fireworks over their heads (it
+//   thins out after a few minutes; a drop in the music sets off a salvo). Without it the plaza falls
+//   away to the night-sky picture and the flat fireworks play as before.
 //   celebrate after ~20 s: fireworks, confetti, lanterns, a photo / note carousel, until party.js moves
 //   on (~00:06).
 // MONTAGE (until 23:58, 48 s segments, laid out for both long sides):
@@ -36,8 +45,11 @@
 //   invite   the guest QR code: "send a photo or a note, it'll be in the show"
 //   goodbye  23:58 - 23:59: "GOODBYE 2026" typographic moment
 // Taps: glitter bursts (and fireworks after midnight). Cups: sparklers.
-// Soundtrack: none by default (the room's music drives it via the mic). nye-score.js (NyeScore) can be opted into; its beat / level / accent drive the lights, the
-// card bob and the countdown pushes; shots change on its phrases.
+// Music: no soundtrack of its own. The room's music (app.music, the mic beat analyser) drives the
+// ball's sparkle and strobe, the beams' brightness, the crowd's bounce and raised hands; a drop sets
+// off confetti and a firework salvo (not in the last minute). Sound effects only: ticks, chimes,
+// booms, the horn and cheer at midnight, soft firework booms. nye-score.js (NyeScore) can still be
+// opted into (loadScore).
 
 import { clamp, rand, glowSprite, Sparkles } from '../fx.js';
 import { sfx } from '../sfx.js';
@@ -56,10 +68,11 @@ const PARTY = ['255,205,90', '255,225,140', '240,240,250', '255,120,170', '120,1
 const FLAKE = ['#ffd36a', '#fff1c4', '#e9ecf5', '#ffb347', '#ffffff', '#f6c1d0'];
 const SEG = 48;            // montage segment length (s)
 const SHOW = 900;          // 15 minutes
-const TOP = 13;            // the ball's height on the pole before the drop (ball radius = 1)
+const TOP = 22;            // the ball's height on the pole before the drop (ball radius = 1; a person is ~0.9)
+const POLE_TOP = TOP + 1.4; // the pole runs on above the ball to the crown and its guide light
 const FOV = 0.87;
 const PHRASE = 32;         // 16 bars of the soundtrack
-const CYCLE = ['plunge', 'orbit', 'tunnel', 'city'];
+const CYCLE = ['plunge', 'orbit', 'lowup', 'tunnel', 'flyover', 'city'];
 // the last minute, by song time (s = 900 - seconds to midnight)
 // one calm shot: a tilted view along the table with the whole pole in frame, so the ball is seen
 // sliding all the way down (cuts and orbits here felt too busy)
@@ -68,6 +81,9 @@ const TITLES = { photos: 'TONIGHT AT THE ISLAND', notes: 'NOTES FROM THE PARTY',
 const SKY = 'bg-balldropsky.jpg';
 const PLAZA = { image: 'bg-balldropshow.jpg', fx: 'still', dim: 0.78, snow: 0.04, veil: 0.12, atmos: [0.02, 0.02, 0.06], vignette: 0.55, glow: [1.2, 0.95, 0.7] };
 const FEAT = 6.5;          // featured card cycle (s)
+// the final-minute camera: look-at height, elevation, distance. The whole pole (crown to plaza) stays
+// in frame and the ball travels ~1300 px, about 70 % of the table length, from one end to the other.
+const DESC = { tz: 13.0, el: 0.3, dist: 15.6 };
 
 const smooth = (a, b, v) => { const k = clamp((v - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
 const wrapA = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
@@ -171,6 +187,10 @@ export default class BallDropShowScene {
     this.sparkles.parts.length = 0;
     this.sparkles.rings.length = 0;
     this.fw.reset();
+    this.stage.fw3.p.length = 0;
+    this.stage.fw3.shells.length = 0;
+    this.hype = 0;
+    this.fwIn = 4;
     this.ballScr = { x: this.W / 2, y: this.H / 2, r: 150 };
     this.prof = { n: 0, u: 0, r: 0, s: 0, b: 0 };
     if (this.app.backdrop && this.app.backdrop.spec && this.app.backdrop.spec.image === SKY) this.app.backdrop.tweak({ ...PLAZA });
@@ -286,7 +306,11 @@ export default class BallDropShowScene {
   montageFrac(s) { return 0.27 + 0.13 * clamp(s / 840, 0, 1); }
 
   shotAt(s) {
-    if (s >= 900) return { name: 'land', k: 0, t0: 900, dur: 1e9, blend: 0 };
+    if (s >= 900) {
+      // the landing close-up, then (with the 3D city) a wide finale view: fireworks over the crowd
+      if (s < 905 || !this.stage.has3D) return { name: 'land', k: 0, t0: 900, dur: 1e9, blend: 0 };
+      return { name: 'finale', k: 0, t0: 905, dur: 1e9, blend: 5, prev: { name: 'land', k: 0, t0: 900 } };
+    }
     if (s >= 840) {
       let i = 0;
       while (i + 1 < FINAL.length && FINAL[i + 1][0] <= s) i++;
@@ -295,8 +319,11 @@ export default class BallDropShowScene {
       return { name, k: 26 + i, t0, dur: (FINAL[i + 1] ? FINAL[i + 1][0] : 900) - t0, blend: i === 0 ? 5 : 1.2, prev };
     }
     const k = Math.floor((s - 8) / PHRASE), t0 = 8 + k * PHRASE;
-    const name = CYCLE[(((k + 1) % 4) + 4) % 4];
-    const prev = k >= 0 ? { name: CYCLE[((k % 4) + 4) % 4], k: k - 1, t0: t0 - PHRASE } : null;
+    // the low / crowd shots need the 3D city; without it they fall back to the classic four
+    const cyc = this.stage.has3D ? CYCLE : CYCLE.filter((c) => c !== 'lowup' && c !== 'flyover');
+    const at = (j) => cyc[((j % cyc.length) + cyc.length) % cyc.length];
+    const name = at(k + 1);
+    const prev = k >= 0 ? { name: at(k), k: k - 1, t0: t0 - PHRASE } : null;
     return { name, k, t0, dur: PHRASE, blend: 3.5, prev };
   }
 
@@ -331,15 +358,48 @@ export default class BallDropShowScene {
         P.city = 1;
         break;
       case 'descent': {
-        // look at a point between the ball and the plaza so both stay in frame; the pole lies along
-        // the table's length (roll a quarter turn) so both long sides see the ball travel; a slow,
-        // steady drift and a gentle push-in toward midnight, a small nudge on each of the last 10 s
+        // look at a fixed point mid-pole so the whole pole (crown to plaza) stays in frame; the pole
+        // lies along the table's length (roll a quarter turn) so both long sides see the ball travel
+        // right across the table; a slow, steady drift and a gentle push-in toward midnight
         const u = clamp(lt / 60, 0, 1);
-        P.tz = 6.2 - 1.2 * u;                     // a fixed point mid-pole: the ball travels across the frame
-        P.el = 0.6 + 0.08 * u;
-        P.az = -Math.PI / 2 + 0.035 * 840 + 0.035 * lt;
+        P.tz = DESC.tz - 0.6 * u;
+        P.el = DESC.el + 0.05 * u;
+        P.az = -Math.PI / 2 + 0.035 * 840 + 0.03 * lt;
         P.roll = Math.PI / 2;
-        P.dist = 16 - 3 * Math.pow(u, 1.3) - 0.5 * push;
+        P.dist = DESC.dist - 0.3 * Math.pow(u, 1.3) - 0.2 * push;
+        break;
+      }
+      case 'lowup': {
+        // from down among the crowd's lights looking UP at the ball against the night sky, the
+        // searchlights and the fireworks; the pole lies along the table so both sides get it
+        const u = clamp(lt / PHRASE, 0, 1);
+        P.el = -0.45 + 0.12 * Math.sin(Math.PI * u);
+        P.dist = 14.5 - 2.5 * u;
+        P.az = azB + 0.06 * lt;
+        P.roll = (k % 2 ? -1 : 1) * Math.PI / 2;
+        P.fov = 0.95;
+        break;
+      }
+      case 'flyover': {
+        // a long, slow crane sweep over the crowd: the people below on one end of the table, the sky
+        // and the beams on the other, the ball in the middle
+        const u = clamp(lt / PHRASE, 0, 1), dir = k % 2 ? -1 : 1;
+        P.el = 0.5 - 0.24 * Math.sin(Math.PI * u);
+        P.dist = 24 - 5 * u;
+        P.az = azB + dir * 1.5 * (u - 0.5);
+        P.roll = dir * Math.PI / 2;
+        break;
+      }
+      case 'finale': {
+        // after the landing: a crane view over the plaza, the crowd jumping below, fireworks
+        // bursting over their heads round the re-formed ball
+        const m = s - 905;
+        P.tz = 1.2;
+        P.el = 0.72 + 0.05 * Math.sin(m * 0.05);
+        P.dist = 11 + 0.6 * Math.sin(m * 0.031);
+        P.fov = 0.95;
+        P.az = -Math.PI / 2 + 0.035 * 900 + 0.25 + 0.025 * m;
+        P.roll = Math.PI / 2;
         break;
       }
       case 'dive': {
@@ -422,7 +482,7 @@ export default class BallDropShowScene {
     const rem = this.rem, phase = this.phase;
 
     // soundtrack
-    let beat = 0, level = 0.4;
+    let beat = 0, level = 0.4, drop = false, onBeat = false;
     if (this.score) {
       const ts = performance.now();
       try { this.score.update(this.target - now); beat = this.score.beat || 0; level = this.score.level ?? 0.4; } catch (e) { /* keep the show going */ }
@@ -431,9 +491,15 @@ export default class BallDropShowScene {
       const b = this.clock.update(dt, this.app.music);
       beat = clamp(b.bass * 1.6, 0, 1);
       level = b.level ?? 0.4;
+      drop = !!b.drop;
+      onBeat = !!b.onBeat;
     }
     this.beat = beat;
     this.level = level;
+    this.onBeat = onBeat;
+    // a drop in the room's music: the crowd goes up, confetti, a salvo over the plaza
+    this.hype = Math.max(0, (this.hype || 0) - dt * 0.12);
+    if (drop && !(rem > 0 && rem < 60)) this.onDrop();
 
     // re-armed (a test moved midnight back into the future)
     if (rem > 0 && this.mid) {
@@ -441,6 +507,8 @@ export default class BallDropShowScene {
       this.sparks.length = 0;
       this.confetti.p.length = 0;
       this.fw.reset();
+      this.stage.fw3.p.length = 0;
+      this.stage.fw3.shells.length = 0;
       if (this.app.backdrop && this.app.backdrop.spec && this.app.backdrop.spec.image === SKY) this.app.backdrop.tweak({ ...PLAZA });
     }
 
@@ -498,7 +566,14 @@ export default class BallDropShowScene {
       w.glint = 1.2;
       w.strobe = Math.max(beat * 0.3, this.flash * 0.35, m < 0.15 ? 1 : 0);
     }
+    w.glint += beat * 0.5;
+    w.beat = beat;
+    w.level = level;
+    w.ballZ = this.ballZ();
+    w.calm = phase === 'final' ? 1 : 0;
+    w.lights = 1;
     this.stage.update(dt, w);
+    this.updateFireworks3D(dt);
 
     this.updateFlakes(dt);
 
@@ -532,6 +607,69 @@ export default class BallDropShowScene {
     const cap = this.app.lite ? 500 : 900;
     if (this.confetti.p.length > cap) this.confetti.p.splice(0, this.confetti.p.length - cap);
     this.prof.u += performance.now() - t0;
+  }
+
+  // ------------------------------------------------------------------ 3D fireworks over the plaza
+  // During the montage: an occasional shell (more often in the low shot that looks up at the sky),
+  // a salvo when the room's music drops. The final minute stays calm (a few, softer). At midnight
+  // the big finale: a salvo, then a steady barrage that thins out. Taps after midnight still fire
+  // the 2D fireworks right where you touch.
+  updateFireworks3D(dt) {
+    const st = this.stage;
+    if (!st.has3D) return;
+    const fw = st.fw3;
+    if (!fw.onBurst) {
+      fw.onBurst = (sh) => {
+        const now = this.time;
+        if (now - (this._boomT || 0) < 0.12) return;
+        this._boomT = now;
+        const p = this.cam.project(sh.x, sh.y, sh.z, this._pfw || (this._pfw = {}));
+        const x = clamp(p.x / this.W, 0, 1);
+        const big = !!this.mid && this.mid.t < 40;
+        sfx.play('boom', { x, vol: (big ? 0.32 : 0.14) * (0.7 + 0.3 * sh.size), pitch: rand(0.75, 1.15) });
+        if (sh.type === 'willow' || sh.type === 'strobe') setTimeout(() => { if (!this.dead) sfx.play(sh.type === 'willow' ? 'sparkle' : 'fire', { x, vol: big ? 0.2 : 0.08 }); }, 500);
+      };
+    }
+    const rem = this.rem, m = this.mid ? this.mid.t : -1;
+    this.fwIn = (this.fwIn ?? 4) - dt;
+    if (this.fwIn > 0) return;
+    const lowW = (this.shotW && this.shotW.lowup) || 0;
+    if (m >= 0) {
+      if (m < 0.3) return;
+      fw.launch({ size: m < 30 ? 1.25 : 1, at: Math.random() < 0.6 ? this.fwBehind() : null });
+      if (m < 25 && Math.random() < 0.5) fw.launch({ delay: 0.25, at: this.fwBehind() });
+      this.fwIn = m < 25 ? rand(0.35, 0.8) : m < 120 ? rand(0.9, 2.2) : rand(2, 4.5);
+      if (this.app.lite) this.fwIn *= 1.6;
+    } else if (rem > 60) {
+      fw.launch({ at: lowW > 0.3 || Math.random() < 0.4 ? this.fwBehind() : null });
+      this.fwIn = lowW > 0.3 ? rand(1.5, 3.5) : rand(5, 11);
+    } else if (rem > 12) {
+      fw.launch({ size: 0.8, at: this.fwBehind() });
+      this.fwIn = rand(5, 8);
+    } else this.fwIn = 1;
+  }
+
+  // a burst point beyond the ball as the camera sees it (so it frames the ball, not hides it)
+  fwBehind() {
+    const e = this.cam.eye, zb = this.ballZ();
+    let dx = -e[0], dy = -e[1];
+    const l = Math.hypot(dx, dy);
+    if (l < 2) { const a = rand(0, TAU); dx = Math.cos(a); dy = Math.sin(a); } else { dx /= l; dy /= l; }
+    const a = Math.atan2(dy, dx) + rand(-0.9, 0.9);
+    // after midnight the camera is low: keep the bursts over the crowd, in front of the buildings
+    if (this.mid) { const r = rand(5, 15); return [Math.cos(a) * r, Math.sin(a) * r, rand(8, 18)]; }
+    // a camera looking down: burst below it, round the ball, over the crowd
+    if (this.cam.f[2] < -0.75) { const r = rand(7, 20), b = rand(0, TAU); return [Math.cos(b) * r, Math.sin(b) * r, rand(6, Math.max(8, Math.min(zb, e[2] - 8)))]; }
+    const r = rand(10, 26);
+    return [Math.cos(a) * r, Math.sin(a) * r, clamp(zb + rand(-6, 9), 10, 34)];
+  }
+
+  onDrop() {
+    this.hype = 1;
+    const { W, H } = this, { x, y } = this.ballScr;
+    this.confetti.burst(x, y, this.app.lite ? 60 : 120, 900, PARTY);
+    for (const [cx, cy] of [[0.2, 0.3], [0.8, 0.7]]) this.confetti.burst(cx * W, cy * H, this.app.lite ? 25 : 50, 600, PARTY);
+    if (this.stage.has3D) this.stage.fw3.salvo(this.mid ? 7 : 4, 1.2, 1.1);
   }
 
   // ------------------------------------------------------------------ confetti in the air (3D)
@@ -574,9 +712,23 @@ export default class BallDropShowScene {
       if (s < 1.2) continue;
       ctx.globalAlpha = clamp((pc.d - 0.3) * 2, 0, 0.9);
       ctx.fillStyle = q.c;
-      const c = Math.cos(q.rot), sn = Math.sin(q.rot), fl = 0.3 + 0.7 * Math.abs(Math.cos(q.ph * 2));
+      const face = Math.cos(q.ph * 2), af = Math.abs(face);
+      const c = Math.cos(q.rot), sn = Math.sin(q.rot), fl = 0.3 + 0.7 * af;
       ctx.setTransform(c, sn, -sn * fl, c * fl, pc.x, pc.y);
       ctx.fillRect(-s / 2, -s / 4, s, s / 2);
+      // a flake turned away is in shade; one that turns flat to the lights flashes
+      if (af < 0.6) {
+        ctx.globalAlpha *= 0.55 * (1 - af / 0.6);
+        ctx.fillStyle = '#05040c';
+        ctx.fillRect(-s / 2, -s / 4, s, s / 2);
+      } else if (af > 0.93) {
+        const g = (af - 0.93) / 0.07;
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.9 * g * (0.6 + 0.4 * this.beat);
+        ctx.fillStyle = '#fff6e0';
+        ctx.fillRect(-s / 2, -s / 4, s, s / 2);
+        ctx.globalCompositeOperation = 'source-over';
+      }
     }
     ctx.restore();
   }
@@ -664,6 +816,7 @@ export default class BallDropShowScene {
       for (const [cx, cy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) this.cannon(cx, cy, 150);
       this.confetti.burst(W / 2, H / 2, 200, 1300, PARTY);
       this.fw.finaleSalvo();
+      if (this.stage.has3D) { this.stage.fw3.salvo(this.app.lite ? 8 : 14, 2.2, 1.3); this.fwIn = 2.4; }
       for (let k = 0; k < 3; k++) this.sparkles.ring(W / 2, H / 2, { color: k ? '255,230,170' : '255,255,255', radius: 700 + k * 300, life: 1 + k * 0.4, width: 26 - k * 6 });
       this.app.backdrop?.splash(0.5, 0.5, 2.5, 12);
       if (!this.score) {
@@ -708,7 +861,8 @@ export default class BallDropShowScene {
         const x = Math.random() < 0.5 ? rand(160, 760) : rand(1160, W - 160);
         this.fw.launch(x, rand(150, H - 150), { vol: 0.3, delay: k * 0.3 });
       }
-      m.showIn = (m.t < 25 ? rand(0.4, 0.9) : rand(1.0, 2.4)) * (this.app.lite ? 1.7 : 1);
+      // with the 3D fireworks over the plaza the flat ones are only a sprinkle (taps still fire them)
+      m.showIn = (m.t < 25 ? rand(0.4, 0.9) : rand(1.0, 2.4)) * (this.app.lite ? 1.7 : 1) * (this.stage.has3D ? 3 : 1);
     }
     m.cannonIn -= dt;
     if (m.cannonIn <= 0) { this.cannon(Math.random() < 0.5 ? 0 : 1, Math.random() < 0.5 ? 0 : 1, 90); m.cannonIn = rand(7, 12); }
@@ -859,10 +1013,18 @@ export default class BallDropShowScene {
     ctx.save();
 
     // the world: plaza + pole (fades to the night sky after the landing)
-    const groundA = m < 0 ? 1 : 1 - smooth(1.3, 3.5, m);
+    // with the 3D city the world stays after midnight (the finale is filmed in it); without it the
+    // plaza falls away to the night-sky picture as before
+    const has3D = this.stage.has3D;
+    const groundA = m < 0 || has3D ? 1 : 1 - smooth(1.3, 3.5, m);
     const shock = m >= 0 && m < 2.2 ? { r: 1 + 30 * ease.out(m / 2.2), a: 1.6 * (1 - m / 2.2) } : { r: 0, a: 0 };
     const city = (this.camP && this.camP.city) || 0;
-    const drew = this.stage.drawWorld(ctx, this.cam, { pool: clamp(zb / 6, 0.25, 1), ballZ: zb, poleTop: s >= 840 && s < 900 ? TOP + 1.4 : zb, city, shock: shock.r, shockA: shock.a, beat: this.beat, alpha: groundA, dim: 0.78 + 0.08 * this.level + 0.12 * city });
+    const tw = performance.now();
+    const drew = this.stage.drawWorld(ctx, this.cam, {
+      pool: clamp(zb / 6, 0.25, 1), ballZ: zb, poleTop: POLE_TOP, city, shock: shock.r, shockA: shock.a, beat: this.beat, alpha: groundA,
+      dim: (0.78 + 0.08 * this.level + 0.12 * city) * (m > 4 ? 0.8 : 1), crowd: this.crowdState(), lite: this.app.lite, amb: m > 4 ? 0.65 : 0.75,
+    });
+    this.prof.w = (this.prof.w || 0) + performance.now() - tw;
     if (!drew && !this.mid) {
       const dark = phase === 'final' ? 0.18 + 0.27 * clamp((60 - rem) / 60, 0, 1) : 0.08;
       ctx.fillStyle = `rgba(2,2,10,${dark})`;
@@ -942,6 +1104,28 @@ export default class BallDropShowScene {
     this.prof.n++;
   }
 
+  // what the 3D crowd is doing: a wave running round the ring now and then, hands going up with
+  // the music (more after a drop), everyone's arms up in the last seconds, jumping at midnight
+  crowdState() {
+    const rem = this.rem, m = this.mid ? this.mid.t : -1, t = this.time;
+    const c = this._crowd || (this._crowd = { wave: 0, waveA: 0, jump: 0, hands: 0.3 });
+    c.waveA = t * 0.85;
+    if (m >= 0) {
+      c.jump = m < 25 ? 1 : 0.3 + 0.7 * (1 - smooth(25, 60, m));
+      c.wave = 0.6;
+      c.hands = 0.7;
+    } else if (rem < 60) {
+      c.jump = rem < 10 ? 0.12 * (10 - rem) / 10 : 0;
+      c.wave = rem < 10 ? 0 : 0.7;
+      c.hands = 0.25 + 0.4 * this.level + (rem < 10 ? 0.06 * (10 - rem) : 0);
+    } else {
+      c.jump = 0.15 * (this.hype || 0);
+      c.wave = smooth(0.2, 0.6, Math.sin(t * 0.05 + 1.2)) * 0.9;
+      c.hands = 0.12 + 0.5 * this.level + 0.5 * (this.hype || 0);
+    }
+    return c;
+  }
+
   renderBeams(ctx, cx, cy) {
     const t = this.time;
     const big = clamp(260 / Math.max(1, this.ballScr.r), 0.35, 1);   // a near ball: fewer beams
@@ -968,6 +1152,8 @@ export default class BallDropShowScene {
     const fade = rem > 60 ? 1 : clamp((rem - 55) / 5, 0, 1);
     if (fade <= 0) return;
     const done = clamp((SHOW - rem) / 60, 0, 15), cam = this.cam, R = PLAZA_R + 0.3, pc = {};
+    // (a camera too close to / behind the ring can't draw it)
+    for (let i = 0; i < 8; i++) { cam.project(R * Math.sin(i * 0.785), R * Math.cos(i * 0.785), 0.02, pc); if (pc.d < 1) return; }
     const a0 = (15 / 180) * Math.PI, span = TAU - 2 * a0, segA = span / 15;
     const pt = (a, r = R) => cam.project(r * Math.sin(a), r * Math.cos(a), 0.02, pc);
     const path = (from, to) => {
