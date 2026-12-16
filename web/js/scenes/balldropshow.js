@@ -1,0 +1,1026 @@
+// BALL DROP SHOW: the last 15 minutes of the year, as one big show around a crystal ball.
+// party.js locks the table at 23:45 and switches here after setting app.midnightTarget (ms timestamp
+// of midnight); without it, midnight is 15 min after the scene starts. Every phase is computed from
+// Date.now() each frame (never accumulated), so the show stays exact at any frame rate, and joining
+// late (or a test that moves app.midnightTarget) lands in the right moment.
+//
+// Seen from above over a packed city plaza (generated backdrop), a WebGL crystal ball
+// (balldropshow-ball.js) sits in the dark centre of the crowd, sweeping searchlights. Two time rails
+// run from the table ends into the ball and light up minute by minute (11:45 ... 12:00), labelled
+// for both long sides; "MM:SS TO 2027" in the corner of each side.
+//   montage   until 23:58 (rem > 120 s): 48 s segments, each laid out for both sides:
+//               photos  "Tonight at the island": party photos fly out of the ball as polaroids
+//                       (Ken Burns, sender name), swapping through all photos
+//               notes   guest notes as glowing lantern cards (built-in wishes when there are none)
+//               stats   the night in numbers: count-ups, MVP, champions, highlights (app.stats)
+//               invite  the guest QR code: "send a photo or a note, it'll be in the show"
+//   goodbye   23:58 - 23:59: "GOODBYE 2026" typographic moment
+//   final     last 60 s: everything clears, the ball descends (shrinks away from you, the pole's
+//             collars rush past), rails drain into it; the last 10 s are huge numbers, both sides
+//   midnight  0:00: the ball hits bottom: flash, shockwave, "2027" blazes on the facets and in giant
+//             type, HAPPY NEW YEAR, confetti cannons, a fireworks finale, the sky opens (second
+//             backdrop), party photos burst out of the ball and rain down into a mosaic, notes float
+//             up as lanterns
+//   celebrate after ~20 s: fireworks, confetti, lanterns, a photo / note carousel, until party.js
+//             moves on (~00:06)
+// Taps: glitter bursts (and fireworks after midnight). Cups: sparklers.
+// Soundtrack: nye-score.js (NyeScore) when present; level / beat drive the lights.
+
+import { clamp, rand, glowSprite, Sparkles } from '../fx.js';
+import { sfx } from '../sfx.js';
+import { Confetti, FONT } from './games-common.js';
+import { TouchTracker, BeatClock, canvas, TAU } from './colorado-common.js';
+import { bothSides, glowText, drawSprite, nextYear } from './midnight.js';
+import FireworksScene from './fireworks.js';
+import { CrystalBall } from './balldropshow-ball.js';
+import {
+  SLOTS_X, SLOT_Y, PANEL_X, PW, PH, ease, onSide, env, bigText, plainText, drawPolaroid, drawKenBurns, noteCard,
+  lanternSprite, qrCard, WISHES, SAYINGS, shuffle, statCards,
+} from './balldropshow-montage.js';
+
+const GOLDS = ['255,205,90', '255,225,140', '240,240,250', '255,180,60', '255,170,170', '210,215,230'];
+const PARTY = ['255,205,90', '255,225,140', '240,240,250', '255,120,170', '120,190,255', '255,180,60'];
+const SEG = 48;            // montage segment length (s)
+const SHOW = 900;          // 15 minutes
+const TITLES = { photos: 'TONIGHT AT THE ISLAND', notes: 'NOTES FROM THE PARTY', stats: 'THE NIGHT IN NUMBERS', invite: 'BE IN THE SHOW', wishes: 'WISHES FOR 2027' };
+const SKY = 'bg-balldropsky.jpg';
+const PLAZA = { image: 'bg-balldropshow.jpg', fx: 'still', dim: 0.78, snow: 0.04, veil: 0.12, atmos: [0.02, 0.02, 0.06], vignette: 0.55, glow: [1.2, 0.95, 0.7] };
+
+class FireworksEngine extends FireworksScene {
+  renderShow() {}
+}
+
+let beamSpr = null;
+function beamSprite() {
+  if (beamSpr) return beamSpr;
+  const w = 1024, h = 160, c = canvas(w, h), g = c.getContext('2d');
+  for (let i = 0; i < h; i++) {
+    const v = (i - h / 2) / (h / 2);
+    const a = Math.exp(-v * v * 5);
+    const grd = g.createLinearGradient(0, 0, w, 0);
+    grd.addColorStop(0, `rgba(255,235,200,${0.9 * a})`);
+    grd.addColorStop(0.25, `rgba(255,220,170,${0.45 * a})`);
+    grd.addColorStop(1, 'rgba(255,220,170,0)');
+    g.fillStyle = grd;
+    // the beam widens away from the ball
+    g.fillRect(0, i, w, 1);
+  }
+  // taper toward the source
+  g.globalCompositeOperation = 'destination-in';
+  g.beginPath();
+  g.moveTo(0, h / 2 - 4); g.lineTo(w, 0); g.lineTo(w, h); g.lineTo(0, h / 2 + 4);
+  g.closePath();
+  g.fill();
+  beamSpr = c;
+  return c;
+}
+
+export default class BallDropShowScene {
+  static id = 'balldropshow';
+  static title = 'Ball Drop Show';
+  static kind = 'ambient';
+  static cupArt = true;
+  static noAutoLeave = true;   // party.js decides when to move on (about 00:06)
+  static backdrop = PLAZA;
+
+  constructor(app) {
+    this.app = app;
+    this.W = app.W;
+    this.H = app.H;
+    this.ownSounds = true;
+    this.tracker = new TouchTracker(this.W, this.H);
+    this.sparkles = new Sparkles();
+    this.confetti = new Confetti();
+    this.ball = new CrystalBall(560, app.lite ? 3 : 4);
+    this.clock = new BeatClock(116);
+    const self = this;
+    this.fw = new FireworksEngine({
+      W: app.W, H: app.H,
+      get backdrop() { return app.backdrop; },
+      get music() { return app.music; },
+      cups: { cups: [] },
+    });
+    this.score = null;
+    this.scoreFailed = false;
+    this.dead = false;
+    this.loadScore();
+    this.reset();
+  }
+
+  loadScore() {
+    import('./nye-score.js').then((m) => {
+      if (this.dead || this.score || !m || !m.NyeScore) return;
+      try { this.score = new m.NyeScore(this.app); } catch (e) { this.scoreFailed = true; }
+    }).catch(() => { this.scoreFailed = true; });
+  }
+
+  reset() {
+    if (this.score) { try { this.score.stop(); } catch (e) { /* ignore */ } this.score = null; this.loadScore(); }
+    this.started = Date.now();
+    this.year = nextYear();
+    this.time = 0;
+    this.rem = SHOW;
+    this.segIdx = null;
+    this.seg = null;
+    this.prevKind = null;
+    this.kindN = 0;
+    this.lastSec = null;
+    this.mid = null;          // midnight state, null before it
+    this.flash = 0;
+    this.pulse = 0;
+    this.spark = 0;
+    this.motes = Array.from({ length: 70 }, () => this.newMote(true));
+    this.confetti.p.length = 0;
+    this.sparkles.parts.length = 0;
+    this.sparkles.rings.length = 0;
+    this.fw.reset();
+    this.prof = { n: 0, u: 0, r: 0, s: 0, b: 0 };
+    if (this.app.backdrop && this.app.backdrop.spec && this.app.backdrop.spec.image === SKY) this.app.backdrop.tweak({ ...PLAZA });
+  }
+
+  destroy() {
+    this.dead = true;
+    if (this.score) { try { this.score.stop(); } catch (e) { /* ignore */ } }
+    this.score = null;
+  }
+
+  get target() { return this.app.midnightTarget || this.started + SHOW * 1000; }
+
+  get phase() {
+    const r = this.rem;
+    if (r > 120) return 'montage';
+    if (r > 60) return 'goodbye';
+    if (r > 0) return 'final';
+    if (r > -20) return 'midnight';
+    return 'celebrate';
+  }
+
+  newMote(any = false) {
+    const a = rand(0, TAU), d = any ? rand(260, 1100) : rand(900, 1150);
+    return { a, d, sp: rand(18, 50), spin: rand(0.05, 0.16) * (Math.random() < 0.5 ? -1 : 1), s: rand(8, 18), tw: rand(0, TAU), c: GOLDS[(Math.random() * 4) | 0] };
+  }
+
+  // ------------------------------------------------------------------ data
+  get photos() {
+    const n = this.app.net;
+    return (n && n.photos) ? n.photos.filter((p) => !p.hidden && !p.gone) : [];
+  }
+
+  get notes() {
+    const n = this.app.net;
+    return (n && n.messages) ? n.messages.filter((m) => !m.hidden && m.text) : [];
+  }
+
+  img(p) {
+    if (!p) return null;
+    if (!p.img && this.app.net && this.app.net.ensureImg) { try { this.app.net.ensureImg(p); } catch (e) { /* ignore */ } }
+    return p.img || null;
+  }
+
+  qr() {
+    const n = this.app.net;
+    if (!n || !n.qr || !n.guestUrl) return null;
+    try { return n.qr(n.guestUrl); } catch (e) { return null; }
+  }
+
+  // ------------------------------------------------------------------ montage segments
+  pickKind() {
+    const hasPhotos = this.photos.length > 0, cards = statCards(this.app.stats);
+    const order = [];
+    if (hasPhotos) order.push('photos');
+    order.push('notes');
+    if (cards.length >= 2) order.push('stats');
+    if (hasPhotos) order.push('photos');
+    if (this.qr()) order.push('invite');
+    let k = order[this.kindN++ % order.length];
+    if (k === this.prevKind && order.length > 1) k = order[this.kindN++ % order.length];
+    this.prevKind = k;
+    return k;
+  }
+
+  newSegment(idx) {
+    const kind = this.pickKind();
+    const seg = { idx, kind };
+    if (kind === 'photos') {
+      const pool = shuffle(this.photos.slice(-40));
+      seg.pool = pool;
+      seg.next = 0;
+      // fill both sides: slot order alternates sides so even one photo shows on both
+      const order = [[0, 1], [1, 1], [0, 2], [1, 2], [0, 0], [1, 0], [0, 3], [1, 3]];
+      const n = Math.min(8, Math.max(2, pool.length * 2));
+      seg.slots = [];
+      for (let k = 0; k < n; k++) {
+        const [side, i] = order[k];
+        seg.slots.push({ side, i, item: pool[seg.next++ % pool.length], tIn: 0.4 + k * 0.3, tOut: SEG - 1.2 + k * 0.05, seed: rand(0, 10), tilt: rand(-0.12, 0.12) });
+      }
+      seg.swapAt = 9;
+    } else if (kind === 'notes') {
+      const notes = this.notes;
+      seg.list = notes.length ? shuffle(notes.slice(-30)) : shuffle(WISHES);
+      if (notes.length && notes.length < 4) seg.list = seg.list.concat(shuffle(WISHES).slice(0, 4 - notes.length));
+      seg.wishes = !notes.length;
+    } else if (kind === 'stats') {
+      seg.cards = statCards(this.app.stats);
+    }
+    this.seg = seg;
+  }
+
+  // ------------------------------------------------------------------ update
+  update(dt, field) {
+    const t0 = performance.now();
+    const { W, H } = this;
+    this.time += dt;
+    const now = Date.now();
+    this.rem = (this.target - now) / 1000;
+    const rem = this.rem, phase = this.phase;
+
+    // soundtrack
+    let beat = 0, level = 0.4;
+    if (this.score) {
+      const ts = performance.now();
+      try { this.score.update(this.target - now); beat = this.score.beat || 0; level = this.score.level ?? 0.4; } catch (e) { /* keep the show going */ }
+      this.prof.s += performance.now() - ts;
+    } else {
+      const b = this.clock.update(dt, this.app.music);
+      beat = clamp(b.bass * 1.6, 0, 1);
+      level = b.level ?? 0.4;
+    }
+    this.beat = beat;
+    this.level = level;
+
+    // re-armed (a test moved midnight back into the future)
+    if (rem > 0 && this.mid) {
+      this.mid = null;
+      this.confetti.p.length = 0;
+      this.fw.reset();
+      if (this.app.backdrop && this.app.backdrop.spec && this.app.backdrop.spec.image === SKY) this.app.backdrop.tweak({ ...PLAZA });
+    }
+
+    // montage segment bookkeeping
+    if (phase === 'montage') {
+      const idx = Math.floor((rem - 120) / SEG);
+      if (idx !== this.segIdx) { this.segIdx = idx; this.newSegment(idx); }
+      this.segT = SEG - ((rem - 120) - idx * SEG);
+      this.updatePhotos();
+    } else {
+      this.segIdx = null;
+    }
+
+    // seconds: ticks + flashes
+    const sec = Math.ceil(rem);
+    if (sec !== this.lastSec && rem > 0) {
+      if (this.lastSec !== null) this.onSecond(sec);
+      this.lastSec = sec;
+    }
+    if (rem <= 0 && !this.mid) this.midnight(-rem);
+
+    this.flash = Math.max(0, this.flash - dt * (this.mid ? 0.7 : 2.5));
+    this.pulse = Math.max(0, this.pulse - dt * 2.5);
+
+    // ball programs
+    const k = this.seg ? this.seg.kind : null;
+    const w = { gold: 1, rainbow: 0, ripple: 0, text: 0, bright: 1, spin: 0.3, strobe: beat * 0.25 };
+    if (phase === 'montage') {
+      if (k === 'stats') { w.gold = 0.3; w.rainbow = 0.8; }
+      else if (k === 'notes') { w.gold = 0.4; w.ripple = 0.9; }
+      else if (k === 'invite') { w.gold = 0.6; w.ripple = 0.4; }
+    } else if (phase === 'goodbye') {
+      w.text = 0.15 + 0.25 * clamp((120 - rem) / 60, 0, 1);
+    } else if (phase === 'final') {
+      w.text = 0.4 + 0.6 * clamp((60 - rem) / 50, 0, 1);
+      w.spin = 0.35 + (60 - rem) * 0.02;
+      w.strobe = Math.max(beat * 0.25, this.pulse * (rem < 10 ? 0.55 : 0.3));
+    } else {
+      const m = this.mid ? this.mid.t : 0;
+      const cyc = Math.floor(m / 9) % 3;
+      w.text = m < 25 || cyc === 0 ? 1 : 0.15;
+      w.rainbow = m < 4 ? 0 : cyc === 1 ? 1 : 0.4;
+      w.ripple = cyc === 2 ? 1 : 0;
+      w.gold = 0.5;
+      w.spin = 0.5;
+      w.bright = 0.9;
+      w.strobe = Math.max(beat * 0.3, this.flash * 0.35);
+    }
+    this.ball.update(dt, w);
+
+    // gold motes spiral into the ball before midnight
+    if (!this.mid) {
+      const urgency = 1 + clamp((180 - rem) / 180, 0, 1) * 2.5;
+      for (const m of this.motes) {
+        m.d -= m.sp * urgency * dt;
+        m.a += m.spin * urgency * dt;
+        m.tw += dt * 5;
+        if (m.d < this.ballR() * 1.05) Object.assign(m, this.newMote());
+      }
+    }
+
+    // touches
+    const tracked = this.tracker.update(dt, field.touches);
+    for (const t of tracked) {
+      if (t.down) {
+        if (this.mid) {
+          this.fw.launch(t.x, t.y, { vol: 0.5 });
+          this.confetti.burst(t.x, t.y, 50, 600, PARTY);
+          sfx.play('pop', { x: t.x / W, vol: 0.45, pitch: rand(0.9, 1.2) });
+        } else {
+          for (let n = 0; n < 2; n++) this.sparkles.burst(t.x, t.y, { count: 14, color: GOLDS[(Math.random() * GOLDS.length) | 0], speed: 360, life: 1.1, size: 24 });
+          this.sparkles.ring(t.x, t.y, { color: '255,225,160', radius: 130, life: 0.6, width: 6 });
+          sfx.play('sparkle', { x: t.x / W, vol: 0.35, pitch: rand(0.9, 1.3) });
+        }
+      } else if (Math.random() < dt * 10 && this.sparkles.parts.length < 380) {
+        this.sparkles.burst(t.x, t.y, { count: 3, color: GOLDS[(Math.random() * 3) | 0], speed: 150, life: 0.8, size: 18 });
+      }
+    }
+    // cups are sparklers
+    for (const c of this.app.cups.cups) {
+      if (this.sparkles.parts.length > 420) break;
+      if (Math.random() < dt * 40) this.sparkles.burst(c.x * W, c.y * H, { count: 3, color: Math.random() < 0.7 ? '255,215,140' : '255,255,255', speed: 520, life: 0.5, size: 18, gravity: 0 });
+    }
+    this.sparkles.update(dt);
+
+    if (this.mid) this.updateMidnight(dt);
+    this.confetti.update(dt);
+    const cap = this.app.lite ? 500 : 900;
+    if (this.confetti.p.length > cap) this.confetti.p.splice(0, this.confetti.p.length - cap);
+    this.prof.u += performance.now() - t0;
+  }
+
+  updatePhotos() {
+    const seg = this.seg;
+    if (!seg || seg.kind !== 'photos' || !seg.pool.length) return;
+    // keep images warm
+    for (const s of seg.slots) this.img(s.item);
+    if (seg.pool.length > seg.slots.length && this.segT > seg.swapAt && this.segT < SEG - 6) {
+      // retire one slot, bring a new photo in its place
+      const s = seg.slots[(seg.next) % seg.slots.length];
+      const item = seg.pool[seg.next++ % seg.pool.length];
+      seg.slots.push({ ...s, item, tIn: this.segT + 0.9, tOut: s.tOut, seed: rand(0, 10), tilt: rand(-0.12, 0.12) });
+      s.tOut = this.segT + 0.8;
+      seg.swapAt = this.segT + 4.5;
+    }
+    seg.slots = seg.slots.filter((s) => s.tOut > this.segT - 1);
+  }
+
+  onSecond(sec) {
+    const { W, H } = this;
+    const [bx, by] = [W / 2, H / 2];
+    if (sec <= 10) {
+      this.flash = 0.35 + (10 - sec) * 0.025;
+      this.pulse = 1;
+      this.sparkles.ring(bx, by, { color: '255,215,140', radius: 560, life: 0.8, width: 18 });
+      this.app.backdrop?.splash(0.5, 0.5, 1.2, 6);
+      if (!this.score) { sfx.play('boom', { vol: 0.45 + (10 - sec) * 0.04, pitch: 0.55 + (10 - sec) * 0.05 }); sfx.play('tick', { vol: 0.9, pitch: 0.8 }); }
+    } else if (sec <= 60) {
+      this.pulse = 0.6;
+      if (!this.score) sfx.play('tick', { vol: 0.25 + (60 - sec) / 120, pitch: 1.3 });
+    } else if (sec % 60 === 0) {
+      // every minute: a chime and a ring from the ball
+      this.pulse = 1;
+      this.sparkles.ring(bx, by, { color: '255,225,160', radius: 480, life: 1.3, width: 12 });
+      if (!this.score) sfx.play('chime', { vol: 0.45 });
+    }
+  }
+
+  // ------------------------------------------------------------------ midnight
+  midnight(late) {
+    const { W, H } = this;
+    const big = late < 4;
+    this.mid = { t: late, lanternIn: 0.8, showIn: big ? 0.7 : 0, cannonIn: big ? 7 : 2, salvoIn: big ? 25 : 10, carIn: 0, lanterns: [], burst: [], tiles: [], mosaic: null, noteI: 0 };
+    this.app.backdrop?.tweak({ image: SKY, fx: 'still', dim: 0.95, veil: 0.05 });
+    // photos: up to 14 fly out of the ball, then the mosaic rains in
+    const photos = this.photos;
+    if (photos.length) {
+      const pick = shuffle(photos.slice(-60));
+      for (let i = 0; i < Math.min(14, pick.length * 2); i++) {
+        const a = (i / Math.min(14, pick.length * 2)) * TAU + rand(-0.2, 0.2);
+        this.mid.burst.push({ item: pick[i % pick.length], a, d: rand(520, 900), spin: rand(-3, 3), side: Math.sin(a) < 0 ? 1 : 0, delay: i * 0.04 });
+      }
+      const cols = 10, rows = 6, tw = W / cols, th = H / rows;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const x = (c + 0.5) * tw, y = (r + 0.5) * th;
+        const d = Math.hypot(x - W / 2, (y - H / 2) * 1.6);
+        this.mid.tiles.push({ x, y, w: tw - 6, h: th - 6, item: pick[(r * 7 + c * 3 + ((r * c) % 5)) % pick.length], side: r < rows / 2 ? 1 : 0, delay: 1.3 + d * 0.0026 + rand(0, 0.4), seed: rand(0, 10) });
+      }
+    }
+    this.mid.notes = this.notes.length ? shuffle(this.notes.slice(-40)) : [];
+    if (big) {
+      this.flash = 1;
+      for (const [cx, cy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) this.cannon(cx, cy, 150);
+      this.confetti.burst(W / 2, H / 2, 200, 1300, PARTY);
+      this.fw.finaleSalvo();
+      for (let k = 0; k < 3; k++) this.sparkles.ring(W / 2, H / 2, { color: k ? '255,230,170' : '255,255,255', radius: 700 + k * 300, life: 1 + k * 0.4, width: 26 - k * 6 });
+      this.app.backdrop?.splash(0.5, 0.5, 2.5, 12);
+      if (!this.score) {
+        sfx.play('boom', { vol: 1, pitch: 0.55 });
+        sfx.play('horn', { vol: 0.9 });
+        sfx.play('cheer', { vol: 0.9 });
+        setTimeout(() => sfx.play('win', { vol: 0.8 }), 350);
+      } else {
+        sfx.play('boom', { vol: 0.7, pitch: 0.5 });
+      }
+    }
+    const key = this.target;
+    if (this.app.stats && this.app._bdsHighlight !== key) {
+      this.app._bdsHighlight = key;
+      try { this.app.stats.event('highlight', { game: 'balldropshow', text: 'Dropped the ball at midnight together' }); } catch (e) { /* ignore */ }
+    }
+  }
+
+  cannon(cx, cy, n) {
+    const { W, H } = this;
+    const x = cx ? W - 30 : 30, y = cy ? H - 30 : 30;
+    const a0 = Math.atan2(H / 2 - y, W / 2 - x);
+    for (let k = 0; k < n; k++) {
+      const a = a0 + rand(-0.5, 0.5), v = rand(500, 1600);
+      this.confetti.p.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, rot: rand(0, TAU), vr: rand(-12, 12), z: rand(0.6, 1.4),
+        w: rand(12, 22), h: rand(6, 11), c: PARTY[(Math.random() * PARTY.length) | 0], life: rand(3, 5.5), ph: rand(0, TAU) });
+    }
+    sfx.play('pop', { x: x / W, vol: 0.7, pitch: 0.7 });
+    sfx.play('whoosh', { x: x / W, vol: 0.35 });
+  }
+
+  updateMidnight(dt) {
+    const { W, H } = this, m = this.mid;
+    m.t = -this.rem;
+    this.fw.idle = 0;
+    this.fw.update(dt, { touches: [], hovers: [] });
+    m.showIn -= dt;
+    if (m.showIn <= 0) {
+      const n = Math.random() < 0.3 ? 2 : 1;
+      for (let k = 0; k < n; k++) {
+        // keep bursts away from the text bands a little: mostly left/right of centre
+        const x = Math.random() < 0.5 ? rand(160, 760) : rand(1160, W - 160);
+        this.fw.launch(x, rand(150, H - 150), { vol: 0.3, delay: k * 0.3 });
+      }
+      m.showIn = (m.t < 25 ? rand(0.4, 0.9) : rand(1.0, 2.4)) * (this.app.lite ? 1.7 : 1);
+    }
+    m.cannonIn -= dt;
+    if (m.cannonIn <= 0) { this.cannon(Math.random() < 0.5 ? 0 : 1, Math.random() < 0.5 ? 0 : 1, 90); m.cannonIn = rand(7, 12); }
+    m.salvoIn -= dt;
+    if (m.salvoIn <= 0) { this.fw.finaleSalvo(); m.salvoIn = rand(40, 60); }
+    // lanterns float up (they grow as they rise toward you), carrying notes when there are any
+    m.lanternIn -= dt;
+    if (m.lanternIn <= 0 && m.lanterns.length < 14) {
+      const note = m.notes.length && Math.random() < 0.55 ? m.notes[m.noteI++ % m.notes.length] : null;
+      const side = Math.random() < 0.5 ? 0 : 1;
+      const x = Math.random() < 0.5 ? rand(150, 700) : rand(1220, W - 150);
+      m.lanterns.push({ x, y: rand(200, H - 200), vx: rand(-14, 14), vy: rand(-10, 10), t: 0, life: note ? 10 : rand(7, 11), note, side, s0: note ? 0.42 : rand(0.4, 0.8), ph: rand(0, TAU) });
+      m.lanternIn = m.t < 20 ? rand(0.35, 0.8) : rand(1.0, 2.0);
+    }
+    for (const l of m.lanterns) { l.t += dt; l.x += l.vx * dt; l.y += l.vy * dt; }
+    m.lanterns = m.lanterns.filter((l) => l.t < l.life);
+    for (const s of m.tiles) this.img(s.item);
+  }
+
+  onEvent(name, e) {
+    if (name === 'cupAdded') {
+      const x = (e.x ?? 0.5) * this.W, y = (e.y ?? 0.5) * this.H;
+      if (this.mid) { this.confetti.burst(x, y, 70, 650, PARTY); sfx.play('pop', { x: e.x, vol: 0.5 }); }
+      else this.sparkles.burst(x, y, { count: 30, color: '255,205,90', speed: 260 });
+      sfx.play('clink', { x: e.x, vol: 0.55 });
+    }
+  }
+
+  // ------------------------------------------------------------------ layout helpers
+  // the ball's on-screen radius: grows a little through the montage, shrinks as it descends in the
+  // last minute (it falls away from you), swoops back up big at midnight
+  ballR() {
+    const r = this.rem;
+    if (r > 60) return 168 + 22 * clamp((SHOW - r) / (SHOW - 60), 0, 1);
+    if (r > 0) { const u = 1 - r / 60; return 190 - 80 * (u * u * (3 - 2 * u)); }
+    const m = -r;
+    if (m < 1.2) return 110 + 110 * ease.back(m / 1.2);
+    return 220 + 6 * Math.sin(m * 1.3);
+  }
+
+  // ------------------------------------------------------------------ render
+  render(ctx) {
+    const t0 = performance.now();
+    const { W, H } = this;
+    const phase = this.phase, rem = this.rem;
+    const cx = W / 2, cy = H / 2;
+    ctx.save();
+
+    // darken the plaza gently as midnight nears
+    if (!this.mid) {
+      const dark = phase === 'final' ? 0.18 + 0.27 * clamp((60 - rem) / 60, 0, 1) : 0.08;
+      ctx.fillStyle = `rgba(2,2,10,${dark})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    if (this.mid) this.renderMosaic(ctx);
+    this.renderBeams(ctx);
+    if (!this.mid) { this.renderMotes(ctx); this.renderRails(ctx); }
+    if (phase === 'final') this.renderCollars(ctx);
+    if (this.mid) { this.fw.render(ctx); ctx.setTransform(1, 0, 0, 1, 0, 0); }
+
+    // the ball
+    const r = this.ballR();
+    const glow = 0.7 + this.level * 0.4 + this.beat * 0.35 + this.pulse * 0.3 + (this.mid ? 0.2 : 0);
+    const tb = performance.now();
+    this.ball.draw(ctx, cx, cy, r, { glow, haloRGB: this.mid ? '255,225,170' : '255,200,110' });
+    this.prof.b += performance.now() - tb;
+
+    if (phase === 'montage') this.renderMontage(ctx);
+    else if (phase === 'goodbye') this.renderGoodbye(ctx);
+    else if (phase === 'final') this.renderFinal(ctx);
+    else this.renderCelebrate(ctx);
+
+    this.confetti.render(ctx);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.sparkles.render(ctx);
+    // sparkler cores on the cups
+    if (this.app.cups.cups.length) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const c of this.app.cups.cups) {
+        const s = 90 + 30 * Math.random();
+        ctx.globalAlpha = 0.75;
+        ctx.drawImage(glowSprite('255,230,170', 64), c.x * W - s / 2, c.y * H - s / 2, s, s);
+      }
+      ctx.restore();
+    }
+    this.renderCorners(ctx);
+
+    if (this.flash > 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(255,225,170,${this.flash * (this.mid ? 0.6 : 0.28)})`;
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.restore();
+    this.prof.r += performance.now() - t0;
+    this.prof.n++;
+  }
+
+  renderBeams(ctx) {
+    const { W, H } = this;
+    const cx = W / 2, cy = H / 2, t = this.time;
+    const spr = beamSprite();
+    const n = this.mid ? 6 : 4;
+    const amp = (this.mid ? 0.16 : 0.08) + this.level * 0.06 + this.beat * 0.08 + this.pulse * 0.06;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU + t * (i % 2 ? -0.11 : 0.15) + Math.sin(t * 0.3 + i) * 0.4;
+      const len = 1150 + 150 * Math.sin(t * 0.5 + i * 2);
+      ctx.globalAlpha = amp * (0.6 + 0.4 * Math.sin(t * 0.9 + i * 1.7));
+      ctx.setTransform(Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), cx, cy);
+      ctx.drawImage(spr, 0, -110, len, 220);
+    }
+    ctx.restore();
+  }
+
+  renderMotes(ctx) {
+    const cx = this.W / 2, cy = this.H / 2, R = this.ballR();
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const m of this.motes) {
+      const x = cx + Math.cos(m.a) * m.d, y = cy + Math.sin(m.a) * m.d * 0.62;
+      const fadeIn = clamp((1150 - m.d) / 200, 0, 1), fadeOut = clamp((m.d - R) / 120, 0, 1);
+      const a = fadeIn * fadeOut * (0.4 + 0.35 * Math.sin(m.tw));
+      if (a <= 0.01) continue;
+      ctx.globalAlpha = a;
+      ctx.drawImage(glowSprite(m.c, 32), x - m.s / 2, y - m.s / 2, m.s, m.s);
+    }
+    ctx.restore();
+  }
+
+  // the two time rails: 15 minute segments each, lit from the table ends toward the ball
+  renderRails(ctx) {
+    const { W, H } = this;
+    const cy = H / 2, x0 = 96, x1 = W / 2 - 262;
+    const rem = this.rem, done = clamp((SHOW - rem) / 60, 0, 15);   // minutes elapsed since 23:45
+    const fade = this.phase === 'final' ? 1 : 1;
+    const segW = (x1 - x0) / 15;
+    ctx.save();
+    for (const dir of [1, -1]) {
+      const X = (x) => (dir > 0 ? x : W - x);
+      // track
+      ctx.globalAlpha = 0.75 * fade;
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.lineWidth = 22;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(X(x0 - 8), cy); ctx.lineTo(X(x1 + 8), cy); ctx.stroke();
+      for (let j = 0; j < 15; j++) {
+        const lit = clamp(done - j, 0, 1);
+        const xa = X(x0 + j * segW + 3), xb = X(x0 + (j + 1) * segW - 3);
+        const xl = Math.min(xa, xb), w = Math.abs(xb - xa);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = 'rgba(120,110,140,0.35)';
+        ctx.fillRect(xl, cy - 5, w, 10);
+        if (lit > 0) {
+          const cur = lit < 1;
+          const wl = w * lit;
+          const xs = dir > 0 ? xl : xl + w - wl;
+          ctx.globalCompositeOperation = 'lighter';
+          const blink = cur ? 0.65 + 0.35 * Math.sin(this.time * 6) : 1;
+          ctx.globalAlpha = fade * 0.55 * blink;
+          ctx.drawImage(glowSprite('255,190,80', 64), xs - 14, cy - 30, wl + 28, 60);
+          ctx.globalAlpha = fade * blink;
+          ctx.fillStyle = cur ? '#fff0c8' : '#ffc960';
+          ctx.fillRect(xs, cy - 4, wl, 8);
+        }
+      }
+      // a comet running into the ball every few seconds (every second in the last minute)
+      const period = rem < 60 ? 1 : 4;
+      const k = ((this.time % period) / period);
+      const cxp = X(x0 + (x1 - x0) * ease.inOut(k));
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = fade * 0.9 * Math.sin(k * Math.PI);
+      ctx.drawImage(glowSprite('255,240,200', 64), cxp - 28, cy - 28, 56, 56);
+    }
+    ctx.restore();
+    // time labels, both sides (under the rail for the bottom side)
+    const labels = [[0, '11:45'], [5, '11:50'], [10, '11:55'], [15, '12:00']];
+    bothSides(ctx, W, H, () => {
+      for (const dir of [1, -1]) {
+        for (const [j, txt] of labels) {
+          const x = dir > 0 ? x0 + j * segW : W - (x0 + j * segW);
+          const on = done >= j;
+          plainText(ctx, txt, x, cy + 36, 28, { color: on ? '#ffe2a0' : '#b9b4c8', alpha: on ? 0.95 : 0.6, weight: 800 });
+        }
+      }
+    });
+  }
+
+  // the last minute: the pole's collars rush past as the ball falls away from you
+  renderCollars(ctx) {
+    const { W, H } = this;
+    const cx = W / 2, cy = H / 2, R = this.ballR();
+    const u = clamp(1 - this.rem / 60, 0, 1);
+    const scroll = u * 5 + u * u * u * 14;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const N = 7;
+    for (let i = 0; i < N; i++) {
+      const d = ((i / N + scroll) % 1);
+      const rr = R * (1.1 + d * d * 5.5);
+      const a = Math.sin(d * Math.PI) * (0.25 + 0.5 * u);
+      ctx.globalAlpha = a;
+      ctx.strokeStyle = 'rgba(255,205,120,0.9)';
+      ctx.lineWidth = 3 + d * 10;
+      ctx.beginPath(); ctx.arc(cx, cy, rr, 0, TAU); ctx.stroke();
+      // lights on the collar
+      const n = 16;
+      for (let j = 0; j < n; j++) {
+        const aa = (j / n) * TAU + i * 0.4;
+        const s = 10 + d * 34;
+        ctx.drawImage(glowSprite('255,230,170', 32), cx + Math.cos(aa) * rr - s / 2, cy + Math.sin(aa) * rr - s / 2, s, s);
+      }
+    }
+    ctx.restore();
+  }
+
+  // MM:SS TO 2027 (bottom-left of each side) and the segment title (bottom-right)
+  renderCorners(ctx) {
+    const { W, H } = this;
+    const rem = this.rem;
+    let left = '', right = '';
+    if (rem > 0) {
+      const s = Math.ceil(rem);
+      left = `${this.year} IN ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      if (this.phase === 'montage' && this.seg) right = (this.seg.kind === 'notes' && this.seg.wishes) ? TITLES.wishes : TITLES[this.seg.kind];
+      else if (this.phase === 'goodbye') right = 'LAST MINUTES OF 2026';
+    } else {
+      left = `HAPPY ${this.year}!`;
+      right = 'TAP FOR FIREWORKS';
+    }
+    if (this.phase === 'final' && rem <= 10) return;
+    const segA = this.phase === 'montage' ? env(this.segT, 0, SEG, 1, 0.8) : 1;
+    bothSides(ctx, W, H, () => {
+      bigText(ctx, left, W / 2 - 600, H - 52, 40, { align: 'center', bed: false });
+      if (right) plainText(ctx, right, W / 2 + 600, H - 52, 30, { color: '#ffe7b8', alpha: 0.9 * segA, weight: 800 });
+    });
+  }
+
+  // ------------------------------------------------------------------ montage
+  renderMontage(ctx) {
+    const seg = this.seg;
+    if (!seg) return;
+    const t = this.segT;
+    if (seg.kind === 'photos') this.renderPhotoWall(ctx, seg, t);
+    else if (seg.kind === 'notes') this.renderNotes(ctx, seg, t);
+    else if (seg.kind === 'stats') this.renderStats(ctx, seg, t);
+    else if (seg.kind === 'invite') this.renderInvite(ctx, t, env(t, 0.3, SEG - 0.3, 1, 1));
+  }
+
+  renderPhotoWall(ctx, seg, t) {
+    const { W, H } = this;
+    const cx = W / 2, cy = H / 2;
+    for (const s of seg.slots) {
+      if (t < s.tIn) continue;
+      const kin = clamp((t - s.tIn) / 1.25, 0, 1), kout = clamp((t - s.tOut) / 0.9, 0, 1);
+      if (kout >= 1) continue;
+      const tx = SLOTS_X[s.i], ty = SLOT_Y + (s.i % 2 ? -14 : 10);
+      // fly out of the ball on an arc, rising toward you (bigger) mid-flight
+      const e = ease.out(kin);
+      const bulge = Math.sin(kin * Math.PI) * (tx < cx ? -1 : 1) * 140;
+      let x = cx + (tx - cx) * e + bulge * 0.4, y = cy + (ty - cy) * e - Math.sin(kin * Math.PI) * 90;
+      let sc = 0.25 + 0.75 * ease.back(kin) + Math.sin(kin * Math.PI) * 0.3;
+      let rot = s.tilt + (1 - e) * 2.4 * (s.i % 2 ? 1 : -1);
+      let a = clamp(kin * 3, 0, 1);
+      if (kout > 0) { // lift off and fade
+        sc *= 1 + kout * 0.4; a *= 1 - kout; y -= kout * 60; rot += kout * 0.4;
+      }
+      onSide(ctx, s.side, W, H, () => {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rot);
+        ctx.scale(sc * 0.95, sc * 0.95);
+        drawPolaroid(ctx, { name: s.item.name, img: s.item.img }, clamp((t - s.tIn) / 16, 0, 1), s.seed, a);
+        ctx.restore();
+      });
+    }
+  }
+
+  renderNotes(ctx, seg, t) {
+    const { W, H } = this;
+    const list = seg.list, n = list.length, per = 9;
+    for (const side of [0, 1]) {
+      for (let p = 0; p < 2; p++) {
+        const off = 0.6 + p * 4.5 + side * 2.2;
+        if (t < off) continue;
+        const j = Math.floor((t - off) / per);
+        const lt = (t - off) - j * per;
+        const end = Math.min(per - 0.3, SEG - 0.8 - (off + j * per));
+        if (end <= 1.2) continue;
+        const a = env(lt, 0, end, 1.0, 0.9);
+        if (a <= 0) continue;
+        const note = list[(j * 4 + side * 2 + p) % n];
+        const spr = noteCard(note);
+        const rise = (lt / per) * 40 + (1 - ease.out(lt / 1.0)) * 50;
+        const x = PANEL_X[p] + (p ? 10 : -10), y = SLOT_Y - 4 - rise + 20;
+        const sc = Math.min(1, 520 / spr.width * 1.12) * (0.92 + 0.08 * ease.back(lt / 1.0));
+        onSide(ctx, side, W, H, () => {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = a * 0.35 * (0.8 + 0.2 * Math.sin(this.time * 3 + p));
+          ctx.drawImage(glowSprite('255,160,60', 64), x - spr.width * sc * 0.7, y - spr.height * sc * 0.75, spr.width * sc * 1.4, spr.height * sc * 1.5);
+          ctx.globalCompositeOperation = 'source-over';
+          drawSprite(ctx, spr, x, y, sc, a);
+          ctx.restore();
+        });
+      }
+    }
+  }
+
+  renderStats(ctx, seg, t) {
+    const { W, H } = this;
+    const cards = seg.cards, per = 8;
+    if (!cards.length) return;
+    bothSides(ctx, W, H, () => {
+      for (let p = 0; p < 2; p++) {
+        const off = 0.5 + p * 0.6;
+        if (t < off) continue;
+        const j = Math.floor((t - off) / per), lt = (t - off) - j * per;
+        const end = Math.min(per - 0.2, SEG - 0.6 - (off + j * per));
+        const a = env(lt, 0, end, 0.6, 0.6);
+        if (a <= 0) continue;
+        const card = cards[(j * 2 + p) % cards.length];
+        const x = PANEL_X[p], y = SLOT_Y - 30;
+        const pop = 0.85 + 0.15 * ease.back(lt / 0.6);
+        if (card.n !== undefined) {
+          const k = ease.out(lt / 2.2);
+          const v = card.n * k;
+          const txt = card.fmt ? card.fmt(v) : Math.round(v).toLocaleString();
+          bigText(ctx, txt, x, y, 128 * pop, { alpha: a });
+        } else if (card.text) {
+          let px = 84;
+          ctx.font = `900 ${px}px ${FONT}`;
+          while (ctx.measureText(card.text).width > 560 && px > 40) { px -= 4; ctx.font = `900 ${px}px ${FONT}`; }
+          bigText(ctx, card.text, x, y, px * pop, { alpha: a, top: '#ffffff', bottom: '#ffd27a' });
+        } else if (card.quote) {
+          const spr = noteCard({ id: 'hl' + card.quote, text: card.quote, name: 'tonight' });
+          drawSprite(ctx, spr, x, y + 20, Math.min(1, 560 / spr.width), a);
+          continue;
+        }
+        plainText(ctx, card.label, x, y + 98, 34, { color: '#ffe7b8', alpha: a, weight: 800 });
+      }
+    });
+  }
+
+  renderInvite(ctx, t, a) {
+    const { W, H } = this;
+    const qr = this.qr();
+    const card = qrCard(qr, 'SCAN ME');
+    const lines = ['SEND A PHOTO', 'OR A NOTE', 'IT’LL BE IN THE', 'MIDNIGHT SHOW'];
+    bothSides(ctx, W, H, () => {
+      if (qr) {
+        ctx.save();
+        ctx.translate(PANEL_X[0], SLOT_Y - 20);
+        ctx.rotate(-0.05 + 0.02 * Math.sin(this.time));
+        const sc = 0.82 * (0.9 + 0.1 * ease.back(t / 1));
+        ctx.globalAlpha = a * 0.6;
+        ctx.drawImage(glowSprite('255,200,120', 64), -card.width * sc, -card.height * sc, card.width * sc * 2, card.height * sc * 2);
+        drawSprite(ctx, card, 0, 0, sc, a);
+        ctx.restore();
+      }
+      lines.forEach((l, i) => {
+        const k = clamp((t - 0.6 - i * 0.25) / 0.6, 0, 1);
+        if (i < 2) bigText(ctx, l, PANEL_X[1], SLOT_Y - 110 + i * 70, 60, { alpha: a * k, bed: i === 0 });
+        else plainText(ctx, l, PANEL_X[1], SLOT_Y + 40 + (i - 2) * 44, 36, { color: '#ffe7b8', alpha: a * k });
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------ goodbye 2026 (23:58 - 23:59)
+  renderGoodbye(ctx) {
+    const { W, H } = this;
+    const t = 120 - this.rem;   // 0 .. 60
+    const old = String(this.year - 1);
+    const a = env(t, 0, 60, 1.2, 1.5);
+    const bye = glowText('GOODBYE', 92, { top: '#ffffff', bottom: '#ffd890', glow: 'rgba(255,200,120,0.6)' });
+    const yr = glowText(old, 150);
+    const say = SAYINGS[Math.floor(t / 7) % SAYINGS.length];
+    const sk = ((t % 7) / 7);
+    bothSides(ctx, W, H, () => {
+      // letters of the year drop in one by one
+      const cx = W / 2 + 230, y = SLOT_Y + 10;
+      drawSprite(ctx, bye, W / 2 - 250, y, 0.9 + 0.1 * ease.back(t / 1.2), a);
+      const digits = old.split('');
+      ctx.font = `900 150px ${FONT}`;
+      const adv = ctx.measureText('0').width * 1.0;
+      digits.forEach((d, i) => {
+        const k = clamp((t - 0.4 - i * 0.25) / 0.7, 0, 1);
+        const spr = glowText(d, 150);
+        const glint = 0.5 + 0.5 * Math.sin(this.time * 2 + i);
+        drawSprite(ctx, spr, cx + (i - 1.5) * adv, y - (1 - ease.out(k)) * 120, 1.4 - 0.4 * ease.back(k), a * k * (0.85 + 0.15 * glint));
+      });
+      void yr;
+      plainText(ctx, say, PANEL_X[0] - 60, SLOT_Y - 150, 34, { color: '#ffe7b8', alpha: a * env(sk, 0, 1, 0.15, 0.15) * 0.95 });
+      plainText(ctx, say, PANEL_X[1] + 60, SLOT_Y - 150, 34, { color: '#ffe7b8', alpha: a * env(sk, 0, 1, 0.15, 0.15) * 0.95 });
+    });
+  }
+
+  // ------------------------------------------------------------------ the last minute
+  renderFinal(ctx) {
+    const { W, H } = this;
+    const rem = Math.max(0, this.rem), sec = Math.ceil(rem);
+    const k = clamp(sec - rem, 0, 1);   // 0 → 1 through this second
+    if (sec > 10) {
+      const num = glowText(String(sec), 190, { weight: 800 });
+      const lab1 = glowText('SECONDS', 46, { top: '#ffffff', bottom: '#ffe2a8', glow: 'rgba(255,200,120,0.6)' });
+      const lab2 = glowText(`TO ${this.year}`, 46, { top: '#ffffff', bottom: '#ffe2a8', glow: 'rgba(255,200,120,0.6)' });
+      const s = k < 0.1 ? 1.12 - k * 1.2 : 1;
+      bothSides(ctx, W, H, () => {
+        drawSprite(ctx, num, W / 2, SLOT_Y + 30, s);
+        drawSprite(ctx, lab1, W / 2 - 330, SLOT_Y + 30, 1, 0.9);
+        drawSprite(ctx, lab2, W / 2 + 330, SLOT_Y + 30, 1, 0.9);
+      });
+    } else {
+      const num = glowText(String(sec), 310, { glow: 'rgba(255,190,80,0.9)', weight: 800 });
+      const s = k < 0.12 ? 1.35 - (k / 0.12) * 0.35 : 1 - (k - 0.12) * 0.1;
+      const a = k > 0.86 ? (1 - k) / 0.14 : 1;
+      const shout = glowText(`${sec}!`, 72, { top: '#ffffff', bottom: '#ffd0d8', glow: 'rgba(255,120,160,0.8)' });
+      const shake = (1 - k) * 5 * (11 - sec) / 10;
+      bothSides(ctx, W, H, () => {
+        drawSprite(ctx, num, W / 2 + rand(-shake, shake), SLOT_Y + 24, s, a);
+        drawSprite(ctx, shout, PANEL_X[0] - 40, SLOT_Y - 40, 1 + (1 - k) * 0.35, 0.55 + 0.45 * (1 - k));
+        drawSprite(ctx, shout, PANEL_X[1] + 40, SLOT_Y - 40, 1 + (1 - k) * 0.35, 0.55 + 0.45 * (1 - k));
+      });
+    }
+  }
+
+  // ------------------------------------------------------------------ midnight + celebration
+  renderMosaic(ctx) {
+    const m = this.mid, { W, H } = this;
+    if (!m.tiles.length) return;
+    const t = m.t;
+    if (m.mosaic) { ctx.globalAlpha = 0.24; ctx.drawImage(m.mosaic, 0, 0); ctx.globalAlpha = 1; return; }
+    let all = true;
+    const draw = (g, tile, k, base = 1) => {
+      const img = tile.item.img;
+      if (!img) { all = false; return; }
+      g.save();
+      g.translate(tile.x, tile.y);
+      if (tile.side) g.rotate(Math.PI);
+      const sc = 1 + (1 - ease.out(k)) * 0.6;   // rains down onto the table (from big to its size)
+      g.scale(sc, sc);
+      g.globalAlpha = k * base;
+      drawKenBurns(g, img, -tile.w / 2, -tile.h / 2, tile.w, tile.h, 0.3, tile.seed);
+      g.restore();
+    };
+    ctx.save();
+    for (const tile of m.tiles) {
+      const k = clamp((t - tile.delay) / 0.7, 0, 1);
+      if (k < 1) all = false;
+      if (k <= 0) continue;
+      ctx.globalAlpha = 1;
+      draw(ctx, tile, k, 0.24);
+    }
+    ctx.restore();
+    if (all) {
+      // bake it: one drawImage per frame from now on
+      const c = canvas(W, H), g = c.getContext('2d');
+      for (const tile of m.tiles) draw(g, tile, 1);
+      m.mosaic = c;
+      if (typeof createImageBitmap === 'function') createImageBitmap(c).then((b) => { if (this.mid === m) m.mosaic = b; }).catch(() => {});
+    }
+  }
+
+  renderCelebrate(ctx) {
+    const { W, H } = this, m = this.mid;
+    if (!m) return;
+    const t = m.t;
+    const cx = W / 2, cy = H / 2;
+    // the ball "hits bottom": shockwave rings for the first second
+    if (t < 1.4) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 3; i++) {
+        const k = clamp((t - i * 0.15) / 1.2, 0, 1);
+        if (k <= 0 || k >= 1) continue;
+        ctx.globalAlpha = (1 - k) * 0.8;
+        ctx.strokeStyle = '#fff3d6';
+        ctx.lineWidth = 30 * (1 - k);
+        ctx.beginPath(); ctx.arc(cx, cy, 120 + ease.out(k) * 900, 0, TAU); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // photos burst out of the ball
+    for (const b of m.burst) {
+      const k = clamp((t - b.delay) / 1.8, 0, 1);
+      if (k <= 0 || k >= 1) continue;
+      const e = ease.out(k);
+      const x = cx + Math.cos(b.a) * b.d * e, y = cy + Math.sin(b.a) * b.d * e * 0.7;
+      const sc = 0.3 + 1.1 * Math.sin(k * Math.PI * 0.8);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(b.side ? Math.PI + b.spin * (1 - e) : b.spin * (1 - e));
+      ctx.scale(sc * 0.8, sc * 0.8);
+      drawPolaroid(ctx, { name: b.item.name, img: b.item.img }, k, 1, 1 - Math.pow(k, 4));
+      ctx.restore();
+    }
+    // lanterns
+    for (const l of m.lanterns) {
+      const k = l.t / l.life;
+      const a = Math.min(clamp(l.t / 1.2, 0, 1), clamp((l.life - l.t) / 2, 0, 1));
+      const sc = l.s0 * (0.6 + k * 0.9);   // rising toward you
+      const sway = Math.sin(l.t * 1.3 + l.ph) * 0.08;
+      onSide(ctx, l.side, W, H, () => {
+        ctx.save();
+        ctx.translate(l.x, l.y);
+        ctx.rotate(sway);
+        if (l.note) {
+          const spr = noteCard(l.note);
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = a * 0.4;
+          ctx.drawImage(glowSprite('255,150,50', 64), -spr.width * sc * 0.75, -spr.height * sc * 0.8, spr.width * sc * 1.5, spr.height * sc * 1.6);
+          ctx.globalCompositeOperation = 'source-over';
+          drawSprite(ctx, spr, 0, 0, sc, a * 0.92);
+        } else {
+          const s = 120 * sc * (0.95 + 0.05 * Math.sin(this.time * 9 + l.ph));
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = a;
+          ctx.drawImage(lanternSprite(), -s / 2, -s / 2, s, s);
+        }
+        ctx.restore();
+      });
+    }
+    // giant type
+    const kY = clamp((t - 0.35) / 0.6, 0, 1), kH = clamp((t - 0.15) / 0.6, 0, 1);
+    const pop = (k) => (k < 1 ? 0.4 + 0.75 * Math.sin(k * Math.PI * 0.62) / Math.sin(Math.PI * 0.62) - 0.15 * k : 1 + 0.025 * Math.sin(t * 3));
+    const year = glowText(String(this.year), 176);
+    const happy = glowText('HAPPY NEW YEAR', 84, { top: '#ffffff', bottom: '#ffd27a' });
+    // carousel on the right panel: alternate a photo and a note every 7 s
+    const photos = this.photos, notes = m.notes;
+    const items = [];
+    if (photos.length) items.push('p');
+    if (notes.length) items.push('n');
+    const slotK = Math.floor((t - 6) / 7), lt = (t - 6) - slotK * 7;
+    bothSides(ctx, W, H, () => {
+      ctx.globalAlpha = 0.5 * kH;
+      ctx.drawImage(glowSprite('0,0,8', 64), W / 2 - 520, SLOT_Y - 40, 1040, 200);
+      ctx.globalAlpha = 1;
+      drawSprite(ctx, year, PANEL_X[0] - 70, SLOT_Y - 50, pop(kY), kY);
+      drawSprite(ctx, happy, W / 2 + 60, SLOT_Y + 82, pop(kH), kH);
+    });
+    if (t > 6 && items.length) {
+      const kind = items[slotK % items.length];
+      const a = env(lt, 0, 7, 0.8, 0.8);
+      for (const side of [0, 1]) {
+        onSide(ctx, side, W, H, () => {
+          ctx.save();
+          ctx.translate(PANEL_X[1] + 80, SLOT_Y - 70);
+          ctx.rotate(0.06 * Math.sin(this.time * 0.7 + side));
+          const sc = 0.78 * (0.85 + 0.15 * ease.back(lt / 0.8));
+          if (kind === 'p') {
+            const p = photos[(slotK * 2 + side) % photos.length];
+            this.img(p);
+            ctx.scale(sc, sc);
+            drawPolaroid(ctx, { name: p.name, img: p.img }, lt / 7, slotK + side, a);
+          } else {
+            const spr = noteCard(notes[(slotK * 2 + side) % notes.length]);
+            drawSprite(ctx, spr, 0, 0, Math.min(0.8, 440 / spr.width), a);
+          }
+          ctx.restore();
+        });
+      }
+    }
+  }
+}
+
+// exported for tests / the lead's tooling
+export { PW, PH };

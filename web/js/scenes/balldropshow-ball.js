@@ -45,8 +45,8 @@ vec3 env(vec3 r){
   float a = atan(r.y, r.x);
   float hor = exp(-r.z * r.z * 9.0);
   float lights = pow(0.5 + 0.5 * sin(a * 23.0 + 1.3) * sin(a * 37.0 + uT * 0.3), 5.0);
-  vec3 crowd = vec3(1.0, 0.66, 0.28) * (0.35 + 1.4 * lights) + vec3(0.25, 0.45, 1.0) * 0.5 * pow(0.5 + 0.5 * sin(a * 7.0 - uT * 0.2), 8.0);
-  vec3 sky = mix(vec3(0.03, 0.05, 0.14), vec3(0.10, 0.14, 0.32), r.z);
+  vec3 crowd = vec3(1.0, 0.62, 0.24) * (0.12 + 1.3 * lights) + vec3(0.25, 0.45, 1.0) * 0.45 * pow(0.5 + 0.5 * sin(a * 7.0 - uT * 0.2), 10.0);
+  vec3 sky = mix(vec3(0.02, 0.03, 0.09), vec3(0.06, 0.08, 0.2), r.z);
   return sky + crowd * hor;
 }
 void main(){
@@ -60,19 +60,19 @@ void main(){
   // random facet sparkles
   float tw = step(0.985, h1(vRnd * 91.7 + floor(uT * 7.0 + vRnd * 13.0))) * (0.6 + 0.4 * sin(uT * 30.0));
   // LED programs
-  float twk = 0.25 + 0.75 * pow(0.5 + 0.5 * sin(uT * (1.4 + vRnd * 2.6) + vRnd * 60.0), 6.0);
-  vec3 gold = mix(vec3(1.0, 0.70, 0.30), vec3(1.0, 0.92, 0.75), h1(vRnd * 7.3)) * twk;
+  float twk = 0.10 + 0.9 * pow(0.5 + 0.5 * sin(uT * (1.4 + vRnd * 2.6) + vRnd * 60.0), 10.0);
+  vec3 gold = mix(vec3(1.0, 0.58, 0.16), vec3(1.0, 0.86, 0.55), h1(vRnd * 7.3)) * (twk * 1.5 + 0.18);
   vec3 rain = hue(fract(atan(N.y, N.x) / 6.2832 + uT * 0.12 + N.z * 0.25)) * (0.55 + 0.45 * twk);
   float rw = pow(0.5 + 0.5 * sin(length(N.xy) * 11.0 - uT * 4.5), 3.0);
-  vec3 rip = mix(vec3(0.25, 0.45, 1.0), vec3(1.0, 0.45, 0.7), 0.5 + 0.5 * sin(uT * 0.7 + length(N.xy) * 4.0)) * (0.15 + rw);
+  vec3 rip = mix(vec3(0.25, 0.45, 1.0), vec3(1.0, 0.45, 0.7), 0.5 + 0.5 * sin(uT * 0.7 + length(N.xy) * 4.0)) * (0.04 + 0.9 * rw);
   float txt = texture2D(uTex, N.xy * 0.5 + 0.5).a;
   vec3 led = gold * uGold + rain * uRainbow + rip * uRipple;
   led *= 1.0 - uText * 0.8;
   led += vec3(1.0, 0.86, 0.55) * txt * uText * 1.9;
   led += vec3(1.0, 0.95, 0.9) * uStrobe * (0.5 + 0.5 * h1(vRnd * 3.1));
   // the crystal: dark glass + reflection + light from inside + dispersion
-  vec3 disp = hue(fract(vRnd * 3.0 + R.x * 0.6 + R.y * 0.4)) * 0.10;
-  vec3 col = vec3(0.025, 0.03, 0.06) + refl * fres * 0.9 + led * (0.95 - fres * 0.45) * uBright + disp;
+  vec3 disp = hue(fract(vRnd * 3.0 + R.x * 0.6 + R.y * 0.4)) * 0.045 * (0.3 + fres);
+  vec3 col = vec3(0.015, 0.018, 0.04) + refl * fres * 0.8 + led * (0.85 - fres * 0.45) * uBright + disp;
   col += vec3(1.0, 0.95, 0.85) * (g + tw * 1.6);
   // bevel lines between facets, with a thin bright inner edge
   float e = min(min(vBary.x, vBary.y), vBary.z);
@@ -154,16 +154,49 @@ function textCanvas(year) {
   return c;
 }
 
+// a 4-point star flare (cached)
+let starSpr = null;
+function starSprite() {
+  if (starSpr) return starSpr;
+  const s = 128, c = canvas(s, s), g = c.getContext('2d');
+  const h = s / 2;
+  const glow = g.createRadialGradient(h, h, 0, h, h, h * 0.45);
+  glow.addColorStop(0, 'rgba(255,255,255,1)');
+  glow.addColorStop(0.2, 'rgba(255,240,210,0.6)');
+  glow.addColorStop(1, 'rgba(255,220,170,0)');
+  g.fillStyle = glow;
+  g.fillRect(0, 0, s, s);
+  for (const [w, len, a] of [[3, h, 0.95], [7, h * 0.55, 0.35]]) {
+    for (const rot of [0, Math.PI / 2]) {
+      g.save();
+      g.translate(h, h);
+      g.rotate(rot);
+      const lg = g.createLinearGradient(-len, 0, len, 0);
+      lg.addColorStop(0, 'rgba(255,240,210,0)');
+      lg.addColorStop(0.5, `rgba(255,255,255,${a})`);
+      lg.addColorStop(1, 'rgba(255,240,210,0)');
+      g.fillStyle = lg;
+      g.fillRect(-len, -w / 2, len * 2, w);
+      g.restore();
+    }
+  }
+  starSpr = c;
+  return c;
+}
+const hash = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+
 export class CrystalBall {
-  constructor(size = 560) {
+  constructor(size = 560, level = 4) {
     this.size = size;
     this.t = 0;
     this.spin = 0;
     this.p = { gold: 1, rainbow: 0, ripple: 0, text: 0, strobe: 0, bright: 1 };
     this.cv = canvas(size, size);
-    this.bloom = canvas(48, 48);
+    this.bloom = canvas(128, 128);
     this.bctx = this.bloom.getContext('2d');
+    this.blurOK = 'filter' in this.bctx;
     this.year = nextYear();
+    this.level = level;
     this.gl = null;
     try { this.initGL(); } catch (e) { this.gl = null; }
     if (!this.gl) this.fallback = sphereSprite('40,44,70', 256, { spec: 0.6, rim: 0.5 });
@@ -187,7 +220,7 @@ export class CrystalBall {
     gl.linkProgram(pr);
     if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
     gl.useProgram(pr);
-    const geo = icosphere(3);
+    const geo = icosphere(this.level);
     this.count = geo.count;
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -274,15 +307,27 @@ export class CrystalBall {
       if (glow > 0) {
         // bloom: tiny copy, blown up additively
         const b = this.bctx;
-        b.clearRect(0, 0, 48, 48);
-        b.drawImage(this.cv, 0, 0, 48, 48);
+        b.clearRect(0, 0, 128, 128);
+        if (this.blurOK) b.filter = 'blur(7px)';
+        b.drawImage(this.cv, 20, 20, 88, 88);
+        if (this.blurOK) b.filter = 'none';
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = alpha * 0.55 * glow;
-        const bs = s * 1.45;
+        ctx.globalAlpha = alpha * Math.min(0.9, 0.5 * glow);
+        const bs = s * (128 / 88) * 1.12;
         ctx.drawImage(this.bloom, x - bs / 2, y - bs / 2, bs, bs);
       }
     } else {
       this.draw2D(ctx, x, y, r, alpha);
+    }
+    // star flares glinting off random facets
+    ctx.globalCompositeOperation = 'lighter';
+    const star = starSprite(), n = 7, t = this.t * (1.1 + this.p.strobe);
+    for (let i = 0; i < n; i++) {
+      const ph = t + i / n, k = ph % 1, id = Math.floor(ph) * 31 + i * 17;
+      const a = hash(id) * TAU, d = Math.sqrt(hash(id + 1)) * r * 0.86;
+      const sz = r * (0.35 + 0.5 * hash(id + 2)) * Math.sin(k * Math.PI);
+      ctx.globalAlpha = alpha * Math.sin(k * Math.PI) * 0.9;
+      ctx.drawImage(star, x + Math.cos(a) * d - sz / 2, y + Math.sin(a) * d - sz / 2, sz, sz);
     }
     ctx.restore();
   }
@@ -290,6 +335,7 @@ export class CrystalBall {
   // fallback: a lit dark sphere with twinkling gold facets
   draw2D(ctx, x, y, r, alpha) {
     const t = this.t, p = this.p;
+    if (!this.fallback) this.fallback = sphereSprite('40,44,70', 256, { spec: 0.6, rim: 0.5 });
     ctx.drawImage(this.fallback, x - r, y - r, r * 2, r * 2);
     ctx.globalCompositeOperation = 'lighter';
     const n = 70;
