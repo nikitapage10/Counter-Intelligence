@@ -24,10 +24,21 @@
 // (lowup and flyover need the 3D city; without it the classic four cycle.)
 // The camera also creeps closer over the 15 minutes (the ball grows and glitters more), and a ring of
 // 15 minute-lights on the plaza (11:45 ... 12:00) fills in as the minutes pass.
-// The last minute is ONE calm shot ('descent'): a still, tilted view with the pole lying along the
-//   table, the whole pole from the crown to the plaza in frame, and the ball sliding all the way down
-//   it (about 70 % of the table length) over the 60 s; lights sweep slower, the crowd waves, then
-//   everyone's hands go up for the last ten seconds.
+// The last minute builds toward midnight, always with the ball and its pole in view (the pole lies
+//   along the table; the stretch the ball has already come down glows, with a mark every 2 units):
+//   60-40 s  'descent': the calm overview, the whole pole in frame, the ball crossing the table,
+//            a slow drift round
+//   40-20 s  long blended moves every ~6.5 s: 'track' (low side view travelling down with the ball,
+//            city and searchlights behind), 'crane' (over the crowd), back to the overview
+//   20-10 s  shorter moves (~3.3 s) pushing closer; the moving heads and searchlights swing round
+//            onto the ball; the crowd's hands rise
+//   10-3 s   a clearly different angle on every countdown second, cut on the number: low
+//            side view (pole diagonal, city behind), up from the crowd against the sky with shells
+//            bursting, a three-quarter view, over the crowd's raised hands, steep look-down, the
+//            other side, a tight sweep; a punch-in + light flash on every tick. The big number moves
+//            off to one end so it never sits on the ball
+//   3-0 s    'chase': one continuous push-in following the ball to the bottom, turning to meet the
+//            landing close-up exactly at midnight
 //   0:00 the ball lands: impact flash, a shockwave across the plaza, the ball bursts into gold sparks
 //   that fly out past you, "2027" + HAPPY NEW YEAR, confetti cannons, photo mosaic, notes as
 //   lanterns; the ball re-forms with 2027 on its facets. With the 3D city the camera then cranes
@@ -76,7 +87,18 @@ const CYCLE = ['plunge', 'orbit', 'lowup', 'tunnel', 'flyover', 'city'];
 // the last minute, by song time (s = 900 - seconds to midnight)
 // one calm shot: a tilted view along the table with the whole pole in frame, so the ball is seen
 // sliding all the way down (cuts and orbits here felt too busy)
-const FINAL = [[840, 'descent']];
+// [song time, shot, blend-in seconds]. It builds toward midnight: one calm overview, then slow
+// blended moves (~6.5 s) between angles that all keep the ball and its pole in view, then shorter
+// ones (~3.3 s) pushing closer, then a new angle on every countdown second (cut with the number),
+// and a continuous push-in following the ball to the bottom that hands over to the landing close-up.
+const FINAL = [
+  [840, 'descent', 5],
+  [860, 'track', 3], [866.5, 'crane', 3], [873, 'descent', 3],
+  [880, 'track', 1.6], [883.3, 'crane', 1.6], [886.6, 'orbitC', 1.6],
+  [890, 'sideL', 0], [891, 'lowupC', 0], [892, 'threeQ', 0], [893, 'hands', 0],
+  [894, 'overD', 0], [895, 'sideR', 0], [896, 'orbitC', 0],
+  [897, 'chase', 0.6],
+];
 const TITLES = { photos: 'TONIGHT AT THE ISLAND', notes: 'NOTES FROM THE PARTY', stats: 'THE NIGHT IN NUMBERS', invite: 'BE IN THE SHOW', wishes: 'WISHES FOR 2027' };
 const SKY = 'bg-balldropsky.jpg';
 const PLAZA = { image: 'bg-balldropshow.jpg', fx: 'still', dim: 0.78, snow: 0.04, veil: 0.12, atmos: [0.02, 0.02, 0.06], vignette: 0.55, glow: [1.2, 0.95, 0.7] };
@@ -315,8 +337,8 @@ export default class BallDropShowScene {
       let i = 0;
       while (i + 1 < FINAL.length && FINAL[i + 1][0] <= s) i++;
       const t0 = FINAL[i][0], name = FINAL[i][1];
-      const prev = i ? { name: FINAL[i - 1][1], k: 0, t0: FINAL[i - 1][0] } : this.shotAt(839.9);
-      return { name, k: 26 + i, t0, dur: (FINAL[i + 1] ? FINAL[i + 1][0] : 900) - t0, blend: i === 0 ? 5 : 1.2, prev };
+      const prev = i ? { name: FINAL[i - 1][1], k: 26 + i - 1, t0: FINAL[i - 1][0] } : this.shotAt(839.9);
+      return { name, k: 26 + i, t0, dur: (FINAL[i + 1] ? FINAL[i + 1][0] : 900) - t0, blend: FINAL[i][2], prev };
     }
     const k = Math.floor((s - 8) / PHRASE), t0 = 8 + k * PHRASE;
     // the low / crowd shots need the 3D city; without it they fall back to the classic four
@@ -333,6 +355,7 @@ export default class BallDropShowScene {
     const P = { tx: 0, ty: 0, tz: zb, dist: 10, el: Math.PI / 2, az: azB, roll: 0, fov: FOV, city: 0 };
     const fm = this.montageFrac(s);
     const sec = Math.ceil(900 - s), push = s >= 840 && s < 900 ? Math.exp(-(sec - (900 - s)) * 6) : 0;
+    const azF = -Math.PI / 2 + 0.035 * 840 + 0.02 * (s - 840);   // the final minute's slow reference turn
     switch (name) {
       case 'plunge':
         P.dist = distForFrac(fm * (0.93 + 0.07 * smooth(0, 1, lt / PHRASE)), FOV);
@@ -358,15 +381,15 @@ export default class BallDropShowScene {
         P.city = 1;
         break;
       case 'descent': {
-        // look at a fixed point mid-pole so the whole pole (crown to plaza) stays in frame; the pole
-        // lies along the table's length (roll a quarter turn) so both long sides see the ball travel
-        // right across the table; a slow, steady drift and a gentle push-in toward midnight
-        const u = clamp(lt / 60, 0, 1);
+        // the overview: look at a point mid-pole so the whole pole (crown to plaza) stays in frame;
+        // the pole lies along the table's length (roll a quarter turn) so both long sides see the
+        // ball travel right across the table; a slow drift round and a gentle push-in
+        const u = clamp((s - 840) / 60, 0, 1);
         P.tz = DESC.tz - 0.6 * u;
-        P.el = DESC.el + 0.05 * u;
-        P.az = -Math.PI / 2 + 0.035 * 840 + 0.03 * lt;
+        P.el = DESC.el + 0.05 * u + 0.04 * Math.sin((s - 840) * 0.12);
+        P.az = -Math.PI / 2 + 0.035 * 840 + 0.045 * (s - 840);
         P.roll = Math.PI / 2;
-        P.dist = DESC.dist - 0.3 * Math.pow(u, 1.3) - 0.2 * push;
+        P.dist = DESC.dist - 0.6 * Math.pow(u, 1.3) - 0.2 * push;
         break;
       }
       case 'lowup': {
@@ -396,37 +419,100 @@ export default class BallDropShowScene {
         const m = s - 905;
         P.tz = 1.2;
         P.el = 0.72 + 0.05 * Math.sin(m * 0.05);
-        P.dist = 11 + 0.6 * Math.sin(m * 0.031);
-        P.fov = 0.95;
+        P.dist = 12.5 + 0.6 * Math.sin(m * 0.031);
+        P.fov = 0.8;     // a touch longer lens, the camera no closer to the crowd
         P.az = -Math.PI / 2 + 0.035 * 900 + 0.25 + 0.025 * m;
         P.roll = Math.PI / 2;
         break;
       }
-      case 'dive': {
-        const u = clamp(lt / 14, 0, 1);
-        P.dist = distForFrac((0.4 + 0.22 * Math.pow(u, 1.5)) * (1 + 0.05 * push), FOV);
-        P.az = azB + 0.12 * lt;
+      // ---- the final minute's build-up (all keep the ball centred, the pole along the table) ----
+      // c: how far into the build (0 at 40 s to go, 1 at 3 s): the camera creeps closer
+      case 'track': {
+        // a low side view travelling down with the ball, the city and searchlights behind
+        const c = smooth(860, 897, s), dist = 12.5 - 5 * c;
+        P.dist = dist;
+        P.el = Math.max(0.06 + 0.04 * Math.sin(lt * 0.5), Math.asin(clamp((6 - zb) / dist, -0.9, 0.9)));
+        P.az = azF + 0.9 + 0.05 * lt;
+        P.roll = Math.PI / 2 - 0.25;
+        P.fov = 0.9;
         break;
       }
-      case 'orbitF':
-        P.az = azB + 0.5 * lt;
-        P.el = 0.72;
-        P.dist = 5.4 - 0.6 * lt / 13;
-        P.roll = Math.PI * smooth(0.4, 0.6, lt / 13);
+      case 'crane': {
+        // high over the crowd looking down across them at the ball on its pole
+        const c = smooth(860, 897, s);
+        P.el = 0.78 - 0.06 * Math.sin(lt * 0.3);
+        P.dist = 14 - 6 * c - 0.15 * lt;
+        P.az = azF - 0.8 - 0.06 * lt;
+        P.roll = Math.PI / 2 + 0.25;
         break;
-      case 'orbitL':
-        P.az = azB - 0.55 * lt;
-        P.el = 0.5 + 0.3 * clamp(lt / 12, 0, 1);
-        P.dist = 4.8 - 0.8 * lt / 12;
-        P.roll = Math.PI - Math.PI * smooth(0.4, 0.6, lt / 12);
+      }
+      case 'orbitC': {
+        // close, circling the ball (in the last seconds a tighter, faster sweep)
+        const c = smooth(880, 897, s), last = s >= 896 ? 1 : 0;
+        P.el = 0.38 - 0.12 * last;
+        P.dist = 9 - 2.5 * c - 0.8 * last;
+        P.az = azF + 2.2 + (0.28 + 0.5 * last) * lt + 1.2 * last;
+        P.roll = Math.PI / 2 - 0.15 - 0.3 * last;
         break;
-      case 'hero': {
-        const u = clamp(lt / 10, 0, 1);
-        P.dist = distForFrac((0.45 + 0.55 * Math.pow(u, 1.5)) * (1 + 0.07 * push), FOV);
-        P.az = azB + 0.05 * lt;
-        const sh = 0.05 * push * (0.5 + u);
-        P.tx = (hash(sec * 3.1) - 0.5) * sh;
-        P.ty = (hash(sec * 7.7) - 0.5) * sh;
+      }
+      // ---- the last 10 s: a clearly different angle on every countdown second; each keeps the ball
+      // big and centred and tilts the pole a different way (it still runs along the table, not across)
+      case 'sideL': case 'sideR': {
+        // low, from the side, just above the ball: the pole runs diagonally, the city and the
+        // searchlights behind
+        const R = name === 'sideR' ? 1 : -1;
+        P.dist = 7 - 0.6 * R;
+        P.el = 0.07 + 0.05 * (R + 1) + 0.03 * lt;
+        P.az = azF + (R > 0 ? -2.6 : 0.9) + 0.12 * R * lt;
+        P.roll = R > 0 ? -Math.PI / 2 + 0.5 : Math.PI / 2 - 0.55;
+        P.fov = 0.9;
+        break;
+      }
+      case 'lowupC': {
+        // from down among the crowd looking up at the ball against the sky (shells burst behind it)
+        const dist = 6.8;
+        P.dist = dist;
+        P.el = Math.max(-0.6, Math.asin(clamp((1.5 - zb) / dist, -0.9, 0.9)));
+        P.az = azF - 2.0 - 0.15 * lt;
+        P.roll = Math.PI / 2 + 0.45;
+        P.fov = 1.0;
+        break;
+      }
+      case 'threeQ': {
+        // a three-quarter view from above one side, the plaza and the crowd round the base of the pole
+        P.el = 0.62;
+        P.dist = 6.6;
+        P.az = azF + 2.6 + 0.3 * lt;
+        P.roll = -Math.PI / 2 + 0.15;
+        break;
+      }
+      case 'hands': {
+        // over the heads at the edge of the crowd, their raised hands in the foreground
+        const dist = 8.6;
+        P.dist = dist;
+        P.el = Math.asin(clamp((1.7 - zb) / dist, -0.9, 0.9));
+        P.az = azF - 0.6 + 0.1 * lt;
+        P.roll = -Math.PI / 2 - 0.4;
+        P.fov = 0.98;
+        break;
+      }
+      case 'overD': {
+        // high and steep, looking down past the ball onto the packed plaza
+        P.el = 1.08;
+        P.dist = 7.2;
+        P.az = azF + 0.3 + 0.25 * lt;
+        P.roll = Math.PI / 2 + 0.65;
+        break;
+      }
+      case 'chase': {
+        // the last 3 s: one continuous push-in, rising to look straight down and turning to meet
+        // the landing close-up exactly at midnight
+        const u = clamp(lt / 3, 0, 1), e = ease.inOut(u);
+        const landAz = -Math.PI / 2 + 0.035 * 900;
+        P.el = 0.45 + (Math.PI / 2 - 0.45) * e;
+        P.dist = distForFrac(0.45 + 0.55 * Math.pow(u, 1.6), FOV);
+        P.az = lerpA(azF + 1.4, landAz, e);
+        P.roll = (Math.PI / 2) * (1 - e);
         break;
       }
       case 'land': {
@@ -437,6 +523,17 @@ export default class BallDropShowScene {
         break;
       }
       default: break;
+    }
+    // the last 20 s: a small punch-in on every countdown tick (harder in the last 10) and a slight
+    // breath with the room's beat; a touch of shake on the last ticks
+    if (s >= 880 && s < 900 && name !== 'descent') {
+      const hard = smooth(888, 891, s);
+      P.dist *= 1 - (0.03 + 0.05 * hard) * push - 0.015 * this.beat;
+      if (hard > 0 && name !== 'chase') {
+        const sh = 0.04 * push * hard;
+        P.tx += (hash(sec * 3.1) - 0.5) * sh;
+        P.ty += (hash(sec * 7.7) - 0.5) * sh;
+      }
     }
     return P;
   }
@@ -570,7 +667,9 @@ export default class BallDropShowScene {
     w.beat = beat;
     w.level = level;
     w.ballZ = this.ballZ();
-    w.calm = phase === 'final' ? 1 : 0;
+    w.calm = phase === 'final' ? 1 - smooth(860, 880, this.songT) : 0;
+    w.focus = phase === 'final' ? smooth(880, 892, this.songT) : 0;
+    w.pulse = phase === 'final' && rem < 20 ? this.pulse : 0;
     w.lights = 1;
     this.stage.update(dt, w);
     this.updateFireworks3D(dt);
@@ -646,7 +745,11 @@ export default class BallDropShowScene {
     } else if (rem > 12) {
       fw.launch({ size: 0.8, at: this.fwBehind() });
       this.fwIn = rand(5, 8);
-    } else this.fwIn = 1;
+    } else {
+      // the last seconds: shells behind the ball when the camera looks up at it against the sky
+      const upW = (this.shotW && this.shotW.lowupC) || 0;
+      if (upW > 0.3) { fw.launch({ size: 0.9, at: this.fwBehind() }); this.fwIn = rand(0.25, 0.45); } else this.fwIn = 0.2;
+    }
   }
 
   // a burst point beyond the ball as the camera sees it (so it frames the ball, not hides it)
@@ -773,7 +876,10 @@ export default class BallDropShowScene {
     if (sec <= 10) {
       this.flash = 0.35 + (10 - sec) * 0.025;
       this.pulse = 1;
-      this.sparkles.ring(bx, by, { color: '255,215,140', radius: 560, life: 0.8, width: 18 });
+      // one ring from the ball per tick; with the 3D camera moving it is thin and faint (it mustn't
+      // swamp the ball and the view)
+      if (this.stage.has3D) this.sparkles.ring(bx, by, { color: '150,120,70', radius: 420, life: 0.6, width: 5 });
+      else this.sparkles.ring(bx, by, { color: '255,215,140', radius: 560, life: 0.8, width: 18 });
       this.app.backdrop?.splash(0.5, 0.5, 1.2, 6);
       if (!this.score) { sfx.play('boom', { vol: 0.45 + (10 - sec) * 0.04, pitch: 0.55 + (10 - sec) * 0.05 }); sfx.play('tick', { vol: 0.9, pitch: 0.8 }); }
     } else if (sec <= 60) {
@@ -1021,7 +1127,7 @@ export default class BallDropShowScene {
     const city = (this.camP && this.camP.city) || 0;
     const tw = performance.now();
     const drew = this.stage.drawWorld(ctx, this.cam, {
-      pool: clamp(zb / 6, 0.25, 1), ballZ: zb, poleTop: POLE_TOP, city, shock: shock.r, shockA: shock.a, beat: this.beat, alpha: groundA,
+      pool: clamp(zb / 6, 0.25, 1), ballZ: zb, poleTop: POLE_TOP, trail: phase === 'final' ? 1 : 0, city, shock: shock.r, shockA: shock.a, beat: this.beat, alpha: groundA,
       dim: (0.78 + 0.08 * this.level + 0.12 * city) * (m > 4 ? 0.8 : 1), crowd: this.crowdState(), lite: this.app.lite, amb: m > 4 ? 0.65 : 0.75,
     });
     this.prof.w = (this.prof.w || 0) + performance.now() - tw;
@@ -1052,6 +1158,8 @@ export default class BallDropShowScene {
       if (m < 0.15) bs = 1 + 0.25 * smooth(0, 0.15, m);
       else if (m < 0.7) { bs = 1.25 + 0.4 * (m - 0.15); ba = 1 - smooth(0.15, 0.7, m); }
       else { ba = smooth(2.2, 3.4, m); bs = 0.7 + 0.3 * ease.back(clamp((m - 2.2) / 1.2, 0, 1)); }
+      // in the wide finale view the re-formed ball grows a little so "2027" on its facets reads
+      if (this.stage.has3D) bs *= 1 + 0.4 * smooth(4, 9, m);
     }
     const glow = 0.7 + this.level * 0.4 + this.beat * 0.35 + this.pulse * 0.3 + (this.mid ? 0.2 : 0) + 0.25 * clamp(s / 840, 0, 1);
     const tb = performance.now();
@@ -1117,7 +1225,7 @@ export default class BallDropShowScene {
     } else if (rem < 60) {
       c.jump = rem < 10 ? 0.12 * (10 - rem) / 10 : 0;
       c.wave = rem < 10 ? 0 : 0.7;
-      c.hands = 0.25 + 0.4 * this.level + (rem < 10 ? 0.06 * (10 - rem) : 0);
+      c.hands = 0.25 + 0.4 * this.level + (rem < 20 ? 0.035 * (20 - rem) : 0);
     } else {
       c.jump = 0.15 * (this.hype || 0);
       c.wave = smooth(0.2, 0.6, Math.sin(t * 0.05 + 1.2)) * 0.9;
@@ -1131,7 +1239,11 @@ export default class BallDropShowScene {
     const big = clamp(260 / Math.max(1, this.ballScr.r), 0.35, 1);   // a near ball: fewer beams
     const spr = beamSprite();
     const n = this.mid ? 6 : 4;
-    const amp = ((this.mid ? 0.16 : 0.08) + this.level * 0.06 + this.beat * 0.08 + this.pulse * 0.06) * (1 - 0.6 * ((this.camP && this.camP.city) || 0)) * big;
+    // with the 3D rig the real beams do this job: the flat rays stay a faint glow (they read as hard
+    // wedges when the camera is close to the ball in the last seconds)
+    const has3D = this.stage.has3D, fin = this.rem > 0 && this.rem < 60;
+    const tame = this.mid ? 1 : has3D ? (fin ? 0.15 : 0.45) : 1;
+    const amp = ((this.mid ? 0.16 : 0.08) + this.level * 0.06 + this.beat * 0.08 + this.pulse * 0.06) * (1 - 0.6 * ((this.camP && this.camP.city) || 0)) * big * tame;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < n; i++) {
@@ -1366,10 +1478,13 @@ export default class BallDropShowScene {
       const a = k > 0.86 ? (1 - k) / 0.14 : 1;
       const shout = glowText(`${sec}!`, 72, { top: '#ffffff', bottom: '#ffd0d8', glow: 'rgba(255,120,160,0.8)' });
       const shake = (1 - k) * 5 * (11 - sec) / 10;
+      // the ball is big and centred now: the number sits off to one end (each side sees it to its
+      // right of the ball), the shout at the other end
+      const nx = this.stage.has3D ? W / 2 + 400 : W / 2;
       bothSides(ctx, W, H, () => {
-        drawSprite(ctx, num, W / 2 + rand(-shake, shake), SLOT_Y + 24, s, a);
+        drawSprite(ctx, num, nx + rand(-shake, shake), SLOT_Y + 24, s, a);
         drawSprite(ctx, shout, PANEL_X[0] - 40, SLOT_Y - 40, 1 + (1 - k) * 0.35, 0.55 + 0.45 * (1 - k));
-        drawSprite(ctx, shout, PANEL_X[1] + 40, SLOT_Y - 40, 1 + (1 - k) * 0.35, 0.55 + 0.45 * (1 - k));
+        if (nx === W / 2) drawSprite(ctx, shout, PANEL_X[1] + 40, SLOT_Y - 40, 1 + (1 - k) * 0.35, 0.55 + 0.45 * (1 - k));
       });
     }
   }

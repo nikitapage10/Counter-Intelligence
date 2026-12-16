@@ -294,19 +294,21 @@ void main(){
 const POLE_VS = `
 attribute vec3 aPos; attribute vec3 aNrm;
 uniform mat4 uVP; uniform float uH, uRad, uZ0;
-varying vec3 vN; varying float vZ;
+varying vec3 vN, vP; varying float vZ;
 void main(){
   vec3 p = vec3(aPos.xy * uRad, uZ0 + aPos.z * uH);
-  vN = aNrm; vZ = p.z;
+  vN = aNrm; vZ = p.z; vP = p;
   gl_Position = uVP * vec4(p, 1.0);
 }`;
 
 const POLE_FS = `
 precision mediump float;
-varying vec3 vN; varying float vZ;
-uniform float uT, uBeat, uAlpha, uCrown;
-uniform vec3 uEyeDir;
+varying vec3 vN, vP; varying float vZ;
+uniform float uT, uBeat, uAlpha, uCrown, uBallZ, uTrail;
+uniform vec3 uEyeDir, uEye;
 void main(){
+  // the stretch of pole right by the lens (a camera looking down the pole) is left out
+  if (length(vP - uEye) < 2.5) discard;
   vec3 N = normalize(vN);
   float dif = 0.25 + 0.75 * max(dot(N, normalize(vec3(0.4, 0.3, 0.85))), 0.0);
   float rim = pow(1.0 - abs(dot(N, uEyeDir)), 3.0);
@@ -314,6 +316,11 @@ void main(){
   // LED bands chasing down toward the ground (the crown: a steady gold ring of light)
   float band = smoothstep(0.82, 0.95, fract(vZ * 0.9 + uT * 0.8));
   col += vec3(1.0, 0.78, 0.42) * mix(band * (0.5 + 0.8 * uBeat), 0.55 + 0.35 * uBeat, uCrown);
+  // the way the ball has already come down glows warm, with a mark every 2 units, so its progress
+  // down the pole reads at any angle
+  float done = step(uBallZ + 1.05, vZ) * (1.0 - uCrown) * uTrail;
+  float mark = smoothstep(0.9, 0.97, fract(vZ * 0.5));
+  col += vec3(1.0, 0.62, 0.28) * done * (0.35 + 0.25 * uBeat) + vec3(1.0, 0.9, 0.7) * mark * (0.25 + 0.5 * done) * uTrail;
   gl_FragColor = vec4(col * uAlpha, uAlpha);
 }`;
 
@@ -769,6 +776,8 @@ function crowdLayout(max) {
   return { data: d, count: n };
 }
 
+const smooth01 = (k) => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k); };
+
 // ------------------------------------------------------------------ 3D fireworks
 // Shells rise from behind the crowd and burst over the plaza: peony (a sphere of stars), willow
 // (gold, long drooping trails), crossette (stars that split into four), ring (a tilted ring) and
@@ -922,7 +931,7 @@ export class Stage {
     this.gl = null;
     this.texReady = false;
     this.fw3 = new Fireworks3D(lite ? 1100 : 3000);
-    this.m = { beat: 0, level: 0.4, ballZ: 10, calm: 0, lights: 1 };
+    this.m = { beat: 0, level: 0.4, ballZ: 10, calm: 0, lights: 1, focus: 0, pulse: 0 };
     this.rig = { spots: [], sky: [], ball: [] };
     this.stats = { crowd: 0, buildings: 0, points: 0, beams: 0 };
     try { this.initGL(); } catch (e) { this.gl = null; }
@@ -980,7 +989,7 @@ export class Stage {
     this.skyP = prog(SKY_VS, SKY_FS, ['uF', 'uS', 'uU', 'uTan', 'uT', 'uAlpha', 'uFl', 'uFlC'], [['aXY', 2, 0]]);
     buf(new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]), this.skyP, 8);
     // pole
-    this.poleP = prog(POLE_VS, POLE_FS, ['uVP', 'uH', 'uRad', 'uZ0', 'uT', 'uBeat', 'uAlpha', 'uEyeDir', 'uCrown'], [['aPos', 3, 0], ['aNrm', 3, 3]]);
+    this.poleP = prog(POLE_VS, POLE_FS, ['uVP', 'uH', 'uRad', 'uZ0', 'uT', 'uBeat', 'uAlpha', 'uEyeDir', 'uCrown', 'uBallZ', 'uTrail', 'uEye'], [['aPos', 3, 0], ['aNrm', 3, 3]]);
     const cyl = cylinder(16);
     this.poleN = cyl.length / 6;
     buf(cyl, this.poleP, 24);
@@ -1113,8 +1122,8 @@ export class Stage {
     this.p.strobe = w.strobe || 0;
     this.spin += dt * (w.spin ?? 0.35);
     const m = this.m;
-    for (const k of ['beat', 'level', 'ballZ']) if (w[k] !== undefined) m[k] = w[k];
-    for (const k of ['calm', 'lights']) if (w[k] !== undefined) m[k] += (w[k] - m[k]) * Math.min(1, dt * 1.5);
+    for (const k of ['beat', 'level', 'ballZ', 'pulse']) if (w[k] !== undefined) m[k] = w[k];
+    for (const k of ['calm', 'lights', 'focus']) if (w[k] !== undefined) m[k] += (w[k] - m[k]) * Math.min(1, dt * 1.5);
     this.updateRig(dt);
     this.fw3.update(dt);
   }
@@ -1123,7 +1132,8 @@ export class Stage {
   // people and the plaza; four searchlights at the ends of the avenues sweep and cross in the sky;
   // two warm beams from the crowd stay locked on the ball (its facets flash as it turns).
   updateRig(dt) {
-    const t = this.t, m = this.m, beat = m.beat, lv = m.level, calm = m.calm, on = m.lights;
+    const t = this.t, m = this.m, lv = m.level, calm = m.calm, on = m.lights, fo = m.focus;
+    const beat = Math.max(m.beat, m.pulse * 0.9);   // countdown ticks flash the lights too
     const sp = 1 - 0.65 * calm, zb = m.ballZ;
     const PAL = [[1, 0.25, 0.7], [0.25, 0.7, 1], [1, 0.62, 0.2], [0.92, 0.92, 1], [0.62, 0.32, 1], [0.3, 1, 0.75]];
     const rig = this.rig;
@@ -1136,23 +1146,33 @@ export class Stage {
       const tr = 10 + 5.5 * Math.sin(t * 0.29 * sp + k * 2.3);
       const tx = Math.cos(ta) * tr, ty = Math.sin(ta) * tr;
       const c = PAL[(k + phr) % PAL.length];
-      const i = on * (0.42 + 0.5 * beat + 0.15 * lv) * (1 - 0.35 * calm);
-      const len = Math.hypot(tx - bx, ty - by, SPOT_Z);
-      rig.spots.push({ base: [bx, by, SPOT_Z], dir: [(tx - bx) / len, (ty - by) / len, -SPOT_Z / len], len, spread: 0.12, c, i, tx, ty, r: 0.6 + len * 0.12 });
+      const i = on * (0.42 + 0.5 * beat + 0.15 * lv) * (1 - 0.35 * calm * (1 - fo));
+      // focus: the heads swing round onto the ball as midnight nears
+      const ax = tx * (1 - fo), ay = ty * (1 - fo), az = zb * fo;
+      const len = Math.hypot(ax - bx, ay - by, az - SPOT_Z);
+      // aimed at the ball they stop at its surface (no cone running on past it into the lens)
+      const ln = len - 1.1 * smooth01(fo * 2);
+      rig.spots.push({ base: [bx, by, SPOT_Z], dir: [(ax - bx) / len, (ay - by) / len, (az - SPOT_Z) / len], len: ln, spread: 0.12 - 0.08 * fo, c, i: i * (1 - 0.45 * fo), tx, ty, r: 0.6 + Math.hypot(tx - bx, ty - by, SPOT_Z) * 0.12, pool: 1 - fo });
     }
     for (let k = 0; k < 4; k++) {
       const a = (k / 4) * TAU;
       const bx = Math.cos(a) * 24, by = Math.sin(a) * 24;
       const az = a + Math.PI + 0.9 * Math.sin(t * 0.16 * sp + k * 1.9);
       const el = 0.95 + 0.3 * Math.sin(t * 0.23 * sp + k * 1.1);
-      const d = [Math.cos(az) * Math.cos(el), Math.sin(az) * Math.cos(el), Math.sin(el)];
-      rig.sky.push({ base: [bx, by, 0.4], dir: d, len: 95, spread: 0.034, c: [0.78, 0.85, 1], i: on * (0.24 + 0.1 * lv + 0.1 * beat) });
+      let d = [Math.cos(az) * Math.cos(el), Math.sin(az) * Math.cos(el), Math.sin(el)];
+      if (fo > 0) {
+        const v = [-bx, -by, zb - 0.4], l = Math.hypot(v[0], v[1], v[2]), f = fo * 0.85;
+        d = [d[0] * (1 - f) + v[0] / l * f, d[1] * (1 - f) + v[1] / l * f, d[2] * (1 - f) + v[2] / l * f];
+        const dl = Math.hypot(d[0], d[1], d[2]); d = [d[0] / dl, d[1] / dl, d[2] / dl];
+      }
+      const toBall = Math.hypot(bx, by, zb - 0.4) - 1.2;
+      rig.sky.push({ base: [bx, by, 0.4], dir: d, len: 95 + (toBall - 95) * smooth01(fo * 1.5), spread: 0.034, c: [0.78, 0.85, 1], i: on * (0.24 + 0.1 * lv + 0.1 * beat) });
     }
     for (let k = 0; k < 2; k++) {
       const a = 0.7 + k * Math.PI + 0.25 * Math.sin(t * 0.07);
       const b = [Math.cos(a) * 13, Math.sin(a) * 13, 0.4];
       const v = [-b[0], -b[1], zb - b[2]], L = Math.hypot(v[0], v[1], v[2]);
-      rig.ball.push({ base: b, dir: [v[0] / L, v[1] / L, v[2] / L], len: L + 2.5, spread: 0.05, c: k ? [1, 0.9, 0.7] : [1, 0.8, 0.55], i: on * (0.16 + 0.3 * beat + 0.08 * lv) });
+      rig.ball.push({ base: b, dir: [v[0] / L, v[1] / L, v[2] / L], len: L - 1.1, spread: 0.05, c: k ? [1, 0.9, 0.7] : [1, 0.8, 0.55], i: on * (0.16 + 0.3 * beat + 0.08 * lv) });
     }
   }
 
@@ -1161,7 +1181,7 @@ export class Stage {
     const S = this._spotU || (this._spotU = new Float32Array(24)), C = this._spotC || (this._spotC = new Float32Array(18));
     for (let k = 0; k < 6; k++) {
       const s = rig.spots[k];
-      S.set([s.tx, s.ty, s.r, s.i], k * 4);
+      S.set([s.tx, s.ty, s.r, s.i * s.pool], k * 4);
       C.set(s.c, k * 3);
     }
     gl.uniform4fv(u.uSpot, S);
@@ -1238,6 +1258,8 @@ export class Stage {
       gl.uniform1f(u.uBeat, beat);
       gl.uniform1f(u.uAlpha, a);
       gl.uniform3f(u.uEyeDir, -cam.f[0], -cam.f[1], -cam.f[2]);
+      gl.uniform1f(u.uBallZ, o.ballZ ?? 0); gl.uniform1f(u.uTrail, o.trail || 0);
+      gl.uniform3fv(u.uEye, cam.eye);
       gl.uniform1f(u.uH, o.poleTop); gl.uniform1f(u.uRad, 0.17); gl.uniform1f(u.uZ0, 0); gl.uniform1f(u.uCrown, 0);
       gl.drawArrays(gl.TRIANGLES, 0, this.poleN);
       // the crown on top: four tiers narrowing to the guide light (skipped while the camera looks
@@ -1292,7 +1314,14 @@ export class Stage {
         const up = [d[1] * r[2] - d[2] * r[1], d[2] * r[0] - d[0] * r[2], d[0] * r[1] - d[1] * r[0]];
         gl.uniform3fv(u.uBase, b.base); gl.uniform3fv(u.uDir, d); gl.uniform3fv(u.uR, r); gl.uniform3fv(u.uU, up);
         gl.uniform1f(u.uLen, b.len); gl.uniform1f(u.uSpread, b.spread); gl.uniform1f(u.uR0, 0.12);
-        gl.uniform3fv(u.uCol, b.c); gl.uniform1f(u.uI, b.i);
+        // a cone the camera is in or right next to would flood the picture: fade it by the camera's
+        // distance from the beam (outside its radius there)
+        const e = cam.eye, ex = e[0] - b.base[0], ey = e[1] - b.base[1], ez = e[2] - b.base[2];
+        const along = Math.max(0, Math.min(b.len, ex * d[0] + ey * d[1] + ez * d[2]));
+        const off = Math.hypot(ex - d[0] * along, ey - d[1] * along, ez - d[2] * along) - (0.12 + along * b.spread);
+        const nearF = smooth01((off - 1) / 6);
+        if (nearF <= 0.01) continue;
+        gl.uniform3fv(u.uCol, b.c); gl.uniform1f(u.uI, b.i * nearF);
         gl.drawArrays(gl.TRIANGLES, 0, P.verts);
         nb++;
       }
