@@ -6,6 +6,9 @@
 //   object[i]   0..1  a still object is standing here (cup, plate, phone...)
 //   objHeight[i] mm   height of that object
 //   occluded[i] 0/1   view blocked (head/body high above) - state is held, not trusted
+//   height[i]    mm   settled height above the table (things that sat still ~0.5 s; hands left out).
+//                     Only filled by the Kinect while the scene declares `static wantsHeight = true`;
+//                     NOT cleared each frame. heightAt = performance.now() of its last update (0 = never).
 //
 // After the sources write, finish() extracts blobs: touches, hovers, objects (normalized 0..1 coords).
 
@@ -26,6 +29,8 @@ export class InteractionField {
     this.object = new Float32Array(n);
     this.objHeight = new Float32Array(n);
     this.occluded = new Uint8Array(n);
+    this.height = new Float32Array(n);
+    this.heightAt = 0;
     this._labels = new Int32Array(n);
     this._stack = new Int32Array(n);
   }

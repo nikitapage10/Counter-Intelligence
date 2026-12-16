@@ -210,6 +210,8 @@ export class KinectSource {
     this.hSlow = new Float32Array(n);
     this.still = new Float32Array(n); // seconds the height has been steady
     this.valid = new Uint8Array(n);
+    this.tRef = null; // terrain stillness (field.height), made on first use by a wantsHeight scene
+    this.tStill = null;
   }
 
   // ------------------------------------------------------------------ per frame
@@ -226,6 +228,11 @@ export class KinectSource {
     this._newFrame = false;
     const tMin = cfg.touchMinMm, tMax = cfg.touchMaxMm, hMax = cfg.hoverMaxMm;
     const oMin = cfg.objectMinMm, oStill = cfg.objectStillSec;
+    // Terrain height (field.height) only for scenes that ask for it (static wantsHeight = true).
+    const wantH = !!(this.app.scene && this.app.scene.constructor.wantsHeight);
+    if (wantH && (!this.tStill || !this._wantH)) { this.tRef = new Float32Array(lut.length); this.tStill = new Float32Array(lut.length); }
+    this._wantH = wantH;
+    const fh = field.height, hk = Math.min(1, dt * 6);
 
     for (let i = 0; i < lut.length; i++) {
       const p = lut[i];
@@ -246,13 +253,25 @@ export class KinectSource {
           if (Math.abs(this.h[i] - this.hSlow[i]) < Math.max(8, this.hSlow[i] * 0.08)) this.still[i] += 1 / 30;
           else this.still[i] = 0;
           this.hSlow[i] += (this.h[i] - this.hSlow[i]) * 0.15;
+          if (wantH) {
+            // stricter stillness than objects use: hands drift more than a few mm, cups don't
+            if (Math.abs(this.h[i] - this.tRef[i]) < Math.max(6, this.tRef[i] * 0.05)) { this.tStill[i] += 1 / 30; this.tRef[i] += (this.h[i] - this.tRef[i]) * 0.05; }
+            else { this.tStill[i] = 0; this.tRef[i] = this.h[i]; }
+          }
         }
       }
       if (!this.valid[i]) continue;
       const h = this.h[i];
       if (h > hMax) {
-        field.occluded[i] = 1;
+        field.occluded[i] = 1; // a head / body above: keep the terrain as it was
         continue;
+      }
+      if (wantH) {
+        // settle toward the real height once still: 0.5 s for objects, 0.25 s to go down (a cup lifted),
+        // 2 s in the touch band (a resting finger is not a hill); +-8 mm of sensor noise reads as flat
+        const tgt = h < 8 ? 0 : h, cur = fh[i];
+        const need = tgt < cur - 4 ? 0.25 : h <= tMax ? 2 : 0.5;
+        if (this.tStill[i] > need) fh[i] = cur + (tgt - cur) * (tgt < cur ? Math.min(1, hk * 2) : hk);
       }
       const isObject = h > oMin && this.still[i] > oStill;
       if (isObject) {
@@ -264,6 +283,7 @@ export class KinectSource {
         field.hover[i] = Math.max(field.hover[i], 1);
       }
     }
+    if (wantH) field.heightAt = performance.now();
   }
 
   // Touch-band mask in raw depth space (used by calibration before a mapping exists).

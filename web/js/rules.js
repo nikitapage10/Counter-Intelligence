@@ -161,6 +161,16 @@ export const RULES = {
       'Beat the Dealer: guess the rank, the dealer says higher or lower, guess again. Miss twice: drink the difference. Dealer drinks 5 (first try) or 3 (second)',
     ],
   },
+  snowsandbox: {
+    goal: 'Not a competition: sculpt a little winter world.',
+    lines: [
+      'Hold a hand above the table: snow falls from it and piles up into hills',
+      'Drag a finger through the snow to carve valleys and rivers; press still to pack it down',
+      'Double tap: snowball! It flattens the spot',
+      'Set cups down (stack them for taller peaks): they become mountains with names',
+      'Meltwater runs downhill into the lakes; MELT starts over',
+    ],
+  },
   midnight: {
     goal: 'Count down to midnight together and ring in 2027.',
     lines: [
