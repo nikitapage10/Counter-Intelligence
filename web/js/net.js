@@ -36,6 +36,10 @@
 import { qrCanvas } from './lib/qrcode.js';
 
 export const NTFY = 'https://ntfy.sh';
+
+// True in a hosted preview (like the Claude artifact demo), whose sandbox blocks outside connections:
+// phones only work in the real app (start.bat on the laptop serves it from localhost).
+export const PREVIEW = typeof location !== 'undefined' && !/^(localhost|127\.0\.0\.1|\[::1\]|)$/.test(location.hostname) && !/github\.io$/.test(location.hostname);
 export const PHONE_BASE = 'https://nikitapage10.github.io/Counter-Intelligence/';
 
 const HISTORY = '12h';            // ntfy.sh keeps messages 12 h

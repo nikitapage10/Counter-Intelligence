@@ -9,6 +9,7 @@ import { sfx } from './sfx.js';
 import { loadImage } from './fx.js';
 import { teams, popularTeams, drawLogo, brighten } from './teams.js';
 import { BORDERS, TRANSITIONS, isNye, welcomeText } from './party.js';
+import { PREVIEW } from './net.js';
 import { rulesFor } from './rules.js';
 import { STYLES } from './musicviz.js';
 
@@ -371,7 +372,7 @@ export class TableUI {
     ctx.imageSmoothingEnabled = true;
     ctx.fillStyle = net.available ? 'rgba(140,240,170,0.9)' : 'rgba(255,190,120,0.9)';
     ctx.font = `600 22px ${FONT}`;
-    ctx.fillText(net.available ? 'Connected · works on Wi-Fi or mobile data' : 'No internet on the laptop right now', 0, y + S + 62);
+    ctx.fillText(net.available ? 'Connected · works on Wi-Fi or mobile data' : PREVIEW ? 'Preview: the remote works when the app runs on the laptop (start.bat)' : 'No internet on the laptop right now', 0, y + S + 62);
   }
 
   // numbered rule lines, wrapped to the panel width, shrinking the font if there are many

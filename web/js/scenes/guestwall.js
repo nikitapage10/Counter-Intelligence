@@ -11,6 +11,7 @@
 //   drawQrCards(ctx, app, title, t)   the "send to the table" QR card in two corners
 //   drawGuestTicker(ctx, app, t)      a slim "latest message" ribbon along one long edge
 
+import { PREVIEW } from '../net.js';
 import { Sparkles, glowSprite, clamp, rand, groove } from '../fx.js';
 import { sfx } from '../sfx.js';
 
@@ -161,6 +162,7 @@ function drawCard(ctx, app, title, t) {
     ctx.setLineDash([]);
     const msg = !net || !net.enabled
       ? 'Guest messages are switched off'
+      : PREVIEW ? 'Preview: phones connect when the app runs on the laptop (start.bat)'
       : 'No internet right now. Guest posts paused';
     const b = fitBlock(ctx, msg, q - 10, q + 40, { max: 26, min: 18, weight: 700 });
     ctx.font = b.font;
