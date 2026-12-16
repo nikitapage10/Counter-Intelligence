@@ -125,6 +125,24 @@
   </table>
   <p>Press H to close.</p>
 </div>
+<script>
+  // If the app fails to start, say why on screen instead of leaving a black page.
+  (function () {
+    var errs = [];
+    function show(title) {
+      var d = document.getElementById('bootErr');
+      if (!d) { d = document.createElement('div'); d.id = 'bootErr'; d.style.cssText = 'position:fixed;left:20px;right:20px;bottom:20px;z-index:99999;padding:16px 20px;border-radius:14px;background:rgba(20,16,30,.94);border:2px solid #f5c84b;color:#fff;font:15px/1.45 system-ui,sans-serif;white-space:pre-wrap;max-height:45vh;overflow:auto'; document.body.appendChild(d); }
+      d.textContent = title + '\n\n' + errs.slice(-8).join('\n') + '\n\n(Send a photo of this to Claude.)';
+    }
+    window.addEventListener('error', function (e) {
+      var t = e.target && e.target !== window && (e.target.src || e.target.href);
+      errs.push(t ? 'Could not load: ' + t : (e.message || 'error') + (e.filename ? '  [' + e.filename.split('/').slice(-2).join('/') + ':' + e.lineno + ']' : ''));
+      if (!window.app) show('Counter Intelligence hit a problem while starting:');
+    }, true);
+    window.addEventListener('unhandledrejection', function (e) { errs.push('Promise: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)); });
+    setTimeout(function () { if (!window.app) show('The app did not start after 10 seconds.' + (errs.length ? '' : ' No error was reported, try a hard refresh (Ctrl+Shift+R).')); }, 10000);
+  })();
+</script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>
