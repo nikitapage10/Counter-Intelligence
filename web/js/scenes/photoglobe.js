@@ -71,6 +71,16 @@ function coverSquare(img, size) {
   return c;
 }
 
+// Which way to turn something so it reads upright for the person at the nearest table edge
+// (bottom 0, top PI, left end +PI/2, right end -PI/2). The short ends win only when the hand is
+// clearly closer to them than to a long side.
+function edgeRot(x, y, W, H) {
+  const dL = x, dR = W - x, dT = y, dB = H - y;
+  const dEnd = Math.min(dL, dR), dSide = Math.min(dT, dB);
+  if (dEnd < dSide * 0.8) return dL < dR ? Math.PI / 2 : -Math.PI / 2;
+  return dB <= dT ? 0 : Math.PI;
+}
+
 // A polaroid: white card, square photo (or a frosty blank for placeholders), name on the strip.
 function makePolaroid(photo, name, size, { frost = false, caption = '' } = {}) {
   const m = Math.round(size * 0.06), strip = Math.round(size * (caption ? 0.44 : 0.27));
@@ -335,7 +345,7 @@ export default class PhotoGlobeScene {
     this.returning = this.returning.filter((r) => r.back !== card);
     // face whoever tapped it (the hand's side of the table); new arrivals alternate sides
     let rot;
-    if (by) rot = by.y >= this.H / 2 ? 0 : Math.PI;
+    if (by) rot = edgeRot(by.x, by.y, this.W, this.H);
     else { rot = this.side === 0 ? 0 : Math.PI; this.side ^= 1; }
     const s0 = (card.size || this._cardSize()) / BIG;
     this.feat = { card, t: 0, rot, from: from || { x: card.x, y: card.y, rot: card.rot, s: s0 } };

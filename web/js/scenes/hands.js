@@ -14,6 +14,8 @@
 //     h.hoverTime     seconds it has hovered without touching (charge-ups, "aim" effects)
 //     h.side          'bottom' | 'top': which long side the hand most likely comes from
 //     h.rot           0 for the bottom side, Math.PI for the top (draw hand-held props with it)
+//     h.edge          'bottom' | 'top' | 'left' | 'right': nearest edge incl. the short ends
+//     h.edgeRot       0 / PI / +PI/2 / -PI/2: turn a featured item to face h.edge's person
 //     h.vx, h.vy      smoothed velocity px/s
 //     h.id            stable id while the hand stays
 //   }
@@ -70,7 +72,7 @@ export class Hands {
       this.list.push({
         id: nextId++, x: p.x, y: p.y, tx: p.x, ty: p.y, vx: 0, vy: 0,
         state: p.touch ? 'touch' : 'hover', hover: 0, press: 0, hoverTime: 0, miss: 0,
-        tapped: !!p.touch, released: false, side, rot: side === 'bottom' ? 0 : Math.PI, age: 0,
+        tapped: !!p.touch, released: false, side, rot: side === 'bottom' ? 0 : Math.PI, edge: side, edgeRot: side === 'bottom' ? 0 : Math.PI, age: 0,
       });
     }
     // move, ease, expire
@@ -86,7 +88,12 @@ export class Hands {
       h.press += ((prs ? 1 : 0) - h.press) * Math.min(1, dt * 14);
       h.hoverTime = h.state === 'hover' ? h.hoverTime + dt : 0;
       // side: learned in the first moments (a hand reaches in from its own edge)
-      if (h.age < 0.4) { h.side = h.y >= H / 2 ? 'bottom' : 'top'; h.rot = h.side === 'bottom' ? 0 : Math.PI; }
+      if (h.age < 0.4) {
+        h.side = h.y >= H / 2 ? 'bottom' : 'top'; h.rot = h.side === 'bottom' ? 0 : Math.PI;
+        const dEnd = Math.min(h.x, W - h.x), dSide = Math.min(h.y, H - h.y);
+        h.edge = dEnd < dSide * 0.8 ? (h.x < W / 2 ? 'left' : 'right') : h.side;
+        h.edgeRot = { bottom: 0, top: Math.PI, left: Math.PI / 2, right: -Math.PI / 2 }[h.edge];
+      }
       if (h.miss > GRACE) {
         this.list.splice(i, 1);
         if (h.state === 'touch') h.released = true;
