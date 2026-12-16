@@ -137,6 +137,7 @@ const CAT_TIME = 10;
 
 export default class PartyCardsScene {
   static id = 'partycards';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static title = 'Party Prompts';
   static kind = 'game';
   static backdrop = { image: 'bg-gifts.jpg', fx: 'still', dim: 0.75, snow: 0.2, vignette: 0.4, veil: 0.3, atmos: [0.22, 0.13, 0.06], edgeFrost: 0.3 };

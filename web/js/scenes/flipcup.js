@@ -25,6 +25,7 @@ const CENTRE_GAP = 270;  // keep stations clear of the menu / rules pills in the
 
 export default class FlipCupScene {
   static id = 'flipcup';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static title = 'Flip Cup Race';
   static kind = 'game';
   static ownSounds = true;

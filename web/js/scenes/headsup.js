@@ -59,6 +59,7 @@ class Chip {
 
 export default class HeadsUpScene {
   static id = 'headsup';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static title = 'Heads Up';
   static kind = 'game';
   static ownSounds = true;

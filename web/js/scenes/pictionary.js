@@ -38,6 +38,7 @@ const USED_KEY = 'counter-intelligence-pictionary-used';
 
 export default class PictionaryScene {
   static id = 'pictionary';
+  static touchFx = false; // touch FX layer (touchfx.js) off: precise UI / own touch feedback
   static title = 'Pictionary';
   static kind = 'game';
   static ownSounds = true;

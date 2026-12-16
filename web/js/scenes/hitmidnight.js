@@ -41,6 +41,7 @@ const fmtErr = (e) => (e == null ? 'MISSED' : `${e >= 0 ? '+' : '-'}${Math.abs(e
 
 export default class HitMidnightScene {
   static id = 'hitmidnight';
+  static touchFx = false; // touch FX layer (touchfx.js) off: precise UI / own touch feedback
   static title = 'Hit Midnight';
   static kind = 'game';
   static ownSounds = true;

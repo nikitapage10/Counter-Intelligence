@@ -34,6 +34,7 @@ const VARIANTS = [
 
 export default class SlamScene {
   static id = 'slam';
+  static touchFx = false; // touch FX layer (touchfx.js) off: precise UI / own touch feedback
   static title = 'Reaction Slam';
   static kind = 'game';
   static backdrop = { image: 'bg-slam.jpg', fx: 'still', dim: 0.9, snow: 0.08, vignette: 0.4, veil: 0.3, atmos: [0.06, 0.04, 0.09], edgeFrost: 0.3 };

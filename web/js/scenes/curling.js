@@ -27,6 +27,7 @@ const HACK = 400; // depth of the delivery zone at the throwing end (px)
 
 export default class CurlingScene {
   static id = 'curling';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static cupArt = true;
   static title = 'Cup Curling';
   static kind = 'game';

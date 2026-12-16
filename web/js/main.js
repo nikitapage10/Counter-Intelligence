@@ -14,12 +14,13 @@ import { beat } from './scenes/audio-common.js';
 import { sfx } from './sfx.js';
 import { TableUI } from './tableui.js';
 import { MusicViz, STYLES, RANDOM_MODES } from './musicviz.js';
-import { Party, TRANSITIONS, BORDERS, isNye } from './party.js';
+import { Party, TRANSITIONS, BORDERS, isNye, transitionOf } from './party.js';
 import { Ambience } from './ambience.js';
 import { Calibrator } from './calibrate.js';
 import { Rehearsal } from './rehearsal.js';
 import { Net } from './net.js';
 import { Stats } from './stats.js';
+import { TouchFX } from './touchfx.js';
 import PhotoGlobeScene from './scenes/photoglobe.js';
 import PartyStatsScene from './scenes/partystats.js';
 import HandTwisterScene from './scenes/handtwister.js';
@@ -158,6 +159,7 @@ class App {
     // Guests' phones and the phone remote talk to the table over the internet (ntfy.sh, app.net).
     this.net = new Net(this);
     this.stats = new Stats(this);
+    this.touchfx = new TouchFX(this); // trails, ripples and cup glow in every scene (config.touchFx)
     this.guestPending = 0; // new messages the guest wall hasn't shown yet
     this.photoPending = 0;
     this.guestTicker = 0; // seconds left for the slim "latest message" ribbon
@@ -196,7 +198,7 @@ class App {
 
   // Step through a config option's choices (border, transition...) and say which one is on.
   cycleOption(key, choices, value) {
-    const keys = Object.keys(choices), def = key === 'transition' ? 'random' : 'off';
+    const keys = Object.keys(choices), def = key === 'transition' ? transitionOf(this.config) : 'off';
     const cur = this.config[key] || def;
     this.config[key] = value || keys[(keys.indexOf(cur) + 1) % keys.length];
     this.saveConfig();
@@ -238,6 +240,8 @@ class App {
       case 'rehearsal': this.tableui.close(); this.rehearsal.start(); break;
       case 'midnight': this.party.startMidnight(); break;
       case 'unlock': this.party.unlock(); break;
+      case 'clearwall': { const n = this.net.clearWall(); this.ui.toast(n ? `Cleared ${n} photos and notes from the wall` : 'The wall is already empty'); break; }
+      case 'unclearwall': this.net.unhideAll(); this.ui.toast('Brought back every photo and note'); break;
       case 'preview': this.party.startPreview(arg === 'final' || arg === 'end' ? arg : 'lock'); break;
       case 'theme': this.setTheme(arg === 'christmas' || arg === 'newyear' ? arg : isNye(this.config) ? 'christmas' : 'newyear'); break;
       default: break;
@@ -261,7 +265,7 @@ class App {
       locked: !!this.party.locked,
       theme: isNye(c) ? 'newyear' : 'christmas',
       border: BORDERS[c.border || 'off'] || c.border,
-      transition: TRANSITIONS[c.transition || 'random'] || c.transition,
+      transition: TRANSITIONS[transitionOf(c)] || c.transition,
       status: this.rehearsal.active ? 'Rehearsal running' : b ? 'Speed check running' : `${Math.round(this.fps)} fps`,
     };
   }
@@ -270,7 +274,7 @@ class App {
 
   // Scene changes wait for the end of the frame so the transition can snapshot the old scene.
   setScene(i) {
-    if (!this.party || this.mode === 'fit' || (this.config.transition || 'random') === 'off') return this._applyScene(i, true);
+    if (!this.party || this.mode === 'fit' || transitionOf(this.config) === 'off') return this._applyScene(i, true);
     this._pendingScene = i;
   }
 
@@ -348,10 +352,12 @@ class App {
     } else {
       this.updateMusic(dt);
       try { this.scene.update(dt, f); } catch (err) { this.party.sceneError(err); }
+      try { this.touchfx.update(dt, f); } catch (err) { console.error(err); }
       this.backdrop.update(dt, f);
       this.backdrop.render();
       if (this.backdrop.active) ctx.clearRect(0, 0, this.W, this.H);
       try { this.scene.render(ctx); } catch (err) { resetCtx(ctx); this.party.sceneError(err); }
+      try { this.touchfx.render(ctx); } catch (err) { resetCtx(ctx); console.error(err); }
       this.drawSimCups(ctx);
       const p = this.party;
       p.renderBuddies(ctx);
@@ -736,12 +742,17 @@ class UI {
     if (snd) snd.classList.toggle('on', this.app.config.sound !== false);
   }
 
-  toast(text) {
+  // Toasts are drawn on the table by TableUI.renderToast (both long sides, shared banner style). The DOM
+  // toast only shows while the table canvas isn't drawing them (fit mode, Kinect setup).
+  toast(text, ms) {
     this.syncBar();
+    const dur = ms || Math.min(6000, 2000 + String(text).length * 30);
+    this.toastState = { text: String(text), t0: performance.now(), dur };
     this.toastEl.textContent = text;
-    this.toastEl.classList.add('show');
+    const onTable = this.app.mode !== 'fit' && !(this.app.calib && this.app.calib.open);
+    this.toastEl.classList.toggle('show', !onTable);
     clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => this.toastEl.classList.remove('show'), 2200);
+    this._toastTimer = setTimeout(() => this.toastEl.classList.remove('show'), dur);
   }
 
   toggleHelp() {

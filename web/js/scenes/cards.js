@@ -1410,6 +1410,7 @@ const ICONS = {
 
 export default class CardTableScene {
   static id = 'cards';
+  static touchFx = false; // touch FX layer (touchfx.js) off: precise UI / own touch feedback
   static title = 'Card Table';
   static kind = 'game';
   static backdrop = { image: 'bg-felt.jpg', fx: 'still', dim: 0.78, snow: 0.12, vignette: 0.4, veil: 0.3, atmos: [0.2, 0.13, 0.07], edgeFrost: 0.35 };

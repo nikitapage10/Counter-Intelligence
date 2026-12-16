@@ -36,6 +36,7 @@ const ZONES = [
 
 export default class HotPotatoScene {
   static id = 'hotpotato';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static cupArt = true;
   static title = 'Hot Potato';
   static kind = 'game';

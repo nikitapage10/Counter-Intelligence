@@ -20,6 +20,7 @@ const KINDS = {
 
 export default class FlakesScene {
   static id = 'flakes';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static title = 'Catch the Snowflakes';
   static kind = 'game';
   static backdrop = { image: 'bg-forest.jpg', fx: 'frost', frost: 0.8, dim: 0.6, tint: [0.75, 0.85, 1.1], snow: 0.25, veil: 0.25, atmos: [0.02, 0.04, 0.1], edgeFrost: 0.5 };

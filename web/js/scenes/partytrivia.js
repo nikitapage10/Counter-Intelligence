@@ -175,6 +175,7 @@ function catName(c) {
 // ------------------------------------------------------------------------------ scene
 export default class PartyTriviaScene {
   static id = 'partytrivia';
+  static touchFx = false; // touch FX layer (touchfx.js) off: precise UI / own touch feedback
   static title = 'Party Trivia';
   static kind = 'game';
   static backdrop = { image: 'bg-gameshow.jpg', fx: 'still', dim: 0.62, snow: 0.06, veil: 0.34, atmos: [0.05, 0.03, 0.12], vignette: 0.45, edgeFrost: 0.25 };

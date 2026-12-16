@@ -36,6 +36,7 @@ const diffAng = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export default class SpinnerScene {
   static id = 'spinner';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static title = 'Spin the Snowflake';
   static kind = 'game';
   static backdrop = { image: 'bg-snowfield.jpg', fx: 'still', dim: 0.75, snow: 0.3, vignette: 0.4, veil: 0.35, atmos: [0.06, 0.08, 0.14], edgeFrost: 0.6 };

@@ -58,6 +58,9 @@ Everything here is also on the on-table menu's **Party** tab.
   mode), frost, gold frame, neon.
 - **Cup buddies**: in scenes that don't use cups, a penguin or snowman keeps each cup company and
   waves goodbye when it's picked up.
+- **Touch FX** (`web/js/touchfx.js`): in every scene, fingers leave short glowing trails, a touch sends a
+  soft ring of light, and resting cups get a warm breathing halo. Games with precise controls turn it
+  off or skip the cup glow (`static touchFx` on a scene); `touchFx: false` in the config turns it off.
 - **Ambient sound**: a quiet bed per scene (wind, fire crackle, water, crowd, station, chimes,
   crickets) while music mode is off.
 - **Speed check** (`V`): plays each scene for 4 s and shows its frame rate; scenes under 45 fps

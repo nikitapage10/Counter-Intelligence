@@ -25,6 +25,7 @@ const rgbOf = (css) => css.match(/\d+/g).slice(0, 3).join(',');
 
 export default class PongScene {
   static id = 'pong';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static cupArt = true;
   static title = 'Mile High Pong';
   static kind = 'game';

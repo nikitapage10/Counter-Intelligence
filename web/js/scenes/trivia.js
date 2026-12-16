@@ -90,6 +90,7 @@ const shuffle = (a) => {
 
 export default class TriviaScene {
   static id = 'trivia';
+  static touchFx = false; // touch FX layer (touchfx.js) off: precise UI / own touch feedback
   static title = 'Colorado Trivia';
   static kind = 'game';
   static backdrop = { image: 'bg-denver.jpg', fx: 'still', dim: 0.5, snow: 0.3, veil: 0.4, atmos: [0.03, 0.06, 0.16], vignette: 0.45, edgeFrost: 0.5 };

@@ -1,7 +1,7 @@
 // Sound effects, synthesised live with WebAudio (no files, works offline).
 //   import { sfx } from '../sfx.js';
 //   sfx.play('splash', { x: 0.3, vol: 0.8, pitch: 1.2 });   // x (0..1 across the table) pans left/right
-// Sounds: click tick pop plunk clink splash whoosh chime sparkle cheer horn fire boom card dice ice win buzz
+// Sounds: click tick tap pop plunk clink splash whoosh chime sparkle cheer horn fire boom card dice ice win buzz
 // The app toggles sfx.enabled (S key / Sound button). Browsers only allow audio after a click or key
 // press, unless Chrome runs with --autoplay-policy=no-user-gesture-required (start.bat does that).
 
@@ -92,6 +92,11 @@ const r = (a, b) => a + Math.random() * (b - a);
 const SOUNDS = {
   click: (s, o, t, p) => s.tone(o, t, { f: 1800 * p, dur: 0.035, type: 'square', gain: 0.12 }),
   tick: (s, o, t, p) => { s.tone(o, t, { f: 1250 * p, dur: 0.05, type: 'triangle', gain: 0.3 }); },
+  tap: (s, o, t, p) => { // soft UI tap: a rounded glassy blip with a whisper of click
+    s.tone(o, t, { f: 1320 * p, f2: 980 * p, dur: 0.07, gain: 0.13, attack: 0.002 });
+    s.tone(o, t, { f: 2640 * p, dur: 0.035, type: 'triangle', gain: 0.035, attack: 0.001 });
+    s.noise(o, t, { dur: 0.018, type: 'highpass', f: 5200, gain: 0.04, attack: 0.001 });
+  },
   pop: (s, o, t, p) => s.tone(o, t, { f: 700 * p, f2: 180 * p, dur: 0.12, gain: 0.5 }),
   plunk: (s, o, t, p) => { // ping-pong ball on the counter
     s.tone(o, t, { f: 1400 * p, f2: 900 * p, dur: 0.07, gain: 0.45 });

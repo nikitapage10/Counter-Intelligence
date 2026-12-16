@@ -16,6 +16,7 @@ const BORDER = 26; // rink boards thickness
 
 export default class HockeyScene {
   static id = 'hockey';
+  static touchFx = false; // touch FX layer (touchfx.js) off: precise UI / own touch feedback
   static title = 'Snow Hockey';
   static kind = 'game';
   static backdrop = { image: 'bg-rink.jpg', fx: 'ripple', refract: 0.3, dim: 0.55, snow: 0.2, vignette: 0.4, veil: 0.15, atmos: [0.05, 0.1, 0.2], edgeFrost: 0.75 };

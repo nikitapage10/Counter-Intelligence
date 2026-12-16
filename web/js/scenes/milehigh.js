@@ -40,6 +40,7 @@ const ROUTE_NAMES = Object.keys(ROUTES);
 
 export default class MileHighScene {
   static id = 'milehigh';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static cupArt = true;
   static title = 'Mile High';
   static kind = 'ambient';

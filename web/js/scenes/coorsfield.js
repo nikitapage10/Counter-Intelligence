@@ -41,6 +41,7 @@ const spot = (x, y) => [clamp(x, 560, 1180), clamp(y, 330, 650)];
 
 export default class CoorsFieldScene {
   static id = 'coorsfield';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static cupArt = true;
   static title = 'Coors Field';
   static kind = 'ambient';

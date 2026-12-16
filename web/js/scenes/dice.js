@@ -33,6 +33,7 @@ function ruleFor(a, b) {
 
 export default class DiceScene {
   static id = 'dice';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static title = 'Drinking Dice';
   static kind = 'game';
   static backdrop = { image: 'bg-bar.jpg', fx: 'still', dim: 0.75, snow: 0.18, vignette: 0.45, veil: 0.3, atmos: [0.22, 0.13, 0.06], edgeFrost: 0.4 };

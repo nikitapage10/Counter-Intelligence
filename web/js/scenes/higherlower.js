@@ -18,6 +18,7 @@ const PANELS = [
 
 export default class HigherLowerScene {
   static id = 'higherlower';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static title = 'Higher or Lower';
   static kind = 'game';
   static backdrop = { image: 'bg-felt.jpg', fx: 'still', dim: 0.78, snow: 0.12, vignette: 0.4, veil: 0.3, atmos: [0.2, 0.13, 0.07], edgeFrost: 0.35 };

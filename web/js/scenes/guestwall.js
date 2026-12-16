@@ -14,6 +14,7 @@
 import { PREVIEW } from '../net.js';
 import { Sparkles, glowSprite, clamp, rand, groove } from '../fx.js';
 import { sfx } from '../sfx.js';
+import { UI, glassPanel, qrPlate, easeOutBack } from '../ui-style.js';
 
 const EMOJI = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji"';
 export const TEXT_FONT = `system-ui, "Segoe UI", Arial, ${EMOJI}, sans-serif`;
@@ -116,18 +117,10 @@ function drawCard(ctx, app, title, t) {
   const net = app.net;
   const { w, h } = CARD;
   ctx.save();
-  // glow + glass panel
-  ctx.globalAlpha = 0.5 + 0.12 * Math.sin(t * 1.3);
-  ctx.drawImage(glowSprite('255,190,100', 128), -70, -70, w + 140, h + 140);
-  ctx.globalAlpha = 1;
-  rrect(ctx, 0, 0, w, h, 26);
-  ctx.fillStyle = 'rgba(12,14,30,0.86)';
-  ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = 'rgba(255,205,120,0.85)';
-  ctx.stroke();
+  // shared glass card with a slow breathing gold glow
+  glassPanel(ctx, 0, 0, w, h, { r: UI.r.lg, alpha: 0.9, line: 0.7, lineWidth: 2, glow: 0.22 + 0.1 * Math.sin(t * 1.3) });
   // title
-  ctx.fillStyle = '#fff3d6';
+  ctx.fillStyle = UI.text;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const tb = fitBlock(ctx, title, w - 36, 76, { max: 30, min: 24, weight: 800 });
@@ -139,24 +132,23 @@ function drawCard(ctx, app, title, t) {
   const url = net && net.guestUrl ? net.guestUrl : null;
   const qr = net && net.available && url && typeof net.qr === 'function' ? qrFor(net, url) : null;
   if (qr) {
-    ctx.fillStyle = '#fff';
-    rrect(ctx, qx, qy, q, q, 12);
-    ctx.fill();
+    // white plate: the code stays black on white and scannable
+    const pl = qrPlate(ctx, qx, qy, q, { r: UI.r.md, pad: 12 });
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(qr, qx + 12, qy + 12, q - 24, q - 24);
+    ctx.drawImage(qr, pl.x, pl.y, pl.s, pl.s);
     ctx.imageSmoothingEnabled = true;
-    ctx.fillStyle = '#bfe3ff';
+    ctx.fillStyle = `rgb(${UI.goldHi})`;
     ctx.font = `700 24px ${TEXT_FONT}`;
     ctx.fillText('Scan with your camera', w / 2, qy + q + 36);
     ctx.font = `600 20px ${TEXT_FONT}`;
-    ctx.fillStyle = 'rgba(255,240,215,0.8)';
+    ctx.fillStyle = UI.textDim;
     ctx.fillText('Wi-Fi or mobile data', w / 2, qy + q + 70);
   } else {
-    rrect(ctx, qx - 10, qy, q + 20, q + 70, 14);
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    rrect(ctx, qx - 10, qy, q + 20, q + 70, UI.r.md);
+    ctx.fillStyle = 'rgba(255,246,226,0.06)';
     ctx.fill();
     ctx.setLineDash([10, 8]);
-    ctx.strokeStyle = 'rgba(190,225,255,0.5)';
+    ctx.strokeStyle = `rgba(${UI.gold},0.45)`;
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.setLineDash([]);
@@ -166,7 +158,7 @@ function drawCard(ctx, app, title, t) {
       : 'No internet right now. Guest posts paused';
     const b = fitBlock(ctx, msg, q - 10, q + 40, { max: 26, min: 18, weight: 700 });
     ctx.font = b.font;
-    ctx.fillStyle = '#dcefff';
+    ctx.fillStyle = UI.text;
     const y0 = qy + (q + 70) / 2 - ((b.lines.length - 1) * b.lh) / 2;
     b.lines.forEach((l, i) => ctx.fillText(l, w / 2, y0 + i * b.lh));
   }
@@ -667,17 +659,10 @@ export function drawGuestTicker(ctx, app, t) {
   ctx.save();
   if (tick.side === 1) { ctx.translate(W, H); ctx.rotate(Math.PI); }
   ctx.globalAlpha = a;
-  ctx.translate(0, (1 - a) * 20);
-  // ribbon
-  const grd = ctx.createLinearGradient(x0, 0, x1, 0);
-  grd.addColorStop(0, 'rgba(40,18,6,0.88)');
-  grd.addColorStop(1, 'rgba(14,12,30,0.88)');
-  rrect(ctx, x0, cy - rh / 2, x1 - x0, rh, rh / 2);
-  ctx.fillStyle = grd;
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(255,200,120,0.75)';
-  ctx.stroke();
+  // slides up with a little spring on the way in, sinks away on the way out
+  ctx.translate(0, lt < 0.8 ? (1 - easeOutBack(lt / 0.8)) * 26 : (1 - a) * 20);
+  // ribbon: the shared glass pill
+  glassPanel(ctx, x0, cy - rh / 2, x1 - x0, rh, { r: rh / 2, alpha: 0.9, line: 0.7, lineWidth: 2, shadow: 0.5 });
   // little lantern icon
   const ix = x0 + pad + icon / 2;
   ctx.save();
@@ -701,10 +686,10 @@ export function drawGuestTicker(ctx, app, t) {
   const name = (m.name || 'Guest') + ':  ';
   ctx.font = `800 28px ${TEXT_FONT}`;
   const nameW = ctx.measureText(name).width;
-  ctx.fillStyle = '#ffd27a';
+  ctx.fillStyle = `rgb(${UI.goldHi})`;
   ctx.fillText(name, textX - scroll, cy + 1);
   ctx.font = `600 28px ${TEXT_FONT}`;
-  ctx.fillStyle = '#fff6e6';
+  ctx.fillStyle = UI.text;
   ctx.fillText(m.text, textX - scroll + nameW, cy + 1);
   ctx.restore();
   ctx.restore();

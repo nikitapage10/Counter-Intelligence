@@ -15,6 +15,7 @@ const MAX_SPARKS = 800;
 
 export default class HearthScene {
   static id = 'hearth';
+  static touchFx = { trails: false }; // touch FX layer: no finger trails (the scene draws its own)
   static cupArt = true;
   static title = 'Fireside';
   static kind = 'ambient';

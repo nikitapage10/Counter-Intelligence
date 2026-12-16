@@ -7,8 +7,9 @@
 
 import { sfx } from './sfx.js';
 import { loadImage } from './fx.js';
+import { UI, font, rr, soft, glassPanel, chip, badge, qrPlate, toastAt, easeOut, openSpring, pressScale, clamp01 } from './ui-style.js';
 import { teams, popularTeams, drawLogo, brighten } from './teams.js';
-import { BORDERS, TRANSITIONS, isNye, welcomeText } from './party.js';
+import { BORDERS, TRANSITIONS, isNye, welcomeText, transitionOf } from './party.js';
 import { PREVIEW } from './net.js';
 import { rulesFor } from './rules.js';
 import { STYLES } from './musicviz.js';
@@ -16,8 +17,8 @@ import { STYLES } from './musicviz.js';
 const HOLD = 0.7;
 const PW = 1000, PH = 880; // panel size in its own (rotated) frame
 const KEYS = ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'];
-const GOLD = '255,206,84';
-const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+const GOLD = UI.gold;
+const CLOSE_TIME = 0.17;
 const PER_PAGE = 12;
 const PALETTES = { scene: 'Match scene', ice: 'Ice', aurora: 'Aurora', sunset: 'Sunset', party: 'Party', candle: 'Candle', white: 'White', random: 'Random' };
 
@@ -34,6 +35,13 @@ export class TableUI {
     this.flash = null;
     this.thumbs = {};
     this.openT = 0;
+    this.closing = null;   // { panel, t }: the panel that is animating away
+    this.hoverPts = [];    // hands above the table (canvas px), for the hover lift
+    this.hoverK = {};      // smoothed hover amount per button id
+    this.pillPress = [-1, -1]; // time the menu pills last fired (spring)
+    this.rulesPress = -1;
+    this.tabX = null;      // animated position of the gold tab indicator
+    this.tabT = 1;         // time since the tab changed (content fades in)
   }
 
   get open() { return !!this.panel; }
@@ -67,9 +75,10 @@ export class TableUI {
   openRules(facing) {
     const S = this.app.scene.constructor;
     this.panel = { kind: 'rules', facing, title: `How to play ${S.title}`, rules: rulesFor(S) };
-    this.openT = 0;
+    this.opened();
     this.cool = 0.4;
-    sfx.play('whoosh', { vol: 0.4 });
+    this.rulesPress = this.time;
+    sfx.play('whoosh', { vol: 0.3 });
   }
 
   // ---------------------------------------------------------------- input
@@ -77,8 +86,10 @@ export class TableUI {
   update(dt, field) {
     this.time += dt;
     this.openT += dt;
+    this.tabT += dt;
     this.cool -= dt;
-    if (this.flash) this.flash.t -= dt;
+    if (this.closing && (this.closing.t += dt) > CLOSE_TIME) this.closing = null;
+    this.hoverPts = field.hovers.map((t) => [t.x * this.W, t.y * this.H]);
     const pts = field.touches.map((t) => [t.x * this.W, t.y * this.H]);
     const fresh = pts.filter(([x, y]) => !this.prev.some(([px, py]) => Math.hypot(px - x, py - y) < 70));
     this.prev = pts;
@@ -91,6 +102,7 @@ export class TableUI {
         holding ||= on;
         if (this.hold[i] >= HOLD) {
           this.hold[i] = 0;
+          this.pillPress[i] = this.time;
           if (this.app.party.locked && !this.app.party.preview) this.app.ui.toast('The table is locked for the Ball Drop. Back after midnight!');
           else this.openMenu(b.facing);
         }
@@ -108,9 +120,9 @@ export class TableUI {
         const [lx, ly] = this.toLocal(f, x, y);
         const hit = this.buttons().find((b) => b.press && lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h);
         if (hit) {
-          this.flash = { id: hit.id || hit.label, t: 0.22 };
+          this.flash = { id: hit.id || hit.label, at: this.time };
           this.cool = 0.12;
-          sfx.play('click', { x: x / this.W });
+          sfx.play('tap', { x: x / this.W, pitch: hit.accent ? 0.84 : hit.type === 'key' ? 1.12 : 1 });
           hit.press();
           break;
         }
@@ -126,29 +138,40 @@ export class TableUI {
     const cur = this.app.scene.constructor, tab = (cur.kind || 'ambient') === 'game' ? 'game' : 'ambient';
     const list = this.sceneTiles(tab), idx = list.findIndex(({ i }) => i === this.app.sceneIndex);
     this.panel = { kind: 'menu', facing, tab, page: Math.max(0, Math.floor(idx / PER_PAGE)) };
+    this.opened();
+    sfx.play('whoosh', { vol: 0.4 });
+  }
+
+  // a new panel starts its open animation (and replaces any panel still animating away)
+  opened() {
     this.openT = 0;
-    sfx.play('whoosh', { vol: 0.5 });
+    this.closing = null;
+    this.tabX = null;
+    this.tabT = 1;
+    this.flash = null;
   }
 
   openTeamSearch(facing, title, onPick) {
     this.panel = { kind: 'search', facing, title, onPick, q: '' };
-    this.openT = 0;
-    sfx.play('whoosh', { vol: 0.5 });
+    this.opened();
+    sfx.play('whoosh', { vol: 0.4 });
   }
 
   // Free text (e.g. a player's name) with the same on-table keyboard.
   openTextInput(facing, title, initial, onDone) {
     this.panel = { kind: 'text', facing, title, onDone, q: (initial || '').toUpperCase() };
-    this.openT = 0;
-    sfx.play('whoosh', { vol: 0.5 });
+    this.opened();
+    sfx.play('whoosh', { vol: 0.4 });
   }
 
   // The host's phone remote: a big QR code (it controls the table, so it lives in the menu, not on the wall).
   openQr(facing) {
     this.panel = { kind: 'qr', facing, title: 'Your phone remote' };
+    this.opened();
   }
 
   close() {
+    if (this.panel) this.closing = { panel: this.panel, t: 0, flash: this.flash };
     this.panel = null;
     this.prev = [];
   }
@@ -172,7 +195,7 @@ export class TableUI {
     if (p.kind === 'menu') {
       // segmented tabs
       const tabs = [['ambient', 'Scenes'], ['game', 'Games'], ['music', 'Music'], ['party', 'Party']], tw = 200;
-      tabs.forEach(([k, label], i) => add({ type: 'tab', id: 'tab' + k, label, x: L + 6 + i * tw, y: T + 130, w: tw, h: 60, on: p.tab === k, press: () => { p.tab = k; p.page = 0; } }));
+      tabs.forEach(([k, label], i) => add({ type: 'tab', id: 'tab' + k, label, x: L + 6 + i * tw, y: T + 130, w: tw, h: 60, on: p.tab === k, press: () => { if (p.tab !== k) this.tabT = 0; p.tab = k; p.page = 0; } }));
 
       if (p.tab === 'music') this.musicButtons(add, L, T, R);
       else if (p.tab === 'party') this.partyButtons(add, L, T, R);
@@ -185,8 +208,8 @@ export class TableUI {
         });
         if (pages > 1) {
           const y = T + 222 + 3 * (th + gap) + 4;
-          add({ type: 'page', id: 'pgprev', label: '‹', x: L, y, w: 70, h: 52, dim: p.page === 0, press: () => (p.page = Math.max(0, p.page - 1)) });
-          add({ type: 'page', id: 'pgnext', label: '›', x: R - 70, y, w: 70, h: 52, dim: p.page >= pages - 1, press: () => (p.page = Math.min(pages - 1, p.page + 1)) });
+          add({ type: 'page', id: 'pgprev', label: '‹', x: L, y, w: 70, h: 52, dim: p.page === 0, press: () => { if (p.page > 0) this.tabT = 0; p.page = Math.max(0, p.page - 1); } });
+          add({ type: 'page', id: 'pgnext', label: '›', x: R - 70, y, w: 70, h: 52, dim: p.page >= pages - 1, press: () => { if (p.page < pages - 1) this.tabT = 0; p.page = Math.min(pages - 1, p.page + 1); } });
           add({ type: 'dots', x: 0, y: y + 26, w: 0, h: 0, n: pages, cur: p.page });
         }
       }
@@ -261,13 +284,21 @@ export class TableUI {
       items.forEach((it, i) => add({ type: 'chip', h: 62, small: items.length > 4, ...it, x: L + i * (w + 12), y: y + 22, w }));
     };
     const mins = c.autopilotMin || 4;
-    row('AUTOPILOT · rotates scenes when nobody is touching · PHONE REMOTE', T + 222, [
+    // Clear wall: first tap asks, second (within 3 s) hides every photo and note; then Undo for a while
+    const now = performance.now(), ask = now - (this._wallAsk || -1e9) < 3000, undo = now - (this._wallDone || -1e9) < 20000;
+    row('AUTOPILOT · rotates scenes when nobody is touching · PHONE REMOTE · GUEST WALL', T + 222, [
       { id: 'ap', label: c.autopilot ? 'Autopilot on' : 'Autopilot off', on: !!c.autopilot, accent: !c.autopilot, press: () => app.toggleAutopilot() },
       ...[2, 4, 8].map((m) => ({ id: 'apm' + m, label: `Every ${m} min`, on: mins === m, press: () => { c.autopilotMin = m; app.saveConfig(); } })),
       { id: 'phone', label: 'Phone remote', accent: true, press: () => this.openQr(facing) },
+      undo && !ask
+        ? { id: 'wall', label: 'Undo clear', press: () => { this._wallDone = 0; app.remoteCommand('unclearwall'); } }
+        : { id: 'wall', label: ask ? 'Sure? Clear' : 'Clear wall', on: ask, warn: ask, press: () => {
+          if (ask) { this._wallAsk = 0; this._wallDone = performance.now(); app.remoteCommand('clearwall'); }
+          else { this._wallAsk = performance.now(); app.ui.toast('Tap again to clear every photo and note from the wall'); }
+        } },
     ]);
     row('BORDER', T + 330, Object.entries(BORDERS).map(([k, v]) => ({ id: 'bd' + k, label: v, on: (c.border || 'off') === k, press: () => app.cycleOption('border', BORDERS, k) })));
-    row('SCENE TRANSITIONS', T + 438, Object.entries(TRANSITIONS).map(([k, v]) => ({ id: 'tr' + k, label: v, on: (c.transition || 'random') === k, press: () => app.cycleOption('transition', TRANSITIONS, k) })));
+    row('SCENE TRANSITIONS', T + 438, Object.entries(TRANSITIONS).map(([k, v]) => ({ id: 'tr' + k, label: v, on: transitionOf(c) === k, press: () => app.cycleOption('transition', TRANSITIONS, k) })));
     row("WELCOME · THEME · BALL DROP (the table locks at 11:45 for the show)", T + 546, [
       { id: 'wshow', label: 'Show it now', press: () => { this.close(); party.showWelcome(); } },
       { id: 'theme', label: isNye(c) ? "New Year's" : 'Christmas', on: true, press: () => app.setTheme(isNye(c) ? 'christmas' : 'newyear') },
@@ -306,77 +337,137 @@ export class TableUI {
 
   // ---------------------------------------------------------------- drawing
   render(ctx) {
+    if (this.panel) this.renderPanel(ctx, this.panel, this.openT, 0);
+    else {
+      if (this.closing) {
+        // draw the closing panel with its own buttons (buttons() reads this.panel)
+        const keep = this.flash;
+        this.panel = this.closing.panel;
+        this.flash = this.closing.flash;
+        try { this.renderPanel(ctx, this.panel, 1, this.closing.t / CLOSE_TIME); } finally { this.panel = null; this.flash = keep; }
+      }
+      this.renderMenuButtons(ctx);
+    }
+    this.renderToast(ctx);
+  }
+
+  // A panel: the backdrop dims, the glass panel springs up from the viewer's side (scale overshoot + fade +
+  // slide); closing fades, shrinks a touch and slides back down.
+  renderPanel(ctx, p, openT, closeK) {
     const { W, H } = this;
-    if (!this.panel) return this.renderMenuButtons(ctx);
-    const p = this.panel, k = Math.min(1, this.openT / 0.18), ease = 1 - (1 - k) ** 3;
+    const inK = easeOut(openT / 0.2), outK = easeOut(closeK);
+    const vis = inK * (1 - outK);
+    if (vis <= 0.001) return;
+    const sc = closeK > 0 ? 1 - 0.05 * outK : 0.9 + 0.1 * openSpring(openT);
+    const slide = closeK > 0 ? 26 * outK : 40 * (1 - easeOut(openT / 0.32));
 
     ctx.save();
-    ctx.fillStyle = `rgba(2,4,10,${0.6 * ease})`;
+    ctx.fillStyle = `rgba(3,3,8,${0.58 * vis})`;
     ctx.fillRect(0, 0, W, H);
     const f = this.frame(p.facing);
     ctx.translate(f.cx, f.cy);
     ctx.rotate(f.rot);
-    ctx.scale(f.s * (0.96 + 0.04 * ease), f.s * (0.96 + 0.04 * ease));
-    ctx.globalAlpha = ease;
+    ctx.scale(f.s * sc, f.s * sc);
+    ctx.translate(0, slide);
+    ctx.globalAlpha = vis;
 
-    // glass panel with a soft top highlight
-    ctx.fillStyle = 'rgba(12,16,28,0.96)';
-    rr(ctx, -PW / 2, -PH / 2, PW, PH, 40);
-    ctx.fill();
-    const hl = ctx.createLinearGradient(0, -PH / 2, 0, -PH / 2 + 200);
-    hl.addColorStop(0, 'rgba(255,255,255,0.06)');
-    hl.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = hl;
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.10)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    glassPanel(ctx, -PW / 2, -PH / 2, PW, PH, { r: UI.r.xl, alpha: 0.93, line: 0.45, shadow: 0.7 });
 
     // header
     const L = -PW / 2 + 40, T = -PH / 2;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = '#fff';
-    ctx.font = `800 40px ${FONT}`;
+    ctx.fillStyle = UI.text;
+    ctx.font = font(40, 800);
     ctx.fillText(p.kind === 'menu' ? 'Counter Intelligence' : p.title, L, T + 74);
-    ctx.fillStyle = 'rgba(200,214,240,0.55)';
-    ctx.font = `500 21px ${FONT}`;
+    ctx.fillStyle = UI.textDim;
+    ctx.font = font(21, 500);
     const sub = p.kind === 'qr' ? 'Scan with your phone camera. Keep it to yourself: it controls the table.' : p.kind === 'rules' ? p.rules.goal : p.kind === 'text' ? 'Type, then tap Done' : p.kind === 'search' ? 'Type a school · 1,200 NCAA teams'
       : p.tab === 'music' ? 'Make every scene react to the music'
         : p.tab === 'party' ? 'Keep the night running by itself'
         : `Now playing: ${this.app.scene.constructor.title}`;
     ctx.fillText(sub, L, T + 106);
+
+    const btns = this.buttons();
     if (p.kind === 'menu') {
-      // tab track
-      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      // tab track with a gold indicator that glides to the chosen tab
       rr(ctx, L, T + 124, 812, 72, 36);
+      ctx.fillStyle = 'rgba(255,246,226,0.06)';
       ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = `rgba(${GOLD},0.14)`;
+      ctx.stroke();
+      const on = btns.find((b) => b.type === 'tab' && b.on);
+      if (on) {
+        if (this.tabX == null || closeK > 0) this.tabX = on.x;
+        this.tabX += (on.x - this.tabX) * Math.min(1, (this.app._dt || 0.016) * 16);
+        if (Math.abs(on.x - this.tabX) < 0.5) this.tabX = on.x;
+        const pr = this.flash && this.flash.id === on.id ? this.time - this.flash.at : -1;
+        chip(ctx, this.tabX, on.y, on.w, on.h, { state: 'accent', press: pr });
+      }
     }
 
     if (p.kind === 'qr') this.drawQr(ctx, T);
     if (p.kind === 'rules') this.drawRules(ctx, p.rules.lines, L, T + 160, PW - 80);
-    for (const b of this.buttons()) this.drawButton(ctx, b);
+    // content below the tabs fades + slides in when the tab or page changes
+    const ck = easeOut(this.tabT / 0.22);
+    for (const b of btns) {
+      const content = p.kind === 'menu' && b.y > T + 200 && b.y < PH / 2 - 110;
+      if (content && ck < 1) {
+        ctx.save();
+        ctx.globalAlpha *= ck;
+        ctx.translate(0, (1 - ck) * 18);
+        this.drawButton(ctx, b, f);
+        ctx.restore();
+      } else this.drawButton(ctx, b, f);
+    }
     ctx.restore();
+  }
+
+  // The toast (see UI.toast in main.js): along both long sides when nothing is open, or as a tab on the
+  // top edge of the open panel, facing whoever is using it.
+  renderToast(ctx) {
+    const ui = this.app.ui, ts = ui && ui.toastState;
+    if (!ts) return;
+    const age = (performance.now() - ts.t0) / 1000, dur = ts.dur / 1000;
+    if (age > dur + 0.3) return;
+    const outK = age > dur ? (age - dur) / 0.3 : 0;
+    const { W, H } = this;
+    if (this.panel) {
+      const f = this.frame(this.panel.facing);
+      ctx.save();
+      ctx.translate(f.cx, f.cy);
+      ctx.rotate(f.rot);
+      ctx.scale(f.s, f.s);
+      toastAt(ctx, 0, -PH / 2 - 2, ts.text, age, outK, PW - 160);
+      ctx.restore();
+      return;
+    }
+    for (const top of [false, true]) {
+      ctx.save();
+      if (top) { ctx.translate(W, H); ctx.rotate(Math.PI); }
+      toastAt(ctx, W / 2, H - 134, ts.text, age, outK, 1100);
+      ctx.restore();
+    }
   }
 
   drawQr(ctx, T) {
     const net = this.app.net, url = net && net.remoteUrl;
     ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
     if (!url) {
-      ctx.fillStyle = '#fff'; ctx.font = `600 30px ${FONT}`;
+      ctx.fillStyle = UI.text; ctx.font = font(30, 600);
       ctx.fillText('Phone remote is not available', 0, 0);
       return;
     }
     if (!this._qr || this._qrUrl !== url) { this._qr = net.qr(url); this._qrUrl = url; }
     const S = 440, y = T + 150;
-    ctx.fillStyle = '#fff';
-    rr(ctx, -S / 2 - 24, y - 24, S + 48, S + 48, 28);
-    ctx.fill();
+    const q = qrPlate(ctx, -S / 2 - 24, y - 24, S + 48, { r: UI.r.lg, pad: 24 });
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this._qr, -S / 2, y, S, S);
+    ctx.drawImage(this._qr, q.x, q.y, q.s, q.s);
     ctx.imageSmoothingEnabled = true;
-    ctx.fillStyle = net.available ? 'rgba(140,240,170,0.9)' : 'rgba(255,190,120,0.9)';
-    ctx.font = `600 22px ${FONT}`;
+    ctx.fillStyle = net.available ? `rgba(${UI.green},0.95)` : 'rgba(255,196,130,0.95)';
+    ctx.font = font(22, 600);
     ctx.fillText(net.available ? 'Connected · works on Wi-Fi or mobile data' : PREVIEW ? 'Preview: the remote works when the app runs on the laptop (start.bat)' : 'No internet on the laptop right now', 0, y + S + 62);
   }
 
@@ -394,146 +485,158 @@ export class TableUI {
       return out;
     };
     for (; fs >= 20; fs -= 2) {
-      ctx.font = `500 ${fs}px ${FONT}`;
+      ctx.font = font(fs, 500);
       rows = lines.map(wrap);
       const h = rows.reduce((a, r) => a + r.length * fs * 1.3 + fs * 0.6, 0);
       if (h < PH / 2 - 130 - top) break;
     }
     let y = top + fs;
-    ctx.textBaseline = 'alphabetic';
     rows.forEach((r, i) => {
-      ctx.fillStyle = `rgba(${GOLD},1)`;
-      ctx.beginPath(); ctx.arc(L + 18, y - fs * 0.35, fs * 0.62, 0, 6.283); ctx.fill();
-      ctx.fillStyle = '#1a1406';
-      ctx.font = `800 ${Math.round(fs * 0.7)}px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(String(i + 1), L + 18, y - fs * 0.1);
+      // each rule slides in a beat after the one before
+      const k = easeOut((this.openT - 0.08 - i * 0.05) / 0.3);
+      ctx.save();
+      ctx.globalAlpha *= k;
+      ctx.translate((1 - k) * 24, 0);
+      badge(ctx, L + 18, y - fs * 0.35, fs * 0.62, String(i + 1));
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#eef2fb';
-      ctx.font = `500 ${fs}px ${FONT}`;
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = UI.text;
+      ctx.font = font(fs, 500);
       r.forEach((line) => { ctx.fillText(line, L + 60, y); y += fs * 1.3; });
+      ctx.restore();
       y += fs * 0.6;
     });
   }
 
-  drawButton(ctx, b) {
-    const pressed = this.flash && this.flash.t > 0 && this.flash.id === (b.id || b.label);
+  // How much a hand hovers over button b (0..1, eased), from the hover points in panel-local coordinates.
+  hoverOf(b, f) {
+    const id = b.id || b.label;
+    if (!id || !b.press) return 0;
+    const over = this.hoverPts.some(([x, y]) => { const [lx, ly] = this.toLocal(f, x, y); return lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h; });
+    const k = this.hoverK[id] || 0, nk = k + ((over ? 1 : 0) - k) * Math.min(1, (this.app._dt || 0.016) * 12);
+    this.hoverK[id] = nk < 0.01 ? 0 : nk;
+    return this.hoverK[id];
+  }
+
+  drawButton(ctx, b, f) {
+    const pr = this.flash && this.flash.id === (b.id || b.label) ? this.time - this.flash.at : -1;
+    const pressed = pr >= 0 && pr < 0.25;
+    const hov = f ? this.hoverOf(b, f) : 0;
     const P = this.panel;
     ctx.save();
     ctx.textBaseline = 'middle';
-    if (pressed) { ctx.translate(b.x + b.w / 2, b.y + b.h / 2); ctx.scale(0.96, 0.96); ctx.translate(-(b.x + b.w / 2), -(b.y + b.h / 2)); }
     switch (b.type) {
       case 'label':
-        ctx.fillStyle = 'rgba(200,214,240,0.5)';
-        ctx.font = `700 17px ${FONT}`;
+        ctx.fillStyle = `rgba(${GOLD},0.72)`;
+        ctx.font = font(16, 700);
         ctx.textAlign = 'left';
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '0.6px';
         ctx.fillText(b.label, b.x, b.y);
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
         break;
       case 'close': {
-        ctx.fillStyle = 'rgba(255,255,255,0.08)';
-        ctx.beginPath(); ctx.arc(b.x + b.w / 2, b.y + b.h / 2, b.w / 2, 0, 6.283); ctx.fill();
-        ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+        const cx = b.x + b.w / 2, cy = b.y + b.h / 2, s = pressScale(pr) * (1 + hov * 0.06);
+        ctx.translate(cx, cy); ctx.scale(s, s); ctx.rotate(hov * 0.25);
+        ctx.fillStyle = `rgba(255,246,226,${0.08 + hov * 0.08})`;
+        ctx.beginPath(); ctx.arc(0, 0, b.w / 2, 0, 6.283); ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = `rgba(${GOLD},${0.3 + hov * 0.5})`;
+        ctx.stroke();
+        ctx.strokeStyle = UI.text;
         ctx.lineWidth = 4;
         ctx.lineCap = 'round';
-        const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-        ctx.beginPath(); ctx.moveTo(cx - 11, cy - 11); ctx.lineTo(cx + 11, cy + 11); ctx.moveTo(cx + 11, cy - 11); ctx.lineTo(cx - 11, cy + 11); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-11, -11); ctx.lineTo(11, 11); ctx.moveTo(11, -11); ctx.lineTo(-11, 11); ctx.stroke();
         break;
       }
-      case 'tab':
-        if (b.on) { ctx.fillStyle = `rgb(${GOLD})`; rr(ctx, b.x, b.y, b.w, b.h, 30); ctx.fill(); }
-        ctx.fillStyle = b.on ? '#14110a' : 'rgba(235,240,255,0.75)';
-        ctx.font = `700 26px ${FONT}`;
+      case 'tab': {
+        // the gold indicator is drawn by renderPanel; here only the label (+ a hover sheen)
+        if (hov > 0.01 && !b.on) { rr(ctx, b.x + 4, b.y + 4, b.w - 8, b.h - 8, 26); ctx.fillStyle = `rgba(255,246,226,${0.07 * hov})`; ctx.fill(); }
+        const atTab = this.tabX != null && Math.abs(this.tabX - b.x) < b.w * 0.5;
+        ctx.fillStyle = b.on && atTab ? UI.ink : `rgba(${UI.champagne},${0.72 + hov * 0.25})`;
+        ctx.font = font(26, 700);
         ctx.textAlign = 'center';
-        ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1);
+        const s = pressScale(pr);
+        ctx.translate(b.x + b.w / 2, b.y + b.h / 2 + 1); ctx.scale(s, s);
+        ctx.fillText(b.label, 0, 0);
         break;
-      case 'tile': this.drawTile(ctx, b); break;
+      }
+      case 'tile': this.drawTile(ctx, b, pr, hov); break;
       case 'page':
-        ctx.globalAlpha *= b.dim ? 0.3 : 1;
-        ctx.fillStyle = 'rgba(255,255,255,0.08)';
-        rr(ctx, b.x, b.y, b.w, b.h, 26); ctx.fill();
-        ctx.fillStyle = '#fff';
-        ctx.font = `700 40px ${FONT}`;
-        ctx.textAlign = 'center';
-        ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 - 2);
+        chip(ctx, b.x, b.y, b.w, b.h, { label: b.label, size: 40, press: pr, hover: hov, dim: b.dim });
         break;
       case 'dots':
         for (let i = 0; i < b.n; i++) {
-          ctx.fillStyle = i === b.cur ? `rgb(${GOLD})` : 'rgba(255,255,255,0.25)';
-          ctx.beginPath(); ctx.arc(b.x + (i - (b.n - 1) / 2) * 26, b.y, i === b.cur ? 7 : 5, 0, 6.283); ctx.fill();
+          ctx.fillStyle = i === b.cur ? `rgb(${GOLD})` : 'rgba(255,246,226,0.25)';
+          if (i === b.cur) { rr(ctx, b.x + (i - (b.n - 1) / 2) * 26 - 12, b.y - 6, 24, 12, 6); ctx.fill(); } else { ctx.beginPath(); ctx.arc(b.x + (i - (b.n - 1) / 2) * 26, b.y, 5, 0, 6.283); ctx.fill(); }
         }
         break;
-      case 'chip': {
-        const on = b.on || pressed;
-        ctx.fillStyle = b.accent ? `rgba(${GOLD},0.95)` : on ? `rgba(${GOLD},0.16)` : 'rgba(255,255,255,0.06)';
-        rr(ctx, b.x, b.y, b.w, b.h, b.h / 2); ctx.fill();
-        if (!b.accent) {
-          ctx.strokeStyle = on ? `rgba(${GOLD},0.9)` : 'rgba(255,255,255,0.08)';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        }
-        ctx.fillStyle = b.accent ? '#14110a' : on ? `rgb(${GOLD})` : 'rgba(235,240,255,0.88)';
-        const txt = (b.icon ? b.icon + '  ' : '') + b.label;
-        let fs = b.small || b.label.length > 13 ? 22 : 24;
-        ctx.font = `700 ${fs}px ${FONT}`;
-        while (fs > 15 && ctx.measureText(txt).width > b.w - 28) ctx.font = `700 ${--fs}px ${FONT}`;
-        ctx.textAlign = 'center';
-        ctx.fillText(txt, b.x + b.w / 2, b.y + b.h / 2 + 1);
+      case 'chip':
+        chip(ctx, b.x, b.y, b.w, b.h, { label: b.label, icon: b.icon, state: b.warn ? 'warn' : b.accent ? 'accent' : b.on ? 'on' : 'idle', press: pr, hover: hov, size: b.small || b.label.length > 13 ? 22 : 24 });
         break;
-      }
       case 'field': {
-        ctx.fillStyle = 'rgba(255,255,255,0.06)';
-        rr(ctx, b.x, b.y, b.w, b.h, b.h / 2); ctx.fill();
-        ctx.strokeStyle = `rgba(${GOLD},0.75)`;
-        ctx.lineWidth = 2.5;
+        rr(ctx, b.x, b.y, b.w, b.h, b.h / 2);
+        ctx.fillStyle = 'rgba(255,246,226,0.06)';
+        ctx.fill();
+        ctx.strokeStyle = `rgba(${GOLD},${0.6 + 0.2 * Math.sin(this.time * 3)})`;
+        ctx.lineWidth = 2;
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(235,240,255,0.6)';
+        ctx.strokeStyle = `rgba(${UI.champagne},0.6)`;
         ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
         ctx.beginPath(); ctx.arc(b.x + 44, b.y + b.h / 2 - 3, 13, 0, 6.283); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(b.x + 53, b.y + b.h / 2 + 7); ctx.lineTo(b.x + 63, b.y + b.h / 2 + 17); ctx.stroke();
-        const q = P.q, caret = Math.floor(this.time * 2) % 2 ? '|' : '';
-        ctx.fillStyle = q ? '#fff' : 'rgba(235,240,255,0.35)';
-        ctx.font = `700 36px ${FONT}`;
+        const q = P.q;
+        ctx.fillStyle = q ? UI.text : UI.textFaint;
+        ctx.font = font(36, 700);
         ctx.textAlign = 'left';
-        ctx.fillText(q ? q + caret : P.kind === 'text' ? 'Type a name…' : 'Search schools…', b.x + 84, b.y + b.h / 2 + 1);
+        const tx = b.x + 84, label = q || (P.kind === 'text' ? 'Type a name…' : 'Search schools…');
+        ctx.fillText(label, tx, b.y + b.h / 2 + 1);
+        // soft blinking caret
+        const ca = 0.5 + 0.5 * Math.cos(this.time * 5);
+        ctx.fillStyle = `rgba(${GOLD},${ca})`;
+        ctx.fillRect(tx + (q ? ctx.measureText(q).width + 4 : -6), b.y + 20, 3, b.h - 40);
         break;
       }
       case 'result': {
-        const t = b.team;
-        ctx.fillStyle = pressed ? `rgba(${GOLD},0.2)` : 'rgba(255,255,255,0.05)';
-        rr(ctx, b.x, b.y, b.w, b.h, 20); ctx.fill();
+        const t = b.team, s = pressScale(pr), lift = hov * 3;
+        ctx.translate(b.x + b.w / 2, b.y + b.h / 2 - lift); ctx.scale(s, s); ctx.translate(-(b.x + b.w / 2), -(b.y + b.h / 2));
+        rr(ctx, b.x, b.y, b.w, b.h, UI.r.md);
+        ctx.fillStyle = pressed ? `rgba(${GOLD},0.2)` : `rgba(255,246,226,${0.05 + hov * 0.05})`;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = `rgba(${GOLD},${0.12 + hov * 0.4})`;
+        ctx.stroke();
         ctx.fillStyle = brighten(t.color, 0.35);
         rr(ctx, b.x + 10, b.y + 14, 6, b.h - 28, 3); ctx.fill();
         drawLogo(ctx, t, b.x + 58, b.y + b.h / 2, 56);
-        ctx.fillStyle = '#eef3ff';
+        ctx.fillStyle = UI.text;
         ctx.textAlign = 'left';
-        ctx.font = `700 ${t.name.length > 22 ? 22 : 26}px ${FONT}`;
+        ctx.font = font(t.name.length > 22 ? 22 : 26, 700);
         ctx.fillText(t.name.length > 30 ? t.name.slice(0, 29) + '…' : t.name, b.x + 98, b.y + b.h / 2 + 1);
         break;
       }
-      case 'key': {
-        ctx.fillStyle = b.accent ? `rgba(${GOLD},0.95)` : pressed ? `rgba(${GOLD},0.35)` : b.special ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.07)';
-        rr(ctx, b.x, b.y, b.w, b.h, 16); ctx.fill();
-        ctx.fillStyle = 'rgba(0,0,0,0.25)';
-        rr(ctx, b.x, b.y + b.h - 4, b.w, 4, 2); ctx.fill();
-        ctx.fillStyle = b.accent ? '#14110a' : '#f2f5ff';
-        ctx.font = `${b.label.length === 1 ? 700 : 600} ${b.label.length === 1 ? 36 : 26}px ${FONT}`;
-        ctx.textAlign = 'center';
-        ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1);
+      case 'key':
+        chip(ctx, b.x, b.y, b.w, b.h, { label: b.label, r: UI.r.sm, state: b.accent ? 'accent' : 'idle', press: pr, hover: hov, size: b.label.length === 1 ? 36 : 26, weight: b.label.length === 1 ? 700 : 600 });
         break;
-      }
     }
     ctx.restore();
   }
 
   // Scene tile: the scene's own photo, a dark fade at the bottom, the title, and a NOW badge.
-  drawTile(ctx, b) {
-    const img = this.thumb(b.S), r = 18;
+  drawTile(ctx, b, pr = -1, hov = 0) {
+    const img = this.thumb(b.S), r = UI.r.md;
+    const s = pressScale(pr) * (1 + hov * 0.03);
+    ctx.save();
+    ctx.translate(b.x + b.w / 2, b.y + b.h / 2 - hov * 4);
+    ctx.scale(s, s);
+    ctx.translate(-(b.x + b.w / 2), -(b.y + b.h / 2));
+    if (b.on || hov > 0.01) soft(ctx, b.x, b.y, b.w, b.h, { color: GOLD, r, blur: 14, alpha: (b.on ? 0.45 : 0) + hov * 0.4 });
     ctx.save();
     rr(ctx, b.x, b.y, b.w, b.h, r);
     ctx.clip();
     if (img && img.ready) {
-      const s = Math.max(b.w / img.width, b.h / img.height);
-      ctx.drawImage(img, b.x + (b.w - img.width * s) / 2, b.y + (b.h - img.height * s) / 2, img.width * s, img.height * s);
+      const k = Math.max(b.w / img.width, b.h / img.height);
+      ctx.drawImage(img, b.x + (b.w - img.width * k) / 2, b.y + (b.h - img.height * k) / 2, img.width * k, img.height * k);
     } else {
       const g = ctx.createLinearGradient(b.x, b.y, b.x + b.w, b.y + b.h);
       const hue = [...b.S.id].reduce((a, ch) => a + ch.charCodeAt(0) * 7, 0) % 360;
@@ -547,87 +650,75 @@ export class TableUI {
     fade.addColorStop(1, 'rgba(0,0,0,0.85)');
     ctx.fillStyle = fade;
     ctx.fillRect(b.x, b.y, b.w, b.h);
-    ctx.fillStyle = '#fff';
+    if (pr >= 0 && pr < 0.3) { ctx.fillStyle = `rgba(${UI.goldHi},${0.3 * (1 - pr / 0.3)})`; ctx.fillRect(b.x, b.y, b.w, b.h); }
+    ctx.fillStyle = UI.text;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     let fs = 24;
-    ctx.font = `750 ${fs}px ${FONT}`;
-    while (fs > 16 && ctx.measureText(b.label).width > b.w - 26) ctx.font = `750 ${--fs}px ${FONT}`;
+    ctx.font = font(fs, 750);
+    while (fs > 16 && ctx.measureText(b.label).width > b.w - 26) ctx.font = font(--fs, 750);
     ctx.fillText(b.label, b.x + 14, b.y + b.h - 16);
     ctx.restore();
-    if (b.on) {
-      ctx.strokeStyle = `rgb(${GOLD})`;
-      ctx.lineWidth = 4;
-      rr(ctx, b.x - 2, b.y - 2, b.w + 4, b.h + 4, r + 2);
-      ctx.stroke();
-      ctx.fillStyle = `rgb(${GOLD})`;
-      rr(ctx, b.x + b.w - 70, b.y + 10, 58, 26, 13);
-      ctx.fill();
-      ctx.fillStyle = '#14110a';
-      ctx.font = `800 15px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('NOW', b.x + b.w - 41, b.y + 24);
-    }
+    rr(ctx, b.x, b.y, b.w, b.h, r);
+    ctx.lineWidth = b.on ? 3.5 : 1.5;
+    ctx.strokeStyle = b.on ? `rgb(${GOLD})` : `rgba(${GOLD},${0.14 + hov * 0.5})`;
+    ctx.stroke();
+    if (b.on) chip(ctx, b.x + b.w - 70, b.y + 10, 58, 26, { label: 'NOW', state: 'accent', size: 15, weight: 800 });
+    ctx.restore();
   }
 
+  // "Hold for menu" pills (gold fill grows while held, springs when the menu opens) and "Rules" pills.
   renderMenuButtons(ctx) {
+    const hov = (x, y, w, h) => this.hoverPts.some(([px, py]) => Math.abs(px - x) < w && Math.abs(py - y) < h);
+    const dt = this.app._dt || 0.016, ease = (key, on) => (this.hoverK[key] = (this.hoverK[key] || 0) + ((on ? 1 : 0) - (this.hoverK[key] || 0)) * Math.min(1, dt * 10));
     for (const b of this.rulesButtons()) {
+      const h = ease('rules' + b.facing, hov(b.x, b.y, 80, 44));
       ctx.save();
       ctx.translate(b.x, b.y);
       if (b.facing === 'top') ctx.rotate(Math.PI);
-      ctx.globalAlpha = 0.75;
-      ctx.fillStyle = 'rgba(10,14,24,0.78)';
-      rr(ctx, -66, -30, 132, 60, 30);
-      ctx.fill();
-      ctx.strokeStyle = `rgba(${GOLD},0.55)`;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = `rgba(${GOLD},1)`;
-      ctx.beginPath(); ctx.arc(-34, 0, 14, 0, 6.283); ctx.fill();
-      ctx.fillStyle = '#1a1406';
-      ctx.font = `800 19px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('?', -34, 1);
-      ctx.fillStyle = '#fff';
-      ctx.font = `700 21px ${FONT}`;
+      ctx.globalAlpha = 0.8 + 0.2 * h;
+      chip(ctx, -66, -30, 132, 60, { solid: true, hover: h, press: this.time - this.rulesPress });
+      const lift = h * 3;
+      badge(ctx, -34, -lift, 14, '?');
+      ctx.fillStyle = UI.text;
+      ctx.font = font(21, 700);
       ctx.textAlign = 'left';
-      ctx.fillText('Rules', -12, 1);
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Rules', -12, 1 - lift);
       ctx.restore();
     }
     this.menuButtons().forEach((b, i) => {
-      const k = this.hold[i] / HOLD;
+      const k = clamp01(this.hold[i] / HOLD), h = ease('menu' + i, hov(b.x, b.y, 130, 50) || k > 0);
+      const pr = this.time - this.pillPress[i];
       ctx.save();
       ctx.translate(b.x, b.y);
       if (b.facing === 'top') ctx.rotate(Math.PI);
-      ctx.globalAlpha = 0.6 + k * 0.4;
-      ctx.fillStyle = 'rgba(10,14,24,0.78)';
-      rr(ctx, -112, -30, 224, 60, 30);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      ctx.globalAlpha = 0.72 + 0.28 * Math.max(h, k);
+      // a breathing gold halo while idle, so people notice it
+      const breathe = 0.5 + 0.5 * Math.sin(this.time * 1.6 + i * 2);
+      soft(ctx, -112, -30, 224, 60, { color: GOLD, r: 30, blur: 14, alpha: 0.08 + 0.1 * breathe + 0.3 * k });
+      chip(ctx, -112, -30, 224, 60, { solid: true, hover: h, press: pr });
+      const lift = h * 3, s = pressScale(pr);
+      ctx.translate(0, -lift);
+      ctx.scale(s, s);
       if (k > 0) {
         ctx.save();
         rr(ctx, -112, -30, 224, 60, 30);
         ctx.clip();
-        ctx.fillStyle = `rgba(${GOLD},0.35)`;
+        const g = ctx.createLinearGradient(-112, 0, -112 + 224 * k, 0);
+        g.addColorStop(0, `rgba(${GOLD},0.2)`);
+        g.addColorStop(1, `rgba(${GOLD},0.55)`);
+        ctx.fillStyle = g;
         ctx.fillRect(-112, -30, 224 * k, 60);
         ctx.restore();
       }
-      ctx.fillStyle = '#fff';
-      for (let j = -1; j <= 1; j++) ctx.fillRect(-84, j * 8 - 1.5, 22, 3);
-      ctx.font = `700 21px ${FONT}`;
+      ctx.fillStyle = k > 0 ? `rgb(${UI.goldHi})` : UI.text;
+      for (let j = -1; j <= 1; j++) { rr(ctx, -84, j * 8 - 1.5, 22, 3, 1.5); ctx.fill(); }
+      ctx.font = font(21, 700);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(k > 0 ? 'Keep holding…' : 'Hold for menu', -50, 1);
       ctx.restore();
     });
   }
-}
-
-function rr(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
 }

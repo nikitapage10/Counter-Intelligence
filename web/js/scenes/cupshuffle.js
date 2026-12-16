@@ -38,6 +38,7 @@ const CUP_NEAR = 110;    // px: a cup this close to a spot counts as on it
 
 export default class CupShuffleScene {
   static id = 'cupshuffle';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static title = 'Cup Shuffle';
   static kind = 'game';
   static ownSounds = true;

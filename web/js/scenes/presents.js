@@ -37,6 +37,7 @@ const CONFETTI = ['#ff4d5e', '#ffd54f', '#4cd964', '#35c4ff', '#ff5fb0', '#fffff
 
 export default class PresentsScene extends SnowScene {
   static id = 'presents';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static title = 'Present Hunt';
   static kind = 'game';
   // Hybrid: a walnut floor with gold ribbon, twine and the tree skirt lies under the snow.

@@ -1,7 +1,7 @@
 import { beat } from './scenes/audio-common.js';
 // Party features that keep the night running by itself:
 // - Autopilot: rotates ambient scenes every few minutes, never while people are touching or playing a game.
-// - Transitions between scenes (dissolve, frost wipe, blizzard, random).
+// - Transitions between scenes (dissolve, frost wipe, blizzard, gold shimmer, confetti burst, random).
 // - Border styles around the table (edge glow, string lights, frost frame, gold frame, neon).
 // - Welcome screen ("Happy New Year / from Nikita", or "Happy Holidays" in the Christmas theme) made of
 //   twinkling lights; touch to start.
@@ -16,6 +16,7 @@ import { beat } from './scenes/audio-common.js';
 
 import { sfx } from './sfx.js';
 import { glowSprite, rand, textBothSides, loadImage, groove } from './fx.js';
+import { UI, font, glassPanel, banner, easeOut, easeInOut, easeOutBack, clamp01 } from './ui-style.js';
 
 // Scenes the autopilot only shows on cue (new guest posts, end of night), never in the normal rotation.
 export const SPECIAL = new Set(['guestwall', 'photoglobe', 'partystats', 'midnight', 'balldropshow']);
@@ -28,7 +29,10 @@ export const XMAS_ONLY = new Set(['workshop', 'gingerbread', 'presents']);
 // The theme: 'newyear' (default) or 'christmas'.
 export const isNye = (cfg) => (cfg.theme || 'newyear') !== 'christmas';
 
-export const TRANSITIONS = { dissolve: 'Dissolve', frost: 'Frost wipe', blizzard: 'Blizzard', random: 'Random', off: 'Cut' };
+export const TRANSITIONS = { dissolve: 'Dissolve', frost: 'Frost wipe', blizzard: 'Blizzard', shimmer: 'Gold shimmer', confetti: 'Confetti burst', random: 'Random', off: 'Cut' };
+const RANDOM_POOL = ['dissolve', 'frost', 'blizzard', 'shimmer', 'confetti'];
+// The transition in use: the saved choice, else Gold shimmer on New Year's Eve and Random at Christmas.
+export const transitionOf = (cfg) => cfg.transition || (isNye(cfg) ? 'shimmer' : 'random');
 export const BORDERS = { off: 'No border', glow: 'Edge glow', lights: 'String lights', frost: 'Frost', gold: 'Gold frame', neon: 'Neon' };
 const TRANS_TIME = 1.3;
 const XMAS_BULBS = ['255,70,70', '80,230,120', '255,205,80', '90,160,255', '255,255,255'];
@@ -62,7 +66,7 @@ export class Party {
     const touching = field.touches.length > 0;
     this.idle = touching ? 0 : this.idle + dt;
     if (this.welcome) this.updateWelcome(dt, field);
-    if (this.trans && (this.trans.t += dt) > TRANS_TIME) this.trans = null;
+    if (this.trans && (this.trans.t += dt) > (this.trans.dur || TRANS_TIME)) this.trans = null;
     this.updateMidnight();
     this.updateAutopilot();
     this.updateWatchdog(dt);
@@ -221,43 +225,31 @@ export class Party {
     const { W, H } = this, t = this.time;
     const mm = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
     const final = toLock <= 60e3, warn = toLock <= 15 * 60e3;
+    // a soft glow pulse on every second tick
+    const tick = Math.exp(-(1 - ((toLock / 1000) % 1)) * 5);
     for (const top of [false, true]) {
       ctx.save();
       if (top) { ctx.translate(W, H); ctx.rotate(Math.PI); }
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       if (final) {
         // last minute before the lock: a wide pulsing banner along each long edge
-        const pulse = 0.75 + 0.25 * Math.sin(t * 6);
-        const y = H - 150, w = 1180, h = 92;
-        ctx.fillStyle = `rgba(14,8,24,${0.86})`;
-        ctx.strokeStyle = `rgba(255,205,90,${pulse})`; ctx.lineWidth = 4;
-        ctx.beginPath(); ctx.roundRect(W / 2 - w / 2, y - h / 2, w, h, 46); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#ffd67a'; ctx.font = '900 44px system-ui, sans-serif';
-        ctx.fillText(`TABLE LOCKS IN ${mm(toLock)} · WRAP UP YOUR GAME!`, W / 2, y + 2);
+        const pulse = 0.5 + 0.5 * Math.sin(t * 6), s = 1 + 0.012 * Math.sin(t * 6);
+        ctx.translate(W / 2, H - 150);
+        ctx.scale(s, s);
+        banner(ctx, 0, 0, `TABLE LOCKS IN ${mm(toLock)} · WRAP UP YOUR GAME!`, { tone: 'gold', size: 44, weight: 900, h: 92, padX: 56, pulse, maxW: W - 200 });
         ctx.restore();
         continue;
       }
       // the timer pill (left of each side's menu pill)
-      const txt = `BALL DROP IN ${mm(toLock)}`;
-      ctx.font = '800 26px system-ui, sans-serif';
-      const x = 330, y = H - 46, w = ctx.measureText(txt).width + 48;
-      ctx.fillStyle = 'rgba(10,8,20,0.8)';
-      ctx.strokeStyle = 'rgba(255,205,90,0.9)'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.roundRect(x - w / 2, y - 24, w, 48, 24); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#ffd67a';
-      ctx.fillText(txt, x, y + 1);
-      // every 2 minutes from 23:30: a 12-second warning slides up above the pill
+      banner(ctx, 330, H - 46, `BALL DROP IN ${mm(toLock)}`, { tone: 'gold', size: 26, weight: 800, h: 52, padX: 26, pulse: (warn ? 0.35 : 0.15) * tick });
+      // every 2 minutes from 23:30: a 12-second warning springs up above the pill
       if (warn) {
         const ph = (toLock / 1000) % 120;
         if (ph > 108) {
-          const k = Math.min(1, (120 - ph) / 0.6, (ph - 108) / 0.6);
-          const msg = `At 11:45 the table locks for the Ball Drop. Finish your game!`;
-          ctx.globalAlpha = k;
-          ctx.font = '800 30px system-ui, sans-serif';
-          const mw = ctx.measureText(msg).width + 60, my = H - 120 + (1 - k) * 30;
-          ctx.fillStyle = 'rgba(40,10,30,0.9)'; ctx.strokeStyle = 'rgba(255,140,170,0.9)';
-          ctx.beginPath(); ctx.roundRect(W / 2 - mw / 2, my - 30, mw, 60, 30); ctx.fill(); ctx.stroke();
-          ctx.fillStyle = '#fff'; ctx.fillText(msg, W / 2, my + 1);
+          const kin = clamp01((120 - ph) / 0.5), kout = clamp01((ph - 108) / 0.4);
+          const k = Math.min(kin, kout);
+          ctx.globalAlpha = easeOut(k);
+          const y = H - 122 + (kin < 1 ? (1 - easeOutBack(kin)) * 40 : (1 - kout) * 20);
+          banner(ctx, W / 2, y, 'At 11:45 the table locks for the Ball Drop. Finish your game!', { tone: 'warn', size: 30, weight: 800, h: 62, pulse: 0.5 + 0.5 * Math.sin(t * 4) });
         }
       }
       ctx.restore();
@@ -273,9 +265,9 @@ export class Party {
   // ---------------------------------------------------------------- transitions
   // Called by the app right after the old scene has been drawn (so both canvases hold its last frame).
   capture() {
-    const c = this.cfg.transition || 'random';
+    const c = transitionOf(this.cfg);
     if (c === 'off') return;
-    const style = c === 'random' ? ['dissolve', 'frost', 'blizzard'][Math.floor(Math.random() * 3)] : c;
+    const style = c === 'random' || !TRANSITIONS[c] ? RANDOM_POOL[Math.floor(Math.random() * RANDOM_POOL.length)] : c;
     const snap = this._snap || (this._snap = document.createElement('canvas'));
     snap.width = this.W; snap.height = this.H;
     const g = snap.getContext('2d');
@@ -283,7 +275,31 @@ export class Party {
     try { if (this.app.backdrop.active) g.drawImage(this.app.backdrop.canvas, 0, 0, this.W, this.H); } catch (e) { /* ignore */ }
     g.drawImage(this.app.canvas, 0, 0);
     const flakes = style === 'blizzard' ? Array.from({ length: 260 }, () => ({ x: rand(-200, this.W), y: rand(0, this.H), v: rand(900, 2000), r: rand(2, 7), d: rand(-0.3, 0.3) })) : null;
-    this.trans = { snap, t: 0, style, flakes, seed: Math.random() * 10 };
+    this.trans = { snap, t: 0, style, flakes, seed: Math.random() * 10, dur: style === 'shimmer' ? 1.25 : TRANS_TIME };
+    if (style === 'confetti') {
+      this.trans.parts = this.makeConfetti();
+      sfx.play('pop', { x: 0.05, pitch: 0.55, vol: 0.5 });
+      setTimeout(() => sfx.play('pop', { x: 0.95, pitch: 0.6, vol: 0.5 }), 40);
+    }
+    if (style === 'shimmer') { this.trans.parts = []; sfx.play('sparkle', { vol: 0.35 }); }
+  }
+
+  // Confetti for the 'confetti' transition: four cannons, two at each short end, fire across the table.
+  // Pieces are sorted by colour so drawing changes fillStyle only a few times a frame.
+  makeConfetti() {
+    const { W, H } = this, out = [];
+    const cols = [UI.gold, UI.goldHi, UI.white, '255,140,185', '196,204,224', '232,168,52'];
+    for (const side of [0, 1]) for (const cy of [0.27, 0.73]) {
+      for (let i = 0; i < 150; i++) {
+        // fast pieces meet in the middle about 0.4 s in; slow ones fill the ends
+        const a = (side ? Math.PI : 0) + rand(-0.62, 0.62) + (cy < 0.5 ? 0.1 : -0.1) * (side ? -1 : 1), v = 800 + 2600 * Math.sqrt(Math.random());
+        out.push({ x: side ? W + 10 : -10, y: H * cy + rand(-30, 30), vx: Math.cos(a) * v, vy: Math.sin(a) * v, delay: rand(0, 0.3) ** 1.5 * 1.8,
+          w: rand(12, 26), h: rand(6, 12), rot: rand(0, 6.283), spin: rand(-11, 11), flip: rand(0, 6.283), fs: rand(7, 17), c: (Math.random() * cols.length) | 0, wob: rand(0, 6.283) });
+      }
+    }
+    out.sort((p, q) => p.c - q.c);
+    out.cols = cols;
+    return out;
   }
 
   renderTransition(ctx) {
@@ -334,8 +350,122 @@ export class Party {
         ctx.globalAlpha = Math.sin(k * Math.PI);
         ctx.fillRect(f.x, f.y, f.r * 4, f.r);
       }
+    } else if (tr.style === 'shimmer') {
+      this.renderShimmer(ctx, tr, k);
+    } else if (tr.style === 'confetti') {
+      this.renderConfetti(ctx, tr, k);
     }
     ctx.restore();
+  }
+
+  // Gold shimmer: a diagonal sweep of gold light crosses the table; the new scene is behind it, the old
+  // one ahead of it, and glitter peels off the band. One clip, two stretched sprites, ~150 small glows.
+  renderShimmer(ctx, tr, k) {
+    const { W, H } = this, dt = this.app._dt || 0.016;
+    const a = 0.42, ca = Math.cos(a), sa = Math.sin(a), BW = 340;
+    const span = W * ca + H * sa, vMin = -W * sa, vMax = H * ca;
+    const p = -BW * 0.6 + (span + BW * 1.2) * easeInOut(k);
+    // old scene: only the part the band hasn't reached yet
+    ctx.save();
+    ctx.rotate(a);
+    ctx.beginPath();
+    ctx.rect(p, vMin - 50, span + BW * 2, vMax - vMin + 100);
+    ctx.rotate(-a);
+    ctx.clip();
+    ctx.drawImage(tr.snap, 0, 0);
+    ctx.restore();
+    // the band of light
+    const band = this.shimmerBand();
+    const fade = Math.min(1, k * 8, (1 - k) * 6);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.rotate(a);
+    ctx.globalAlpha = 0.35 * fade;
+    ctx.drawImage(band, p - BW * 1.6, vMin - 50, BW * 3.2, vMax - vMin + 100);
+    ctx.globalAlpha = 0.9 * fade;
+    ctx.drawImage(band, p - BW / 2, vMin - 50, BW, vMax - vMin + 100);
+    ctx.restore();
+    // glitter shed by the band, drifting forward and twinkling out
+    const parts = tr.parts;
+    if (k < 0.97) for (let i = 0; i < 9; i++) {
+      const u = p + rand(-BW * 0.45, BW * 0.15), v = rand(vMin, vMax);
+      const x = u * ca - v * sa, y = u * sa + v * ca;
+      if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
+      const sp = rand(40, 220);
+      parts.push({ x, y, vx: ca * sp + rand(-30, 30), vy: sa * sp + rand(-30, 30), life: rand(0.45, 0.9), age: 0, s: rand(6, 20), star: Math.random() < 0.3, tw: rand(0, 6.283) });
+    }
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const spr = glowSprite('255,214,120', 32), core = glowSprite('255,248,225', 16);
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const q = parts[i];
+      q.age += dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= 0.97; q.vy *= 0.97;
+      if (q.age > q.life) { parts[i] = parts[parts.length - 1]; parts.pop(); continue; }
+      const al = (1 - q.age / q.life) * (0.6 + 0.4 * Math.sin(q.tw + q.age * 30));
+      ctx.globalAlpha = al;
+      ctx.drawImage(spr, q.x - q.s, q.y - q.s, q.s * 2, q.s * 2);
+      if (q.star) {
+        const l = q.s * 1.3;
+        ctx.drawImage(core, q.x - l, q.y - 1.2, l * 2, 2.4);
+        ctx.drawImage(core, q.x - 1.2, q.y - l, 2.4, l * 2);
+      }
+    }
+    ctx.restore();
+  }
+
+  // a soft gold-to-white band (cached), stretched across the table by renderShimmer
+  shimmerBand() {
+    if (this._band) return this._band;
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 4;
+    const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 256, 0);
+    gr.addColorStop(0, 'rgba(245,190,70,0)');
+    gr.addColorStop(0.3, 'rgba(245,190,70,0.35)');
+    gr.addColorStop(0.47, 'rgba(255,236,180,0.9)');
+    gr.addColorStop(0.5, 'rgba(255,252,240,1)');
+    gr.addColorStop(0.56, 'rgba(255,226,150,0.75)');
+    gr.addColorStop(0.75, 'rgba(240,180,60,0.22)');
+    gr.addColorStop(1, 'rgba(240,180,60,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 256, 4);
+    return (this._band = c);
+  }
+
+  // Confetti burst: cannons at both ends fire; the old scene holds, then fades under the thickest
+  // part of the confetti with a warm flash, and the pieces flutter down onto the new scene.
+  renderConfetti(ctx, tr, k) {
+    const { W, H } = this, dt = this.app._dt || 0.016, t = tr.t;
+    const oldA = 1 - clamp01((k - 0.3) / 0.25);
+    if (oldA > 0) { ctx.globalAlpha = oldA * oldA * (3 - 2 * oldA); ctx.drawImage(tr.snap, 0, 0); }
+    ctx.globalCompositeOperation = 'lighter';
+    // muzzle flashes
+    if (t < 0.45) {
+      const m = 1 - t / 0.45;
+      ctx.globalAlpha = m;
+      const spr = glowSprite('255,214,130', 64);
+      for (const [x, y] of [[0, 0.27], [0, 0.73], [W, 0.27], [W, 0.73]]) ctx.drawImage(spr, x - 160, H * y - 160, 320, 320);
+    }
+    // warm flash covering the cut
+    const fl = Math.max(0, 1 - Math.abs(k - 0.42) / 0.15);
+    if (fl > 0) { ctx.globalAlpha = 0.22 * fl; ctx.fillStyle = 'rgb(255,214,150)'; ctx.fillRect(0, 0, W, H); }
+    ctx.globalCompositeOperation = 'source-over';
+    const fadeOut = 1 - clamp01((k - 0.72) / 0.28);
+    ctx.globalAlpha = fadeOut;
+    const parts = tr.parts, cols = parts.cols;
+    let cur = -1;
+    const drag = Math.exp(-1.7 * dt);
+    for (const q of parts) {
+      if (t < q.delay) continue;
+      q.vx *= drag; q.vy *= drag;
+      q.x += q.vx * dt + Math.cos(q.wob + t * 5) * 18 * dt;
+      q.y += q.vy * dt + Math.sin(q.wob + t * 4) * 18 * dt;
+      q.rot += q.spin * dt; q.flip += q.fs * dt;
+      if (q.c !== cur) { cur = q.c; ctx.fillStyle = `rgb(${cols[cur]})`; }
+      const c = Math.cos(q.rot), s = Math.sin(q.rot), sy = Math.cos(q.flip);
+      ctx.setTransform(c, s, -s * sy, c * sy, q.x, q.y);
+      ctx.fillRect(-q.w / 2, -q.h / 2, q.w, q.h);
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
   // ---------------------------------------------------------------- borders
@@ -720,36 +850,36 @@ export class Party {
     const app = this.app, { W, H } = this;
     ctx.save();
     if (!b.done) {
-      ctx.fillStyle = 'rgba(6,10,20,0.85)';
-      ctx.beginPath(); ctx.roundRect(W / 2 - 330, H / 2 - 70, 660, 140, 30); ctx.fill();
-      ctx.fillStyle = '#fff';
-      ctx.font = '800 34px system-ui, sans-serif';
+      glassPanel(ctx, W / 2 - 330, H / 2 - 70, 660, 140, { r: UI.r.lg });
+      ctx.fillStyle = UI.text;
+      ctx.font = font(34, 800);
       ctx.textAlign = 'center';
       ctx.fillText(`Speed check ${b.i + 1} / ${app.sceneList.length}`, W / 2, H / 2 - 12);
-      ctx.font = '500 24px system-ui, sans-serif';
-      ctx.fillStyle = 'rgba(220,230,255,0.8)';
+      ctx.font = font(24, 500);
+      ctx.fillStyle = UI.textDim;
       ctx.fillText(app.sceneList[b.i] ? app.sceneList[b.i].title : '', W / 2, H / 2 + 30);
-      ctx.fillStyle = '#ffce54';
-      ctx.fillRect(W / 2 - 280, H / 2 + 50, 560 * ((b.i + b.t / 4.2) / app.sceneList.length), 6);
+      ctx.fillStyle = 'rgba(255,246,226,0.1)';
+      ctx.beginPath(); ctx.roundRect(W / 2 - 280, H / 2 + 48, 560, 8, 4); ctx.fill();
+      ctx.fillStyle = `rgb(${UI.gold})`;
+      ctx.beginPath(); ctx.roundRect(W / 2 - 280, H / 2 + 48, Math.max(8, 560 * ((b.i + b.t / 4.2) / app.sceneList.length)), 8, 4); ctx.fill();
     } else {
       const res = Object.entries(b.results), slow = res.filter(([, f]) => f < 45);
-      ctx.fillStyle = 'rgba(6,10,20,0.92)';
-      ctx.beginPath(); ctx.roundRect(W / 2 - 520, 90, 1040, H - 180, 30); ctx.fill();
-      ctx.fillStyle = '#fff';
+      glassPanel(ctx, W / 2 - 520, 90, 1040, H - 180, { r: UI.r.xl, alpha: 0.93 });
+      ctx.fillStyle = UI.text;
       ctx.textAlign = 'left';
-      ctx.font = '800 36px system-ui, sans-serif';
+      ctx.font = font(36, 800);
       ctx.fillText('Speed check results', W / 2 - 480, 150);
-      ctx.font = '500 22px system-ui, sans-serif';
-      ctx.fillStyle = 'rgba(220,230,255,0.75)';
+      ctx.font = font(22, 500);
+      ctx.fillStyle = UI.textDim;
       ctx.fillText(slow.length ? `${slow.length} scene${slow.length > 1 ? 's' : ''} below 45 fps now run in lite mode. Touch or press any key to close.` : 'Everything runs smoothly. Touch or press any key to close.', W / 2 - 480, 188);
       res.forEach(([id, fps], i) => {
         const S = app.sceneList.find((q) => q.id === id), col = i % 3, row = Math.floor(i / 3);
         const x = W / 2 - 480 + col * 330, y = 232 + row * 41;
-        ctx.fillStyle = fps >= 50 ? '#7be08a' : fps >= 40 ? '#ffce54' : '#ff7a7a';
-        ctx.font = '800 22px system-ui, sans-serif';
+        ctx.fillStyle = fps >= 50 ? `rgb(${UI.green})` : fps >= 40 ? `rgb(${UI.gold})` : `rgb(${UI.pink})`;
+        ctx.font = font(22, 800);
         ctx.fillText(`${fps}`, x, y);
-        ctx.fillStyle = '#e8eefc';
-        ctx.font = '500 22px system-ui, sans-serif';
+        ctx.fillStyle = UI.text;
+        ctx.font = font(22, 500);
         ctx.fillText(S ? S.title : id, x + 56, y);
       });
     }

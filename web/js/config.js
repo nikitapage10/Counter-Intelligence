@@ -37,6 +37,8 @@ export const DEFAULTS = {
   // Scenes.
   scene: 'snow',
   snowRefillSec: 12,
+  // Touch FX layer over every scene (touchfx.js): finger trails, touch ripples, cup glow.
+  touchFx: true,
 };
 
 // Settings shown in the tuning panel (press T).

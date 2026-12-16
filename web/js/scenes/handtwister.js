@@ -34,6 +34,7 @@ const ROWS = [150, 300]; // offsets from the centre line toward the side's edge
 
 export default class HandTwisterScene {
   static id = 'handtwister';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static title = 'Hand Twister';
   static kind = 'game';
   static ownSounds = true;

@@ -192,6 +192,7 @@ function saveBoard(b) {
 
 export default class StackCupScene {
   static id = 'stackcup';
+  static touchFx = 'touch'; // touch FX layer: trails + ripples, no cup glow (cups / table are game pieces)
   static title = 'Stack Cup';
   static kind = 'game';
   static backdrop = { image: 'bg-stackcup.jpg', fx: 'still', dim: 0.75, snow: 0.08, veil: 0.32, atmos: [0.06, 0.04, 0.08], edgeFrost: 0.35, vignette: 0.4 };

@@ -296,6 +296,7 @@ let synth = null; // one AudioContext for the app, shared by every Drop Pad inst
 
 export default class LaunchpadScene {
   static id = 'launchpad';
+  static touchFx = false; // touch FX layer (touchfx.js) off: precise UI / own touch feedback
   static title = 'Drop Pad';
   static kind = 'game';
   // Hybrid: wet neon warehouse floor under GPU ripples (dimmed so the pads pop).

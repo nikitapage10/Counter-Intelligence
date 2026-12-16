@@ -82,6 +82,7 @@ export default class BallDropShowScene {
   static cupArt = true;
   static noAutoLeave = true;   // party.js decides when to move on (about 00:06)
   static backdrop = PLAZA;
+  static touchFx = false; // touch FX layer (touchfx.js) off: the show has its own touch effects
 
   constructor(app) {
     this.app = app;

@@ -51,6 +51,7 @@ function fmt(s) {
 
 export default class BombScene {
   static id = 'bomb';
+  static touchFx = false; // touch FX layer (touchfx.js) off: precise UI / own touch feedback
   static title = 'Bomb Defusal';
   static kind = 'game';
   static ownSounds = true;

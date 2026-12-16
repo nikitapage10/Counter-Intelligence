@@ -14,6 +14,7 @@ const TAU = Math.PI * 2;
 
 export default class RaveScene {
   static id = 'rave';
+  static touchFx = { trails: false }; // touch FX layer: no finger trails (the scene draws its own)
   static cupArt = true;
   static title = 'Laser Rave';
   static kind = 'ambient';
