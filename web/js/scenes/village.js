@@ -36,7 +36,7 @@ export default class VillageScene {
   static cupArt = true;
   static title = 'Winter Village';
   static kind = 'ambient';
-  static backdrop = { image: 'bg-village.jpg', fx: 'lantern', night: 0.3, snow: 0.35, veil: 0.15, atmos: [0.05, 0.06, 0.12], edgeFrost: 0.4 };
+  static backdrop = { image: 'bg-village.jpg', fx: 'lantern', drift: false, night: 0.3, snow: 0.35, veil: 0.15, atmos: [0.05, 0.06, 0.12], edgeFrost: 0.4 };
 
   constructor(app) {
     this.app = app;

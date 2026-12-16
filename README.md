@@ -39,9 +39,12 @@ Everything here is also on the on-table menu's **Party** tab.
 - **Ball Drop show (New Year's Eve)**: from **11:00 PM** a small "BALL DROP IN mm:ss" pill sits on
   both sides over whatever is playing; from 11:30 a reminder pops up every few minutes, and in the last
   minute a big "TABLE LOCKS IN 0:43 · WRAP UP YOUR GAME!" banner. At **11:45 the table locks** into the
-  Ball Drop show: a crystal ball over the city with a soundtrack, the night's photos and notes, party
-  stats and a "send a photo" QR, then the final-minute countdown at 11:59 and HAPPY NEW YEAR 2027
-  with fireworks (tap the table for more). The menu and the remote's scene buttons are locked until
+  Ball Drop show, filmed by a moving 3D camera: the crystal ball on its pole over a packed plaza, with
+  shots that change on the music (straight down the pole, orbiting the ball, a tunnel of the night's
+  photos and notes, a glowing city grid). Guests' photos and notes fly in and orbit the ball, one at a
+  time swooping to the front for each side. In the last minute the ball really comes down the pole,
+  then the last 10 seconds rush it up to fill the table; at 0:00 it lands, bursts into sparks and
+  2027 + HAPPY NEW YEAR with fireworks (tap the table for more). The menu and the remote's scene buttons are locked until
   ~12:06, then the party stats come up and the night goes on.
   - **Unlock early**: the phone remote's **Unlock table** button, or Shift+U on the laptop.
   - **Try it any time**: Party tab → **Preview** (jumps to 70 s before the 11:45 lock, so you see the

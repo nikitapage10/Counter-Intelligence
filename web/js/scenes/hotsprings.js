@@ -23,7 +23,7 @@ export default class HotSpringsScene {
   static cupArt = true;
   static title = 'Hot Springs';
   static kind = 'ambient';
-  static backdrop = { image: 'bg-hotsprings.jpg', fx: 'ripple', refract: 0.75, snow: 0.25, veil: 0.1, atmos: [0.7, 0.78, 0.82], dim: 0.92 };
+  static backdrop = { image: 'bg-hotsprings.jpg', fx: 'ripple', drift: false, refract: 0.75, snow: 0.25, veil: 0.1, atmos: [0.7, 0.78, 0.82], dim: 0.92 };
 
   constructor(app) {
     this.app = app;

@@ -3,13 +3,17 @@
 // long side, and the same code draws the top side's copy rotated 180° about the table centre
 // (onSide). Each side gets its own items (different photos / notes), not just mirror copies.
 //
-// Bottom-side layout (W 1920 x H 982, ball in the centre, the time rails along y = H/2):
-//   slots      four item slots in the band between the rails and the bottom edge (y ~ 745)
-//   corners    bottom-left "MM:SS TO 2027" (scene), bottom-right segment title
+// Bottom-side layout (W 1920 x H 982, ball in the centre):
+//   panels     two big panels per side in the band between the ball and the bottom edge (y ~ 745)
+//   corners    bottom-left "2027 IN MM:SS" (scene), bottom-right segment title
 //   kept free  x in W/2 ± 330 within 110 px of the edge (menu + rules pills)
+// Cards that live in the 3D world (photos and notes on the ring, in the tunnel, the featured card)
+// are drawn at projected points with drawCard; sideRot turns each one to face the nearer long side,
+// spinning round as it crosses the middle of the table, so both sides get to read every card.
 
 import { clamp, rand, glowSprite } from '../fx.js';
 import { FONT } from './games-common.js';
+import { UI } from '../ui-style.js';
 import { canvas, TAU } from './colorado-common.js';
 import { glowText, drawSprite } from './midnight.js';
 
@@ -168,6 +172,41 @@ export function drawPolaroid(ctx, item, k, seed, alpha = 1) {
   if (img && (img.complete === undefined || img.complete)) drawKenBurns(ctx, img, -PW / 2 + PIMG.x, -PH / 2 + PIMG.y, PIMG.w, PIMG.h, k, seed);
 }
 
+// Screen rotation for a card at (x, y): upright for the bottom side below the middle of the table,
+// upside-down (for the top side) above it, turning through sideways as it crosses the middle, the
+// way it is moving round (left half turns one way, right half the other: bottom edge faces out).
+export function sideRot(x, y, W, H, band = 90) {
+  const k = clamp((H / 2 - y) / band * 0.5 + 0.5, 0, 1);
+  const e = k * k * (3 - 2 * k);
+  return (x < W / 2 ? 1 : -1) * Math.PI * e;
+}
+
+// A photo (polaroid) or note (lantern card) at (x, y), rotated, `h` px tall on screen.
+// card: { kind: 'p' | 'n', item, seed }; k = 0..1 drives the photo's Ken Burns drift.
+export function drawCard(ctx, card, x, y, rot, h, alpha, k = 0.5) {
+  if (alpha <= 0.01 || h < 4) return;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  if (card.kind === 'p') {
+    const sc = h / PH;
+    ctx.scale(sc, sc);
+    drawPolaroid(ctx, card.item, k, card.seed || 0, alpha);
+  } else {
+    const spr = noteCard(card.item);
+    const sc = h / (spr.height - 60);
+    if (h > 60) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = alpha * 0.3;
+      ctx.drawImage(glowSprite('255,160,60', 64), -spr.width * sc * 0.7, -spr.height * sc * 0.75, spr.width * sc * 1.4, spr.height * sc * 1.5);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(spr, -spr.width * sc / 2, -spr.height * sc / 2, spr.width * sc, spr.height * sc);
+  }
+  ctx.restore();
+}
+
 // A guest note as a glowing lantern card
 const noteCache = new Map();
 export function noteCard(note) {
@@ -245,24 +284,40 @@ export function lanternSprite() {
   return c;
 }
 
-// A QR code on a white card with a caption
+// A QR code on a white card with a caption (the shared QR card look: white plate, gold rim, ink caption)
 const qrCache = new Map();
 export function qrCard(qr, caption) {
   const key = caption + '|' + (qr ? qr.width : 0);
   let c = qrCache.get(key);
   if (c) return c;
-  const size = 230;
-  c = canvas(size + 40, size + 92);
+  const size = 230, pad = 22, m = 28; // m: room for the soft shadow around the card
+  const cw = size + pad * 2, ch = size + pad + 84;
+  c = canvas(cw + m * 2, ch + m * 2);
   const g = c.getContext('2d');
-  g.fillStyle = '#fffdf6';
-  g.fillRect(0, 0, c.width, c.height);
+  g.translate(m, m);
+  g.save();
+  g.shadowColor = 'rgba(0,0,0,0.45)'; g.shadowBlur = 22; g.shadowOffsetY = 8; // drawn once, cached
+  g.beginPath(); g.roundRect(0, 0, cw, ch, UI.r.lg);
+  g.fillStyle = '#ffffff';
+  g.fill();
+  g.restore();
+  g.lineWidth = 3;
+  g.strokeStyle = `rgb(${UI.gold})`;
+  g.stroke();
   g.imageSmoothingEnabled = false;
-  if (qr) g.drawImage(qr, 20, 20, size, size);
-  g.fillStyle = '#1b1530';
+  if (qr) g.drawImage(qr, pad, pad, size, size);
+  // caption on a gold chip
+  g.font = `900 30px ${FONT}`;
+  const tw = g.measureText(caption).width + 40, cy = size + pad + 42;
+  const gr = g.createLinearGradient(0, cy - 24, 0, cy + 24);
+  gr.addColorStop(0, '#ffe39a'); gr.addColorStop(1, '#e0a92e');
+  g.beginPath(); g.roundRect(cw / 2 - tw / 2, cy - 24, tw, 48, 24);
+  g.fillStyle = gr;
+  g.fill();
+  g.fillStyle = UI.ink;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.font = `900 30px ${FONT}`;
-  g.fillText(caption, c.width / 2, size + 56);
+  g.fillText(caption, cw / 2, cy + 1);
   qrCache.set(key, c);
   return c;
 }

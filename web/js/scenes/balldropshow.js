@@ -1,30 +1,43 @@
 // BALL DROP SHOW: the last 15 minutes of the year, as one big show around a crystal ball.
 // party.js locks the table at 23:45 and switches here after setting app.midnightTarget (ms timestamp
-// of midnight); without it, midnight is 15 min after the scene starts. Every phase is computed from
-// Date.now() each frame (never accumulated), so the show stays exact at any frame rate, and joining
-// late (or a test that moves app.midnightTarget) lands in the right moment.
+// of midnight); without it, midnight is 15 min after the scene starts. Every phase, camera move and
+// card position is computed from Date.now() each frame (never accumulated), so the show stays exact at
+// any frame rate, and joining late (or a test that moves app.midnightTarget) lands in the right moment.
 //
-// Seen from above over a packed city plaza (generated backdrop), a WebGL crystal ball
-// (balldropshow-ball.js) sits in the dark centre of the crowd, sweeping searchlights. Two time rails
-// run from the table ends into the ball and light up minute by minute (11:45 ... 12:00), labelled
-// for both long sides; "MM:SS TO 2027" in the corner of each side.
-//   montage   until 23:58 (rem > 120 s): 48 s segments, each laid out for both sides:
-//               photos  "Tonight at the island": party photos fly out of the ball as polaroids
-//                       (Ken Burns, sender name), swapping through all photos
-//               notes   guest notes as glowing lantern cards (built-in wishes when there are none)
-//               stats   the night in numbers: count-ups, MVP, champions, highlights (app.stats)
-//               invite  the guest QR code: "send a photo or a note, it'll be in the show"
-//   goodbye   23:58 - 23:59: "GOODBYE 2026" typographic moment
-//   final     last 60 s: everything clears, the ball descends (shrinks away from you, the pole's
-//             collars rush past), rails drain into it; the last 10 s are huge numbers, both sides
-//   midnight  0:00: the ball hits bottom: flash, shockwave, "2027" blazes on the facets and in giant
-//             type, HAPPY NEW YEAR, confetti cannons, a fireworks finale, the sky opens (second
-//             backdrop), party photos burst out of the ball and rain down into a mosaic, notes float
-//             up as lanterns
-//   celebrate after ~20 s: fireworks, confetti, lanterns, a photo / note carousel, until party.js
-//             moves on (~00:06)
+// THE PICTURE: a small 3D world (balldropshow-ball.js): the aerial photo of a packed city plaza as the
+// ground, the pole standing exactly in the plaza's dark circle, the crystal ball on it, confetti in the
+// air, the guests' photos and notes as cards floating around the ball. A directed camera films it.
+// The ball is always in the middle of the table (the camera always looks at it).
+//
+// THE SHOTS (they change on the soundtrack's 16-bar phrases, every 32 s, with a 3.5 s eased camera
+// flight between them):
+//   plunge   straight down the pole onto the ball, slowly turning; the photo ring orbits around it
+//   orbit    the camera circles the ball at a 40-55° tilt so the facets, the pole and the plaza
+//            below read in depth; halfway it rolls over so the other long side gets it upright
+//   tunnel   looking down the pole while photos and notes stream up past the camera in a spiral
+//   city     high above the plaza, a glowing street grid with streaks of light running into the ball
+// The camera also creeps closer over the 15 minutes (the ball grows and glitters more), and a ring of
+// 15 minute-lights on the plaza (11:45 ... 12:00) fills in as the minutes pass.
+// The last minute is cut faster, and the ball now really comes DOWN the pole:
+//   60-46 s dive (top-down, the ball grows as we dive with it), 46-33 fast orbit (see it slide down
+//   the pole), 33-22 tunnel, 22-10 low swoop, 10-0 hero: locked top-down, the ball rushes up from
+//   45 % to the full table height, a push + flash + shake on every second.
+//   0:00 the ball lands: impact flash, a shockwave across the plaza, the ball bursts into gold sparks
+//   that fly out past you, the plaza falls away to the night sky, "2027" + HAPPY NEW YEAR, fireworks,
+//   confetti cannons, photo mosaic, notes as lanterns; the ball re-forms with 2027 on its facets.
+//   celebrate after ~20 s: fireworks, confetti, lanterns, a photo / note carousel, until party.js moves
+//   on (~00:06).
+// MONTAGE (until 23:58, 48 s segments, laid out for both long sides):
+//   photos   party photos fly in from the edges on spiral paths into a slowly turning ring around the
+//            ball (bobbing, tilting with depth); every 6.5 s one swoops to the front, big, facing one
+//            side, then swings over to face the other side, then goes back to the ring
+//   notes    the same with guest notes as glowing lantern cards (built-in wishes when there are none)
+//   stats    the night in numbers: count-ups, MVP, champions, highlights (app.stats), flying in
+//   invite   the guest QR code: "send a photo or a note, it'll be in the show"
+//   goodbye  23:58 - 23:59: "GOODBYE 2026" typographic moment
 // Taps: glitter bursts (and fireworks after midnight). Cups: sparklers.
-// Soundtrack: nye-score.js (NyeScore) when present; level / beat drive the lights.
+// Soundtrack: nye-score.js (NyeScore) when present; its beat / level / accent drive the lights, the
+// card bob and the countdown pushes; shots change on its phrases.
 
 import { clamp, rand, glowSprite, Sparkles } from '../fx.js';
 import { sfx } from '../sfx.js';
@@ -32,19 +45,32 @@ import { Confetti, FONT } from './games-common.js';
 import { TouchTracker, BeatClock, canvas, TAU } from './colorado-common.js';
 import { bothSides, glowText, drawSprite, nextYear } from './midnight.js';
 import FireworksScene from './fireworks.js';
-import { CrystalBall } from './balldropshow-ball.js';
+import { Stage, CameraRig, distForFrac, PLAZA_R } from './balldropshow-ball.js';
 import {
-  SLOTS_X, SLOT_Y, PANEL_X, PW, PH, ease, onSide, env, bigText, plainText, drawPolaroid, drawKenBurns, noteCard,
-  lanternSprite, qrCard, WISHES, SAYINGS, shuffle, statCards,
+  PANEL_X, SLOT_Y, PW, PH, ease, onSide, env, bigText, plainText, drawPolaroid, drawKenBurns, noteCard,
+  lanternSprite, qrCard, WISHES, SAYINGS, shuffle, statCards, drawCard, sideRot,
 } from './balldropshow-montage.js';
 
 const GOLDS = ['255,205,90', '255,225,140', '240,240,250', '255,180,60', '255,170,170', '210,215,230'];
 const PARTY = ['255,205,90', '255,225,140', '240,240,250', '255,120,170', '120,190,255', '255,180,60'];
+const FLAKE = ['#ffd36a', '#fff1c4', '#e9ecf5', '#ffb347', '#ffffff', '#f6c1d0'];
 const SEG = 48;            // montage segment length (s)
 const SHOW = 900;          // 15 minutes
+const TOP = 13;            // the ball's height on the pole before the drop (ball radius = 1)
+const FOV = 0.87;
+const PHRASE = 32;         // 16 bars of the soundtrack
+const CYCLE = ['plunge', 'orbit', 'tunnel', 'city'];
+// the last minute, by song time (s = 900 - seconds to midnight)
+const FINAL = [[840, 'dive'], [854, 'orbitF'], [867, 'tunnel'], [878, 'orbitL'], [890, 'hero']];
 const TITLES = { photos: 'TONIGHT AT THE ISLAND', notes: 'NOTES FROM THE PARTY', stats: 'THE NIGHT IN NUMBERS', invite: 'BE IN THE SHOW', wishes: 'WISHES FOR 2027' };
 const SKY = 'bg-balldropsky.jpg';
 const PLAZA = { image: 'bg-balldropshow.jpg', fx: 'still', dim: 0.78, snow: 0.04, veil: 0.12, atmos: [0.02, 0.02, 0.06], vignette: 0.55, glow: [1.2, 0.95, 0.7] };
+const FEAT = 6.5;          // featured card cycle (s)
+
+const smooth = (a, b, v) => { const k = clamp((v - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
+const wrapA = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
+const lerpA = (a, b, k) => a + wrapA(b - a) * k;
+const hash = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
 class FireworksEngine extends FireworksScene {
   renderShow() {}
@@ -77,12 +103,12 @@ function beamSprite() {
 
 export default class BallDropShowScene {
   static id = 'balldropshow';
+  static touchFx = false; // touch FX layer (touchfx.js) off: precise UI / own touch feedback
   static title = 'Ball Drop Show';
   static kind = 'ambient';
   static cupArt = true;
   static noAutoLeave = true;   // party.js decides when to move on (about 00:06)
   static backdrop = PLAZA;
-  static touchFx = false; // touch FX layer (touchfx.js) off: the show has its own touch effects
 
   constructor(app) {
     this.app = app;
@@ -92,9 +118,9 @@ export default class BallDropShowScene {
     this.tracker = new TouchTracker(this.W, this.H);
     this.sparkles = new Sparkles();
     this.confetti = new Confetti();
-    this.ball = new CrystalBall(560, app.lite ? 3 : 4);
+    this.stage = new Stage(this.W, this.H, { lite: app.lite });
+    this.cam = new CameraRig(this.W, this.H);
     this.clock = new BeatClock(116);
-    const self = this;
     this.fw = new FireworksEngine({
       W: app.W, H: app.H,
       get backdrop() { return app.backdrop; },
@@ -108,12 +134,16 @@ export default class BallDropShowScene {
     this.reset();
   }
 
+  // the crystal ball renderer (kept under its old name for tooling)
+  get ball() { return this.stage; }
+
   loadScore() {
     import('./nye-score.js').then((m) => {
       if (this.dead || this.score || !m || !m.NyeScore) return;
       try { this.score = new m.NyeScore(this.app); } catch (e) { this.scoreFailed = true; }
     }).catch(() => { this.scoreFailed = true; });
   }
+
 
   reset() {
     if (this.score) { try { this.score.stop(); } catch (e) { /* ignore */ } this.score = null; this.loadScore(); }
@@ -129,12 +159,16 @@ export default class BallDropShowScene {
     this.mid = null;          // midnight state, null before it
     this.flash = 0;
     this.pulse = 0;
-    this.spark = 0;
-    this.motes = Array.from({ length: 70 }, () => this.newMote(true));
+    this.beat = 0;
+    this.level = 0.4;
+    this.extra = null;        // cards for the tunnel outside photo / note segments
+    this.flakes = [];
+    this.sparks = [];
     this.confetti.p.length = 0;
     this.sparkles.parts.length = 0;
     this.sparkles.rings.length = 0;
     this.fw.reset();
+    this.ballScr = { x: this.W / 2, y: this.H / 2, r: 150 };
     this.prof = { n: 0, u: 0, r: 0, s: 0, b: 0 };
     if (this.app.backdrop && this.app.backdrop.spec && this.app.backdrop.spec.image === SKY) this.app.backdrop.tweak({ ...PLAZA });
   }
@@ -154,11 +188,6 @@ export default class BallDropShowScene {
     if (r > 0) return 'final';
     if (r > -20) return 'midnight';
     return 'celebrate';
-  }
-
-  newMote(any = false) {
-    const a = rand(0, TAU), d = any ? rand(260, 1100) : rand(900, 1150);
-    return { a, d, sp: rand(18, 50), spin: rand(0.05, 0.16) * (Math.random() < 0.5 ? -1 : 1), s: rand(8, 18), tw: rand(0, TAU), c: GOLDS[(Math.random() * 4) | 0] };
   }
 
   // ------------------------------------------------------------------ data
@@ -199,31 +228,173 @@ export default class BallDropShowScene {
     return k;
   }
 
+
   newSegment(idx) {
     const kind = this.pickKind();
-    const seg = { idx, kind };
+    const seg = { idx, kind, cards: [], ring: false };
     if (kind === 'photos') {
       const pool = shuffle(this.photos.slice(-40));
-      seg.pool = pool;
-      seg.next = 0;
-      // fill both sides: slot order alternates sides so even one photo shows on both
-      const order = [[0, 1], [1, 1], [0, 2], [1, 2], [0, 0], [1, 0], [0, 3], [1, 3]];
-      const n = Math.min(8, Math.max(2, pool.length * 2));
-      seg.slots = [];
-      for (let k = 0; k < n; k++) {
-        const [side, i] = order[k];
-        seg.slots.push({ side, i, item: pool[seg.next++ % pool.length], tIn: 0.4 + k * 0.3, tOut: SEG - 1.2 + k * 0.05, seed: rand(0, 10), tilt: rand(-0.12, 0.12) });
-      }
-      seg.swapAt = 9;
+      const n = Math.min(10, Math.max(6, pool.length));
+      for (let i = 0; i < n; i++) seg.cards.push({ kind: 'p', item: pool[i % pool.length], seed: rand(0, 10) });
+      seg.ring = true;
     } else if (kind === 'notes') {
       const notes = this.notes;
-      seg.list = notes.length ? shuffle(notes.slice(-30)) : shuffle(WISHES);
-      if (notes.length && notes.length < 4) seg.list = seg.list.concat(shuffle(WISHES).slice(0, 4 - notes.length));
+      let list = notes.length ? shuffle(notes.slice(-30)) : shuffle(WISHES);
+      if (notes.length && notes.length < 4) list = list.concat(shuffle(WISHES).slice(0, 4 - notes.length));
       seg.wishes = !notes.length;
-    } else if (kind === 'stats') {
-      seg.cards = statCards(this.app.stats);
+      const n = Math.min(8, Math.max(5, list.length));
+      for (let i = 0; i < n; i++) seg.cards.push({ kind: 'n', item: list[i % list.length], seed: i });
+      seg.ring = true;
+    } else {
+      if (kind === 'stats') seg.cards2 = statCards(this.app.stats);
+      seg.cards = this.extraCards();
     }
     this.seg = seg;
+  }
+
+  // photos (or notes / wishes) for the tunnel when no photo / note segment is on
+  extraCards() {
+    if (this.extra && this.time - this.extra.t < 60) return this.extra.cards;
+    const photos = this.photos, cards = [];
+    if (photos.length) {
+      const pool = shuffle(photos.slice(-40));
+      for (let i = 0; i < Math.min(12, Math.max(8, pool.length)); i++) cards.push({ kind: 'p', item: pool[i % pool.length], seed: rand(0, 10) });
+    } else {
+      const list = this.notes.length ? shuffle(this.notes.slice(-20)) : shuffle(WISHES);
+      for (let i = 0; i < Math.min(8, Math.max(6, list.length)); i++) cards.push({ kind: 'n', item: list[i % list.length], seed: i });
+    }
+    this.extra = { t: this.time, cards };
+    return cards;
+  }
+
+  // ------------------------------------------------------------------ the camera director
+  // song time: 0 at 23:45, 900 at midnight (the soundtrack's clock; its phrases start at 8 + 32 k)
+  get songT() { return SHOW - this.rem; }
+
+  // the ball's height on the pole: at the top until 23:59, then it comes down (accelerating)
+  ballZ(s = this.songT) {
+    if (s < 840) return TOP;
+    if (s < 900) return TOP - (TOP - 1) * Math.pow((s - 840) / 60, 1.4);
+    return 1;
+  }
+
+  // the ball's size (fraction of the table height) in the top-down shots during the montage:
+  // creeps up over the 15 minutes as the camera comes down
+  montageFrac(s) { return 0.27 + 0.13 * clamp(s / 840, 0, 1); }
+
+  shotAt(s) {
+    if (s >= 900) return { name: 'land', k: 0, t0: 900, dur: 1e9, blend: 0 };
+    if (s >= 840) {
+      let i = 0;
+      while (i + 1 < FINAL.length && FINAL[i + 1][0] <= s) i++;
+      const t0 = FINAL[i][0], name = FINAL[i][1];
+      const prev = i ? { name: FINAL[i - 1][1], k: 0, t0: FINAL[i - 1][0] } : this.shotAt(839.9);
+      return { name, k: 26 + i, t0, dur: (FINAL[i + 1] ? FINAL[i + 1][0] : 900) - t0, blend: name === 'hero' ? 0.8 : i === 0 ? 2.5 : 1.2, prev };
+    }
+    const k = Math.floor((s - 8) / PHRASE), t0 = 8 + k * PHRASE;
+    const name = CYCLE[(((k + 1) % 4) + 4) % 4];
+    const prev = k >= 0 ? { name: CYCLE[((k % 4) + 4) % 4], k: k - 1, t0: t0 - PHRASE } : null;
+    return { name, k, t0, dur: PHRASE, blend: 3.5, prev };
+  }
+
+  shotParams(name, k, lt, s) {
+    const zb = this.ballZ(s);
+    const azB = -Math.PI / 2 + 0.035 * s;
+    const P = { tx: 0, ty: 0, tz: zb, dist: 10, el: Math.PI / 2, az: azB, roll: 0, fov: FOV, city: 0 };
+    const fm = this.montageFrac(s);
+    const sec = Math.ceil(900 - s), push = s >= 840 && s < 900 ? Math.exp(-(sec - (900 - s)) * 6) : 0;
+    switch (name) {
+      case 'plunge':
+        P.dist = distForFrac(fm * (0.93 + 0.07 * smooth(0, 1, lt / PHRASE)), FOV);
+        break;
+      case 'orbit': {
+        const dir = k % 2 ? -1 : 1, side0 = ((k >> 1) % 2 + 2) % 2;
+        P.az = azB + dir * 0.16 * lt;
+        P.roll = side0 * Math.PI + dir * Math.PI * smooth(0.42, 0.62, lt / PHRASE);
+        P.el = 0.92 - 0.14 * Math.sin(Math.PI * clamp(lt / PHRASE, 0, 1));
+        P.dist = (8.2 - 1.8 * clamp(s / 840, 0, 1)) - 0.9 * lt / PHRASE;
+        break;
+      }
+      case 'tunnel':
+        P.dist = distForFrac(s >= 840 ? 0.26 : 0.2, 0.95);
+        P.fov = 0.95;
+        P.az = azB + (s >= 840 ? 0.6 : 0.22) * lt;
+        break;
+      case 'city':
+        P.el = 1.1 + 0.06 * Math.sin(lt * 0.2);
+        P.dist = 17 - 3 * lt / PHRASE;
+        P.az = azB + 0.05 * lt;
+        P.roll = (k % 2) * Math.PI;
+        P.city = 1;
+        break;
+      case 'dive': {
+        const u = clamp(lt / 14, 0, 1);
+        P.dist = distForFrac((0.4 + 0.22 * Math.pow(u, 1.5)) * (1 + 0.05 * push), FOV);
+        P.az = azB + 0.12 * lt;
+        break;
+      }
+      case 'orbitF':
+        P.az = azB + 0.5 * lt;
+        P.el = 0.72;
+        P.dist = 5.4 - 0.6 * lt / 13;
+        P.roll = Math.PI * smooth(0.4, 0.6, lt / 13);
+        break;
+      case 'orbitL':
+        P.az = azB - 0.55 * lt;
+        P.el = 0.5 + 0.3 * clamp(lt / 12, 0, 1);
+        P.dist = 4.8 - 0.8 * lt / 12;
+        P.roll = Math.PI - Math.PI * smooth(0.4, 0.6, lt / 12);
+        break;
+      case 'hero': {
+        const u = clamp(lt / 10, 0, 1);
+        P.dist = distForFrac((0.45 + 0.55 * Math.pow(u, 1.5)) * (1 + 0.07 * push), FOV);
+        P.az = azB + 0.05 * lt;
+        const sh = 0.05 * push * (0.5 + u);
+        P.tx = (hash(sec * 3.1) - 0.5) * sh;
+        P.ty = (hash(sec * 7.7) - 0.5) * sh;
+        break;
+      }
+      case 'land': {
+        const m = s - 900;
+        const f = m < 0.12 ? 1 + 0.12 * smooth(0, 0.12, m) : 1.12 + (0.45 - 1.12) * ease.out((m - 0.12) / 2.2);
+        P.dist = distForFrac(f, FOV);
+        P.az = -Math.PI / 2 + 0.035 * 900 + 0.05 * Math.min(m, 4) + 0.01 * Math.max(0, m - 4);
+        break;
+      }
+      default: break;
+    }
+    return P;
+  }
+
+  // the camera for song time s: the current shot, blended in from the previous one
+  direct(s) {
+    const sh = this.shotAt(s);
+    let P = this.shotParams(sh.name, sh.k, s - sh.t0, s);
+    const w = { [sh.name]: 1 };
+    if (sh.prev && sh.blend > 0 && s - sh.t0 < sh.blend) {
+      const e = ease.inOut((s - sh.t0) / sh.blend);
+      const Q = this.shotParams(sh.prev.name, sh.prev.k, s - sh.prev.t0, s);
+      P = {
+        tx: Q.tx + (P.tx - Q.tx) * e, ty: Q.ty + (P.ty - Q.ty) * e, tz: Q.tz + (P.tz - Q.tz) * e,
+        dist: Q.dist + (P.dist - Q.dist) * e, el: Q.el + (P.el - Q.el) * e,
+        az: lerpA(Q.az, P.az, e), roll: lerpA(Q.roll, P.roll, e), fov: Q.fov + (P.fov - Q.fov) * e,
+        city: Q.city + (P.city - Q.city) * e,
+      };
+      w[sh.name] = e;
+      w[sh.prev.name] = (w[sh.prev.name] || 0) + 1 - e;
+    }
+    // without the 3D ground the backdrop picture can't move: stay top-down, only the ball grows
+    if (!this.stage.hasGround) {
+      P = this.shotParams(sh.name === 'land' ? 'land' : 'plunge', 0, s % PHRASE, s);
+      if (s >= 840 && s < 900) P.dist = distForFrac(0.4 + 0.6 * Math.pow((s - 840) / 60, 1.6), FOV);
+      P.az = -Math.PI / 2;
+      P.roll = 0;
+      P.city = 0;
+      this.shotW = { plunge: 1 };
+    } else this.shotW = w;
+    this.shot = sh;
+    this.camP = P;
+    this.cam.set(P);
   }
 
   // ------------------------------------------------------------------ update
@@ -252,6 +423,7 @@ export default class BallDropShowScene {
     // re-armed (a test moved midnight back into the future)
     if (rem > 0 && this.mid) {
       this.mid = null;
+      this.sparks.length = 0;
       this.confetti.p.length = 0;
       this.fw.reset();
       if (this.app.backdrop && this.app.backdrop.spec && this.app.backdrop.spec.image === SKY) this.app.backdrop.tweak({ ...PLAZA });
@@ -262,9 +434,10 @@ export default class BallDropShowScene {
       const idx = Math.floor((rem - 120) / SEG);
       if (idx !== this.segIdx) { this.segIdx = idx; this.newSegment(idx); }
       this.segT = SEG - ((rem - 120) - idx * SEG);
-      this.updatePhotos();
+      if (this.seg) for (const c of this.seg.cards) if (c.kind === 'p') this.img(c.item);
     } else {
       this.segIdx = null;
+      this.seg = null;
     }
 
     // seconds: ticks + flashes
@@ -278,9 +451,13 @@ export default class BallDropShowScene {
     this.flash = Math.max(0, this.flash - dt * (this.mid ? 0.7 : 2.5));
     this.pulse = Math.max(0, this.pulse - dt * 2.5);
 
-    // ball programs
+    // the camera
+    this.direct(this.songT);
+
+    // ball programs: glitter and brightness creep up through the 15 minutes
+    const pr = clamp(this.songT / 840, 0, 1);
     const k = this.seg ? this.seg.kind : null;
-    const w = { gold: 1, rainbow: 0, ripple: 0, text: 0, bright: 1, spin: 0.3, strobe: beat * 0.25 };
+    const w = { gold: 1, rainbow: 0, ripple: 0, text: 0, bright: 0.9 + 0.25 * pr, glint: 0.7 + 0.5 * pr, spin: 0.25 + 0.15 * pr, strobe: beat * (0.15 + 0.2 * pr) };
     if (phase === 'montage') {
       if (k === 'stats') { w.gold = 0.3; w.rainbow = 0.8; }
       else if (k === 'notes') { w.gold = 0.4; w.ripple = 0.9; }
@@ -288,9 +465,12 @@ export default class BallDropShowScene {
     } else if (phase === 'goodbye') {
       w.text = 0.15 + 0.25 * clamp((120 - rem) / 60, 0, 1);
     } else if (phase === 'final') {
+      const u = clamp((60 - rem) / 60, 0, 1);
       w.text = 0.4 + 0.6 * clamp((60 - rem) / 50, 0, 1);
-      w.spin = 0.35 + (60 - rem) * 0.02;
-      w.strobe = Math.max(beat * 0.25, this.pulse * (rem < 10 ? 0.55 : 0.3));
+      w.spin = 0.4 + u * 1.6;
+      w.glint = 1.2 + 1.3 * u;
+      w.bright = 1.05 + 0.1 * u - 0.25 * clamp((12 - rem) / 6, 0, 1);
+      w.strobe = Math.max(beat * 0.3, this.pulse * (rem < 10 ? 0.6 : 0.3));
     } else {
       const m = this.mid ? this.mid.t : 0;
       const cyc = Math.floor(m / 9) % 3;
@@ -300,20 +480,12 @@ export default class BallDropShowScene {
       w.gold = 0.5;
       w.spin = 0.5;
       w.bright = 0.9;
-      w.strobe = Math.max(beat * 0.3, this.flash * 0.35);
+      w.glint = 1.2;
+      w.strobe = Math.max(beat * 0.3, this.flash * 0.35, m < 0.15 ? 1 : 0);
     }
-    this.ball.update(dt, w);
+    this.stage.update(dt, w);
 
-    // gold motes spiral into the ball before midnight
-    if (!this.mid) {
-      const urgency = 1 + clamp((180 - rem) / 180, 0, 1) * 2.5;
-      for (const m of this.motes) {
-        m.d -= m.sp * urgency * dt;
-        m.a += m.spin * urgency * dt;
-        m.tw += dt * 5;
-        if (m.d < this.ballR() * 1.05) Object.assign(m, this.newMote());
-      }
-    }
+    this.updateFlakes(dt);
 
     // touches
     const tracked = this.tracker.update(dt, field.touches);
@@ -340,31 +512,97 @@ export default class BallDropShowScene {
     this.sparkles.update(dt);
 
     if (this.mid) this.updateMidnight(dt);
+    this.updateSparks(dt);
     this.confetti.update(dt);
     const cap = this.app.lite ? 500 : 900;
     if (this.confetti.p.length > cap) this.confetti.p.splice(0, this.confetti.p.length - cap);
     this.prof.u += performance.now() - t0;
   }
 
-  updatePhotos() {
-    const seg = this.seg;
-    if (!seg || seg.kind !== 'photos' || !seg.pool.length) return;
-    // keep images warm
-    for (const s of seg.slots) this.img(s.item);
-    if (seg.pool.length > seg.slots.length && this.segT > seg.swapAt && this.segT < SEG - 6) {
-      // retire one slot, bring a new photo in its place
-      const s = seg.slots[(seg.next) % seg.slots.length];
-      const item = seg.pool[seg.next++ % seg.pool.length];
-      seg.slots.push({ ...s, item, tIn: this.segT + 0.9, tOut: s.tOut, seed: rand(0, 10), tilt: rand(-0.12, 0.12) });
-      s.tOut = this.segT + 0.8;
-      seg.swapAt = this.segT + 4.5;
+  // ------------------------------------------------------------------ confetti in the air (3D)
+  // Flakes drift toward the camera (and a little down), so the camera seems to fly forward through
+  // them: they appear small near the ball and stream outward past the edges, faster as midnight nears.
+  updateFlakes(dt) {
+    const cam = this.cam, W = this.W, H = this.H;
+    const n = this.mid && this.mid.t > 3 ? 0 : (this.app.lite ? 45 : 85);
+    const rem = this.rem;
+    const speed = rem > 60 ? 0.7 + 1.4 * this.beat : rem > 10 ? 2.2 + 2.5 * (60 - rem) / 50 + 2 * this.beat : 6 + 4 * this.beat;
+    const bd = Math.hypot(cam.eye[0], cam.eye[1], cam.eye[2] - this.ballZ());
+    const pc = this._pf || (this._pf = {});
+    const spawn = (q, any) => {
+      const d = any ? rand(0.6, bd * 1.25) : rand(bd * 0.7, bd * 1.3);
+      const p = cam.unproject(rand(-0.1, 1.1) * W, rand(-0.1, 1.1) * H, d);
+      q.x = p[0]; q.y = p[1]; q.z = p[2];
+      q.c = FLAKE[(Math.random() * FLAKE.length) | 0];
+      q.ph = rand(0, TAU); q.vr = rand(-6, 6); q.rot = rand(0, TAU); q.sz = rand(0.05, 0.1);
+      return q;
+    };
+    while (this.flakes.length < n) this.flakes.push(spawn({}, true));
+    if (this.flakes.length > n) this.flakes.length = n;
+    const f = cam.f;
+    for (const q of this.flakes) {
+      q.x -= f[0] * speed * dt; q.y -= f[1] * speed * dt; q.z -= f[2] * speed * dt + 0.25 * dt;
+      q.x += Math.sin(q.ph) * 0.25 * dt; q.y += Math.cos(q.ph * 0.7) * 0.25 * dt;
+      q.ph += dt * 2.2; q.rot += q.vr * dt;
+      cam.project(q.x, q.y, q.z, pc);
+      if (pc.d < 0.5 || pc.x < -W * 0.25 || pc.x > W * 1.25 || pc.y < -H * 0.3 || pc.y > H * 1.3 || pc.d > bd * 1.6) spawn(q, false);
     }
-    seg.slots = seg.slots.filter((s) => s.tOut > this.segT - 1);
+  }
+
+  renderFlakes(ctx, near) {
+    const cam = this.cam, bd = this.ballDepth, pc = this._pf2 || (this._pf2 = {});
+    ctx.save();
+    for (const q of this.flakes) {
+      cam.project(q.x, q.y, q.z, pc);
+      if (pc.d <= 0.3 || (pc.d < bd) !== near) continue;
+      const s = Math.min(70, q.sz * pc.k);
+      if (s < 1.2) continue;
+      ctx.globalAlpha = clamp((pc.d - 0.3) * 2, 0, 0.9);
+      ctx.fillStyle = q.c;
+      const c = Math.cos(q.rot), sn = Math.sin(q.rot), fl = 0.3 + 0.7 * Math.abs(Math.cos(q.ph * 2));
+      ctx.setTransform(c, sn, -sn * fl, c * fl, pc.x, pc.y);
+      ctx.fillRect(-s / 2, -s / 4, s, s / 2);
+    }
+    ctx.restore();
+  }
+
+  // midnight: the ball bursts into gold sparks that fly out in 3D (many come right past the camera)
+  burstSparks() {
+    const n = this.app.lite ? 90 : 170, z = this.ballZ(900);
+    for (let i = 0; i < n; i++) {
+      const u = rand(-0.2, 1), a = rand(0, TAU), r = Math.sqrt(1 - u * u), v = rand(4, 15);
+      this.sparks.push({ x: 0, y: 0, z, vx: Math.cos(a) * r * v, vy: Math.sin(a) * r * v, vz: u * v * 0.8 + rand(0, 3), life: rand(1.4, 2.6), t: 0, c: GOLDS[(Math.random() * 4) | 0] });
+    }
+  }
+
+  updateSparks(dt) {
+    if (!this.sparks.length) return;
+    const drag = Math.exp(-1.6 * dt);
+    for (const p of this.sparks) {
+      p.t += dt;
+      p.vx *= drag; p.vy *= drag; p.vz = p.vz * drag - 2.5 * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+    }
+    this.sparks = this.sparks.filter((p) => p.t < p.life);
+  }
+
+  renderSparks(ctx) {
+    if (!this.sparks.length) return;
+    const cam = this.cam, pc = {};
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const p of this.sparks) {
+      cam.project(p.x, p.y, p.z, pc);
+      if (pc.d < 0.2) continue;
+      const s = Math.min(90, 0.3 * pc.k);
+      ctx.globalAlpha = clamp(1 - p.t / p.life, 0, 1) * 0.8;
+      ctx.drawImage(glowSprite(p.c, 32), pc.x - s / 2, pc.y - s / 2, s, s);
+    }
+    ctx.restore();
   }
 
   onSecond(sec) {
-    const { W, H } = this;
-    const [bx, by] = [W / 2, H / 2];
+    const { x: bx, y: by } = this.ballScr;
     if (sec <= 10) {
       this.flash = 0.35 + (10 - sec) * 0.025;
       this.pulse = 1;
@@ -373,6 +611,7 @@ export default class BallDropShowScene {
       if (!this.score) { sfx.play('boom', { vol: 0.45 + (10 - sec) * 0.04, pitch: 0.55 + (10 - sec) * 0.05 }); sfx.play('tick', { vol: 0.9, pitch: 0.8 }); }
     } else if (sec <= 60) {
       this.pulse = 0.6;
+      if (sec % 5 === 0) this.sparkles.ring(bx, by, { color: '255,225,160', radius: 380, life: 0.7, width: 8 });
       if (!this.score) sfx.play('tick', { vol: 0.25 + (60 - sec) / 120, pitch: 1.3 });
     } else if (sec % 60 === 0) {
       // every minute: a chime and a ring from the ball
@@ -394,18 +633,19 @@ export default class BallDropShowScene {
       const pick = shuffle(photos.slice(-60));
       for (let i = 0; i < Math.min(14, pick.length * 2); i++) {
         const a = (i / Math.min(14, pick.length * 2)) * TAU + rand(-0.2, 0.2);
-        this.mid.burst.push({ item: pick[i % pick.length], a, d: rand(520, 900), spin: rand(-3, 3), side: Math.sin(a) < 0 ? 1 : 0, delay: i * 0.04 });
+        this.mid.burst.push({ item: pick[i % pick.length], a, d: rand(520, 900), spin: rand(-3, 3), side: Math.sin(a) < 0 ? 1 : 0, delay: 0.35 + i * 0.05 });
       }
       const cols = 10, rows = 6, tw = W / cols, th = H / rows;
       for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
         const x = (c + 0.5) * tw, y = (r + 0.5) * th;
         const d = Math.hypot(x - W / 2, (y - H / 2) * 1.6);
-        this.mid.tiles.push({ x, y, w: tw - 6, h: th - 6, item: pick[(r * 7 + c * 3 + ((r * c) % 5)) % pick.length], side: r < rows / 2 ? 1 : 0, delay: 1.3 + d * 0.0026 + rand(0, 0.4), seed: rand(0, 10) });
+        this.mid.tiles.push({ x, y, w: tw - 6, h: th - 6, item: pick[(r * 7 + c * 3 + ((r * c) % 5)) % pick.length], side: r < rows / 2 ? 1 : 0, delay: 2.2 + d * 0.0026 + rand(0, 0.4), seed: rand(0, 10) });
       }
     }
     this.mid.notes = this.notes.length ? shuffle(this.notes.slice(-40)) : [];
     if (big) {
       this.flash = 1;
+      this.burstSparks();
       for (const [cx, cy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) this.cannon(cx, cy, 150);
       this.confetti.burst(W / 2, H / 2, 200, 1300, PARTY);
       this.fw.finaleSalvo();
@@ -482,16 +722,116 @@ export default class BallDropShowScene {
     }
   }
 
-  // ------------------------------------------------------------------ layout helpers
-  // the ball's on-screen radius: grows a little through the montage, shrinks as it descends in the
-  // last minute (it falls away from you), swoops back up big at midnight
-  ballR() {
-    const r = this.rem;
-    if (r > 60) return 168 + 22 * clamp((SHOW - r) / (SHOW - 60), 0, 1);
-    if (r > 0) { const u = 1 - r / 60; return 190 - 80 * (u * u * (3 - 2 * u)); }
-    const m = -r;
-    if (m < 1.2) return 110 + 110 * ease.back(m / 1.2);
-    return 220 + 6 * Math.sin(m * 1.3);
+  // ------------------------------------------------------------------ cards in 3D
+  // Every card on screen this frame: [{ card, x, y, rot, h, a, d, kb }], plus the featured one.
+  layoutCards() {
+    const out = [];
+    const s = this.songT, cam = this.cam, zb = this.ballZ(s), W = this.W, H = this.H;
+    const wT = (this.shotW && this.shotW.tunnel) || 0;
+    const seg = this.seg;
+    const pc = {};
+    // the ring is laid out along the table's axes as the camera sees them (wide, flat ellipse)
+    const az = this.camP.az, s0 = [-Math.sin(az), Math.cos(az)], d0 = [-Math.cos(az), -Math.sin(az)];
+    const fm = this.montageFrac(s), ry = 0.75 / fm, rx = ry * 1.45, ch = 0.36 / fm;
+    const camH = cam.eye[2];
+    const beat = this.beat;
+    this.feature = null;
+    // ring (photo / note segments)
+    if (seg && seg.ring && wT < 0.999 && this.phase === 'montage') {
+      const t = this.segT, n = seg.cards.length;
+      const feat = this.featureState(t, n);
+      for (let i = 0; i < n; i++) {
+        const kin = clamp((t - 0.2 - i * 0.16) / 1.7, 0, 1), e = ease.out(kin);
+        const kout = clamp((t - (SEG - 2.3) - i * 0.1) / 1.5, 0, 1), eo = kout * kout;
+        const a = (i / n) * TAU + 0.11 * t + (1 - e) * 2.4 - eo * 1.6;
+        const m = (1 + (1 - e) * 2.4) * (1 + eo * 2.2);
+        const bob = 0.16 * ry * Math.sin(t * 1.3 + i * 1.7) + 0.05 * ry * beat;
+        const z = zb + bob + ((1 - e) * 0.45 + eo * 0.4) * (camH - zb);
+        const card = seg.cards[i];
+        const lx = Math.cos(a) * rx * m, ly = Math.sin(a) * ry * m;
+        cam.project(s0[0] * lx + d0[0] * ly, s0[1] * lx + d0[1] * ly, z, pc);
+        if (pc.d < 0.3) continue;
+        const h = Math.min(card.kind === 'n' ? 240 : 430, ch * pc.k * (card.kind === 'n' ? 0.6 : 1));
+        let alpha = clamp(kin * 2.5, 0, 1) * (1 - kout) * (1 - wT);
+        const rot = sideRot(pc.x, pc.y, W, H) + 0.08 * Math.sin(t * 0.9 + i * 2.1) + (1 - e) * 1.8 * (i % 2 ? 1 : -1);
+        const item = { card, x: pc.x, y: pc.y, rot, h, a: alpha, d: pc.d, kb: clamp(t / SEG, 0, 1) };
+        if (feat && feat.i === i) { this.feature = this.featurePose(feat, item, card); alpha = 0; item.a = 0; }
+        if (alpha > 0.01) out.push(item);
+      }
+    }
+    // tunnel: cards stream up the pole past the camera in a spiral
+    if (wT > 0.001) {
+      const cards = seg ? seg.cards : this.extraCards();
+      const n = cards.length, N = Math.max(8, n), fast = s >= 840;
+      const zLow = zb + 1.3, zHigh = camH - 0.6;
+      for (let i = 0; i < N; i++) {
+        const p = ((i / N + s * (fast ? 0.16 : 0.085)) % 1 + 1) % 1;
+        const a = i * 2.39996 + p * 2.5 + s * 0.1;
+        const r = 2.3;
+        const lx = Math.cos(a) * r * 1.3, ly = Math.sin(a) * r;
+        const z = zLow + p * (zHigh - zLow);
+        cam.project(s0[0] * lx + d0[0] * ly, s0[1] * lx + d0[1] * ly, z, pc);
+        if (pc.d < 0.3) continue;
+        const h = (cards[i % n].kind === 'n' ? 0.6 : 0.95) * pc.k;
+        const alpha = smooth(0, 0.15, p) * (1 - smooth(0.72, 0.92, p)) * (1 - smooth(500, 900, h)) * wT;
+        if (alpha <= 0.01) continue;
+        out.push({ card: cards[i % n], x: pc.x, y: pc.y, rot: sideRot(pc.x, pc.y, W, H, 140) + 0.3 * Math.sin(p * 6 + i), h: Math.min(900, h), a: alpha, d: pc.d, kb: p });
+      }
+    }
+    return out;
+  }
+
+  // which ring card is featured now, and where it is in its 6.5 s cycle
+  featureState(t, n) {
+    const ft = t - 2.6;
+    if (ft < 0 || t > SEG - 2.8 || !n) return null;
+    const j = Math.floor(ft / FEAT), lf = ft - j * FEAT;
+    if (2.6 + (j + 1) * FEAT > SEG - 2.4) return null;   // only whole cycles
+    return { i: (j * 3 + 1) % n, lf, side: j % 2, dir: (j >> 1) % 2 ? -1 : 1 };
+  }
+
+  // The featured card: swoops from the ring to the front facing one long side, holds, swings round
+  // to face the other side, holds, goes back to its place in the ring.
+  featurePose(f, ring, card) {
+    const { W, H } = this;
+    // the two spots are point-symmetric about the table centre: the same place as seen from each
+    // long side, beside the ball (not over it, and clear of the menu pill at the edge centre)
+    const FH = card.kind === 'p' ? 390 : 230, dx = card.kind === 'p' ? 330 : 420, dy = card.kind === 'p' ? 190 : 215;
+    const bot = { x: W / 2 - dx, y: H / 2 + dy }, top = { x: W / 2 + dx, y: H / 2 - dy };
+    const A = f.side ? { ...top, r: Math.PI * f.dir } : { ...bot, r: 0 };
+    const B = f.side ? { ...bot, r: 2 * Math.PI * f.dir } : { ...top, r: Math.PI * f.dir };
+    const lf = f.lf, bob = Math.sin(this.time * 1.7) * 6, pulse = 1 + 0.035 * this.beat;
+    const r0 = ring.rot;
+    let x, y, rot, h;
+    if (lf < 1.1) {
+      const k = ease.inOut(lf / 1.1);
+      const cx = (ring.x + A.x) / 2 + (ring.x < W / 2 ? -200 : 200), cy = (ring.y + A.y) / 2 + (A.y > H / 2 ? 160 : -160);
+      x = (1 - k) * (1 - k) * ring.x + 2 * k * (1 - k) * cx + k * k * A.x;
+      y = (1 - k) * (1 - k) * ring.y + 2 * k * (1 - k) * cy + k * k * A.y;
+      rot = r0 + wrapA(A.r - r0) * k; h = ring.h + (FH - ring.h) * k;
+    } else if (lf < 3.0) {
+      x = A.x; y = A.y + bob; rot = A.r + 0.03 * Math.sin(this.time); h = FH * pulse;
+    } else if (lf < 4.1) {
+      const k = ease.inOut((lf - 3.0) / 1.1);
+      // swoops across the ball toward you (bigger in the middle), turning round for the other side
+      const b = Math.sin(Math.PI * k);
+      x = A.x + (B.x - A.x) * k + f.dir * 120 * b; y = A.y + (B.y - A.y) * k;
+      rot = A.r + (B.r - A.r) * k; h = FH * (1 + 0.18 * b);
+    } else if (lf < 5.6) {
+      x = B.x; y = B.y - bob; rot = B.r + 0.03 * Math.sin(this.time); h = FH * pulse;
+    } else {
+      const k = ease.inOut((lf - 5.6) / 0.9);
+      x = B.x + (ring.x - B.x) * k; y = B.y + (ring.y - B.y) * k;
+      rot = B.r + wrapA(r0 - B.r) * k; h = FH + (ring.h - FH) * k;
+    }
+    return { card, x, y, rot, h, a: 1, kb: clamp(lf / FEAT, 0, 1) };
+  }
+
+  drawCards(ctx, list) {
+    for (const c of list) {
+      if (c.card.kind === 'p') this.img(c.card.item);
+      drawCard(ctx, c.card, c.x, c.y, c.rot, c.h, c.a, c.kb);
+    }
   }
 
   // ------------------------------------------------------------------ render
@@ -499,28 +839,61 @@ export default class BallDropShowScene {
     const t0 = performance.now();
     const { W, H } = this;
     const phase = this.phase, rem = this.rem;
-    const cx = W / 2, cy = H / 2;
+    const s = this.songT, zb = this.ballZ(s), m = this.mid ? this.mid.t : -1;
+    if (!this.camP) this.direct(s);
     ctx.save();
 
-    // darken the plaza gently as midnight nears
-    if (!this.mid) {
+    // the world: plaza + pole (fades to the night sky after the landing)
+    const groundA = m < 0 ? 1 : 1 - smooth(1.3, 3.5, m);
+    const shock = m >= 0 && m < 2.2 ? { r: 1 + 30 * ease.out(m / 2.2), a: 1.6 * (1 - m / 2.2) } : { r: 0, a: 0 };
+    const city = (this.camP && this.camP.city) || 0;
+    const drew = this.stage.drawWorld(ctx, this.cam, { pool: clamp(zb / 6, 0.25, 1), ballZ: zb, poleTop: zb, city, shock: shock.r, shockA: shock.a, beat: this.beat, alpha: groundA, dim: 0.78 + 0.08 * this.level + 0.12 * city });
+    if (!drew && !this.mid) {
       const dark = phase === 'final' ? 0.18 + 0.27 * clamp((60 - rem) / 60, 0, 1) : 0.08;
       ctx.fillStyle = `rgba(2,2,10,${dark})`;
       ctx.fillRect(0, 0, W, H);
     }
+    if (!this.mid) this.renderDial(ctx);
 
     if (this.mid) this.renderMosaic(ctx);
-    this.renderBeams(ctx);
-    if (!this.mid) { this.renderMotes(ctx); this.renderRails(ctx); }
-    if (phase === 'final') this.renderCollars(ctx);
+    // where the ball is on screen this frame
+    const bp = this.cam.project(0, 0, zb, {});
+    this.ballDepth = bp.d;
+    this.renderBeams(ctx, bp.x, bp.y);
     if (this.mid) { this.fw.render(ctx); ctx.setTransform(1, 0, 0, 1, 0, 0); }
 
-    // the ball
-    const r = this.ballR();
-    const glow = 0.7 + this.level * 0.4 + this.beat * 0.35 + this.pulse * 0.3 + (this.mid ? 0.2 : 0);
+    const cards = this.mid ? [] : this.layoutCards();
+    const far = cards.filter((c) => c.d >= bp.d), near = cards.filter((c) => c.d < bp.d);
+    far.sort((a, b) => b.d - a.d);
+    near.sort((a, b) => b.d - a.d);
+    this.drawCards(ctx, far);
+    this.renderFlakes(ctx, false);
+
+    // the ball (bursts at midnight, re-forms with 2027 on its facets)
+    let ba = 1, bs = 1;
+    if (m >= 0) {
+      if (m < 0.15) bs = 1 + 0.25 * smooth(0, 0.15, m);
+      else if (m < 0.7) { bs = 1.25 + 0.4 * (m - 0.15); ba = 1 - smooth(0.15, 0.7, m); }
+      else { ba = smooth(2.2, 3.4, m); bs = 0.7 + 0.3 * ease.back(clamp((m - 2.2) / 1.2, 0, 1)); }
+    }
+    const glow = 0.7 + this.level * 0.4 + this.beat * 0.35 + this.pulse * 0.3 + (this.mid ? 0.2 : 0) + 0.25 * clamp(s / 840, 0, 1);
     const tb = performance.now();
-    this.ball.draw(ctx, cx, cy, r, { glow, haloRGB: this.mid ? '255,225,170' : '255,200,110' });
+    this.ballScr = this.stage.drawBall(ctx, this.cam, 0, 0, zb, { glow, alpha: ba, scale: bs, haloRGB: this.mid ? '255,225,170' : '255,200,110' });
+    this._lastBall = this.ballScr;
     this.prof.b += performance.now() - tb;
+
+    this.renderSparks(ctx);
+    this.drawCards(ctx, near);
+    this.renderFlakes(ctx, true);
+    if (this.feature) {
+      const f = this.feature;
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      const gs = f.h * 2.2;
+      ctx.drawImage(glowSprite('0,0,6', 64), f.x - gs / 2, f.y - gs / 2, gs, gs);
+      ctx.restore();
+      this.drawCards(ctx, [f]);
+    }
 
     if (phase === 'montage') this.renderMontage(ctx);
     else if (phase === 'goodbye') this.renderGoodbye(ctx);
@@ -535,9 +908,9 @@ export default class BallDropShowScene {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       for (const c of this.app.cups.cups) {
-        const s = 90 + 30 * Math.random();
+        const sz = 90 + 30 * Math.random();
         ctx.globalAlpha = 0.75;
-        ctx.drawImage(glowSprite('255,230,170', 64), c.x * W - s / 2, c.y * H - s / 2, s, s);
+        ctx.drawImage(glowSprite('255,230,170', 64), c.x * W - sz / 2, c.y * H - sz / 2, sz, sz);
       }
       ctx.restore();
     }
@@ -554,12 +927,12 @@ export default class BallDropShowScene {
     this.prof.n++;
   }
 
-  renderBeams(ctx) {
-    const { W, H } = this;
-    const cx = W / 2, cy = H / 2, t = this.time;
+  renderBeams(ctx, cx, cy) {
+    const t = this.time;
+    const big = clamp(260 / Math.max(1, this.ballScr.r), 0.35, 1);   // a near ball: fewer beams
     const spr = beamSprite();
     const n = this.mid ? 6 : 4;
-    const amp = (this.mid ? 0.16 : 0.08) + this.level * 0.06 + this.beat * 0.08 + this.pulse * 0.06;
+    const amp = ((this.mid ? 0.16 : 0.08) + this.level * 0.06 + this.beat * 0.08 + this.pulse * 0.06) * (1 - 0.6 * ((this.camP && this.camP.city) || 0)) * big;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < n; i++) {
@@ -572,109 +945,71 @@ export default class BallDropShowScene {
     ctx.restore();
   }
 
-  renderMotes(ctx) {
-    const cx = this.W / 2, cy = this.H / 2, R = this.ballR();
+  // The 15-minute timeline: a ring of 15 minute-lights on the plaza round the pole (11:45 at the top,
+  // clockwise to 12:00), filling in as the minutes pass; the current minute blinks; a bright dot
+  // runs round with the seconds. Drawn on the ground, so it moves with the camera.
+  renderDial(ctx) {
+    const rem = this.rem;
+    const fade = rem > 60 ? 1 : clamp((rem - 55) / 5, 0, 1);
+    if (fade <= 0) return;
+    const done = clamp((SHOW - rem) / 60, 0, 15), cam = this.cam, R = PLAZA_R + 0.3, pc = {};
+    const a0 = (15 / 180) * Math.PI, span = TAU - 2 * a0, segA = span / 15;
+    const pt = (a, r = R) => cam.project(r * Math.sin(a), r * Math.cos(a), 0.02, pc);
+    const path = (from, to) => {
+      ctx.beginPath();
+      for (let i = 0; i <= 6; i++) { const p = pt(from + (to - from) * (i / 6)); if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); }
+    };
+    const k0 = pt(0).k, lw = Math.max(3, 0.17 * k0);
     ctx.save();
+    ctx.lineCap = 'round';
+    for (let j = 0; j < 15; j++) {
+      const s0 = a0 + j * segA + segA * 0.08, s1 = a0 + (j + 1) * segA - segA * 0.08;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.65 * fade;
+      ctx.strokeStyle = 'rgba(10,8,20,0.8)';
+      ctx.lineWidth = lw * 1.8;
+      path(s0, s1); ctx.stroke();
+      ctx.strokeStyle = 'rgba(150,140,175,0.55)';
+      ctx.lineWidth = lw * 0.6;
+      ctx.stroke();
+      const lit = clamp(done - j, 0, 1);
+      if (lit > 0) {
+        const cur = lit < 1, blink = cur ? 0.6 + 0.4 * Math.sin(this.time * 6) : 1;
+        const e = s0 + (s1 - s0) * lit;
+        path(s0, e);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.35 * fade * blink;
+        ctx.strokeStyle = 'rgb(255,170,60)';
+        ctx.lineWidth = lw * 3.2;
+        ctx.stroke();
+        ctx.globalAlpha = fade * blink;
+        ctx.strokeStyle = cur ? '#fff2cc' : '#ffc95e';
+        ctx.lineWidth = lw;
+        ctx.stroke();
+      }
+    }
+    // the seconds runner
+    const ar = a0 + span * clamp(done / 15, 0, 1) + (this.time % 1) * 0;
+    const p = pt(ar), sz = lw * (5 + 3 * this.beat);
     ctx.globalCompositeOperation = 'lighter';
-    for (const m of this.motes) {
-      const x = cx + Math.cos(m.a) * m.d, y = cy + Math.sin(m.a) * m.d * 0.62;
-      const fadeIn = clamp((1150 - m.d) / 200, 0, 1), fadeOut = clamp((m.d - R) / 120, 0, 1);
-      const a = fadeIn * fadeOut * (0.4 + 0.35 * Math.sin(m.tw));
-      if (a <= 0.01) continue;
-      ctx.globalAlpha = a;
-      ctx.drawImage(glowSprite(m.c, 32), x - m.s / 2, y - m.s / 2, m.s, m.s);
-    }
+    ctx.globalAlpha = fade;
+    ctx.drawImage(glowSprite('255,240,200', 64), p.x - sz / 2, p.y - sz / 2, sz, sz);
     ctx.restore();
+    // labels just outside the ring, each turned toward the nearer long side
+    const px = clamp(0.36 * k0, 20, 34);
+    for (const [j, txt] of [[0, '11:45'], [5, '11:50'], [10, '11:55'], [15, '12:00']]) {
+      const a = a0 + j * segA + (j === 0 ? 0.12 : j === 15 ? -0.12 : 0);
+      const q = pt(a, R + 0.75);
+      const on = done >= j;
+      ctx.save();
+      ctx.translate(q.x, q.y);
+      ctx.rotate(sideRot(q.x, q.y, this.W, this.H, 160));
+      plainText(ctx, txt, 0, 0, px, { color: on ? '#ffe2a0' : '#c9c4d8', alpha: (on ? 0.95 : 0.7) * fade, weight: 800 });
+      ctx.restore();
+    }
   }
 
-  // the two time rails: 15 minute segments each, lit from the table ends toward the ball
-  renderRails(ctx) {
-    const { W, H } = this;
-    const cy = H / 2, x0 = 96, x1 = W / 2 - 262;
-    const rem = this.rem, done = clamp((SHOW - rem) / 60, 0, 15);   // minutes elapsed since 23:45
-    const fade = this.phase === 'final' ? 1 : 1;
-    const segW = (x1 - x0) / 15;
-    ctx.save();
-    for (const dir of [1, -1]) {
-      const X = (x) => (dir > 0 ? x : W - x);
-      // track
-      ctx.globalAlpha = 0.75 * fade;
-      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-      ctx.lineWidth = 22;
-      ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(X(x0 - 8), cy); ctx.lineTo(X(x1 + 8), cy); ctx.stroke();
-      for (let j = 0; j < 15; j++) {
-        const lit = clamp(done - j, 0, 1);
-        const xa = X(x0 + j * segW + 3), xb = X(x0 + (j + 1) * segW - 3);
-        const xl = Math.min(xa, xb), w = Math.abs(xb - xa);
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.globalAlpha = fade;
-        ctx.fillStyle = 'rgba(120,110,140,0.35)';
-        ctx.fillRect(xl, cy - 5, w, 10);
-        if (lit > 0) {
-          const cur = lit < 1;
-          const wl = w * lit;
-          const xs = dir > 0 ? xl : xl + w - wl;
-          ctx.globalCompositeOperation = 'lighter';
-          const blink = cur ? 0.65 + 0.35 * Math.sin(this.time * 6) : 1;
-          ctx.globalAlpha = fade * 0.55 * blink;
-          ctx.drawImage(glowSprite('255,190,80', 64), xs - 14, cy - 30, wl + 28, 60);
-          ctx.globalAlpha = fade * blink;
-          ctx.fillStyle = cur ? '#fff0c8' : '#ffc960';
-          ctx.fillRect(xs, cy - 4, wl, 8);
-        }
-      }
-      // a comet running into the ball every few seconds (every second in the last minute)
-      const period = rem < 60 ? 1 : 4;
-      const k = ((this.time % period) / period);
-      const cxp = X(x0 + (x1 - x0) * ease.inOut(k));
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = fade * 0.9 * Math.sin(k * Math.PI);
-      ctx.drawImage(glowSprite('255,240,200', 64), cxp - 28, cy - 28, 56, 56);
-    }
-    ctx.restore();
-    // time labels, both sides (under the rail for the bottom side)
-    const labels = [[0, '11:45'], [5, '11:50'], [10, '11:55'], [15, '12:00']];
-    bothSides(ctx, W, H, () => {
-      for (const dir of [1, -1]) {
-        for (const [j, txt] of labels) {
-          const x = dir > 0 ? x0 + j * segW : W - (x0 + j * segW);
-          const on = done >= j;
-          plainText(ctx, txt, x, cy + 36, 28, { color: on ? '#ffe2a0' : '#b9b4c8', alpha: on ? 0.95 : 0.6, weight: 800 });
-        }
-      }
-    });
-  }
-
-  // the last minute: the pole's collars rush past as the ball falls away from you
-  renderCollars(ctx) {
-    const { W, H } = this;
-    const cx = W / 2, cy = H / 2, R = this.ballR();
-    const u = clamp(1 - this.rem / 60, 0, 1);
-    const scroll = u * 5 + u * u * u * 14;
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    const N = 7;
-    for (let i = 0; i < N; i++) {
-      const d = ((i / N + scroll) % 1);
-      const rr = R * (1.1 + d * d * 5.5);
-      const a = Math.sin(d * Math.PI) * (0.25 + 0.5 * u);
-      ctx.globalAlpha = a;
-      ctx.strokeStyle = 'rgba(255,205,120,0.9)';
-      ctx.lineWidth = 3 + d * 10;
-      ctx.beginPath(); ctx.arc(cx, cy, rr, 0, TAU); ctx.stroke();
-      // lights on the collar
-      const n = 16;
-      for (let j = 0; j < n; j++) {
-        const aa = (j / n) * TAU + i * 0.4;
-        const s = 10 + d * 34;
-        ctx.drawImage(glowSprite('255,230,170', 32), cx + Math.cos(aa) * rr - s / 2, cy + Math.sin(aa) * rr - s / 2, s, s);
-      }
-    }
-    ctx.restore();
-  }
-
-  // MM:SS TO 2027 (bottom-left of each side) and the segment title (bottom-right)
+  // 2027 IN MM:SS (bottom-left of each side) and the segment title (bottom-right)
   renderCorners(ctx) {
     const { W, H } = this;
     const rem = this.rem;
@@ -690,114 +1025,66 @@ export default class BallDropShowScene {
     }
     if (this.phase === 'final' && rem <= 10) return;
     const segA = this.phase === 'montage' ? env(this.segT, 0, SEG, 1, 0.8) : 1;
+    const slide = this.phase === 'montage' ? (1 - ease.out(clamp(this.segT / 0.9, 0, 1))) * 60 : 0;
     bothSides(ctx, W, H, () => {
       bigText(ctx, left, W / 2 - 600, H - 52, 40, { align: 'center', bed: false });
-      if (right) plainText(ctx, right, W / 2 + 600, H - 52, 30, { color: '#ffe7b8', alpha: 0.9 * segA, weight: 800 });
+      if (right) plainText(ctx, right, W / 2 + 600 + slide, H - 52, 30, { color: '#ffe7b8', alpha: 0.9 * segA, weight: 800 });
     });
   }
 
-  // ------------------------------------------------------------------ montage
+  // ------------------------------------------------------------------ montage (2D overlays)
   renderMontage(ctx) {
     const seg = this.seg;
     if (!seg) return;
     const t = this.segT;
-    if (seg.kind === 'photos') this.renderPhotoWall(ctx, seg, t);
-    else if (seg.kind === 'notes') this.renderNotes(ctx, seg, t);
-    else if (seg.kind === 'stats') this.renderStats(ctx, seg, t);
+    if (seg.kind === 'stats') this.renderStats(ctx, seg, t);
     else if (seg.kind === 'invite') this.renderInvite(ctx, t, env(t, 0.3, SEG - 0.3, 1, 1));
   }
 
-  renderPhotoWall(ctx, seg, t) {
-    const { W, H } = this;
-    const cx = W / 2, cy = H / 2;
-    for (const s of seg.slots) {
-      if (t < s.tIn) continue;
-      const kin = clamp((t - s.tIn) / 1.25, 0, 1), kout = clamp((t - s.tOut) / 0.9, 0, 1);
-      if (kout >= 1) continue;
-      const tx = SLOTS_X[s.i], ty = SLOT_Y + (s.i % 2 ? -14 : 10);
-      // fly out of the ball on an arc, rising toward you (bigger) mid-flight
-      const e = ease.out(kin);
-      const bulge = Math.sin(kin * Math.PI) * (tx < cx ? -1 : 1) * 140;
-      let x = cx + (tx - cx) * e + bulge * 0.4, y = cy + (ty - cy) * e - Math.sin(kin * Math.PI) * 90;
-      let sc = 0.25 + 0.75 * ease.back(kin) + Math.sin(kin * Math.PI) * 0.3;
-      let rot = s.tilt + (1 - e) * 2.4 * (s.i % 2 ? 1 : -1);
-      let a = clamp(kin * 3, 0, 1);
-      if (kout > 0) { // lift off and fade
-        sc *= 1 + kout * 0.4; a *= 1 - kout; y -= kout * 60; rot += kout * 0.4;
-      }
-      onSide(ctx, s.side, W, H, () => {
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(rot);
-        ctx.scale(sc * 0.95, sc * 0.95);
-        drawPolaroid(ctx, { name: s.item.name, img: s.item.img }, clamp((t - s.tIn) / 16, 0, 1), s.seed, a);
-        ctx.restore();
-      });
-    }
-  }
-
-  renderNotes(ctx, seg, t) {
-    const { W, H } = this;
-    const list = seg.list, n = list.length, per = 9;
-    for (const side of [0, 1]) {
-      for (let p = 0; p < 2; p++) {
-        const off = 0.6 + p * 4.5 + side * 2.2;
-        if (t < off) continue;
-        const j = Math.floor((t - off) / per);
-        const lt = (t - off) - j * per;
-        const end = Math.min(per - 0.3, SEG - 0.8 - (off + j * per));
-        if (end <= 1.2) continue;
-        const a = env(lt, 0, end, 1.0, 0.9);
-        if (a <= 0) continue;
-        const note = list[(j * 4 + side * 2 + p) % n];
-        const spr = noteCard(note);
-        const rise = (lt / per) * 40 + (1 - ease.out(lt / 1.0)) * 50;
-        const x = PANEL_X[p] + (p ? 10 : -10), y = SLOT_Y - 4 - rise + 20;
-        const sc = Math.min(1, 520 / spr.width * 1.12) * (0.92 + 0.08 * ease.back(lt / 1.0));
-        onSide(ctx, side, W, H, () => {
-          ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.globalAlpha = a * 0.35 * (0.8 + 0.2 * Math.sin(this.time * 3 + p));
-          ctx.drawImage(glowSprite('255,160,60', 64), x - spr.width * sc * 0.7, y - spr.height * sc * 0.75, spr.width * sc * 1.4, spr.height * sc * 1.5);
-          ctx.globalCompositeOperation = 'source-over';
-          drawSprite(ctx, spr, x, y, sc, a);
-          ctx.restore();
-        });
-      }
-    }
-  }
-
+  // stat cards fly up from the table edge, settle with a little overshoot, bob on the beat, then
+  // lift off and fade while the next one comes in
   renderStats(ctx, seg, t) {
     const { W, H } = this;
-    const cards = seg.cards, per = 8;
+    const cards = seg.cards2 || [], per = 8;
     if (!cards.length) return;
+    const beat = this.beat;
     bothSides(ctx, W, H, () => {
       for (let p = 0; p < 2; p++) {
-        const off = 0.5 + p * 0.6;
+        const off = 0.5 + p * 0.7;
         if (t < off) continue;
         const j = Math.floor((t - off) / per), lt = (t - off) - j * per;
         const end = Math.min(per - 0.2, SEG - 0.6 - (off + j * per));
-        const a = env(lt, 0, end, 0.6, 0.6);
-        if (a <= 0) continue;
+        if (end <= 0.5) continue;
+        const kin = clamp(lt / 0.9, 0, 1), kout = clamp((lt - (end - 0.8)) / 0.8, 0, 1);
+        const a = clamp(kin * 2, 0, 1) * (1 - kout);
+        if (a <= 0.01) continue;
         const card = cards[(j * 2 + p) % cards.length];
-        const x = PANEL_X[p], y = SLOT_Y - 30;
-        const pop = 0.85 + 0.15 * ease.back(lt / 0.6);
+        const x0 = PANEL_X[p], y0 = SLOT_Y - 30;
+        const x = x0 + (1 - ease.out(kin)) * (p ? 220 : -220) + 6 * Math.sin(this.time * 0.8 + p * 2);
+        const y = y0 + (1 - ease.back(kin)) * 220 - kout * 90 + 7 * Math.sin(this.time * 1.4 + p);
+        const rot = (1 - ease.out(kin)) * (p ? 0.5 : -0.5) + kout * (p ? -0.2 : 0.2) + 0.025 * Math.sin(this.time + p);
+        const pop = (0.9 + 0.1 * ease.back(kin)) * (1 + 0.05 * beat) * (1 + kout * 0.3);
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rot);
         if (card.n !== undefined) {
           const k = ease.out(lt / 2.2);
           const v = card.n * k;
           const txt = card.fmt ? card.fmt(v) : Math.round(v).toLocaleString();
-          bigText(ctx, txt, x, y, 128 * pop, { alpha: a });
+          bigText(ctx, txt, 0, 0, 128 * pop, { alpha: a });
         } else if (card.text) {
           let px = 84;
           ctx.font = `900 ${px}px ${FONT}`;
           while (ctx.measureText(card.text).width > 560 && px > 40) { px -= 4; ctx.font = `900 ${px}px ${FONT}`; }
-          bigText(ctx, card.text, x, y, px * pop, { alpha: a, top: '#ffffff', bottom: '#ffd27a' });
+          bigText(ctx, card.text, 0, 0, px * pop, { alpha: a, top: '#ffffff', bottom: '#ffd27a' });
         } else if (card.quote) {
           const spr = noteCard({ id: 'hl' + card.quote, text: card.quote, name: 'tonight' });
-          drawSprite(ctx, spr, x, y + 20, Math.min(1, 560 / spr.width), a);
+          drawSprite(ctx, spr, 0, 20, Math.min(1, 560 / spr.width) * pop, a);
+          ctx.restore();
           continue;
         }
-        plainText(ctx, card.label, x, y + 98, 34, { color: '#ffe7b8', alpha: a, weight: 800 });
+        plainText(ctx, card.label, 0, 98, 34, { color: '#ffe7b8', alpha: a * clamp((lt - 0.4) / 0.5, 0, 1), weight: 800 });
+        ctx.restore();
       }
     });
   }
@@ -807,21 +1094,25 @@ export default class BallDropShowScene {
     const qr = this.qr();
     const card = qrCard(qr, 'SCAN ME');
     const lines = ['SEND A PHOTO', 'OR A NOTE', 'IT’LL BE IN THE', 'MIDNIGHT SHOW'];
+    const kout = clamp((t - (SEG - 1.2)) / 1.0, 0, 1);
     bothSides(ctx, W, H, () => {
       if (qr) {
+        const kin = clamp((t - 0.2) / 1.2, 0, 1);
         ctx.save();
-        ctx.translate(PANEL_X[0], SLOT_Y - 20);
-        ctx.rotate(-0.05 + 0.02 * Math.sin(this.time));
-        const sc = 0.82 * (0.9 + 0.1 * ease.back(t / 1));
-        ctx.globalAlpha = a * 0.6;
+        ctx.translate(PANEL_X[0] - (1 - ease.out(kin)) * 380, SLOT_Y - 20 + 8 * Math.sin(this.time * 1.2) - kout * 80);
+        ctx.rotate(-0.05 + 0.04 * Math.sin(this.time * 0.9) - (1 - ease.back(kin)) * 0.9);
+        const sc = 0.82 * (0.9 + 0.1 * ease.back(kin)) * (1 + 0.04 * this.beat);
+        ctx.globalAlpha = a * 0.6 * (1 - kout);
         ctx.drawImage(glowSprite('255,200,120', 64), -card.width * sc, -card.height * sc, card.width * sc * 2, card.height * sc * 2);
-        drawSprite(ctx, card, 0, 0, sc, a);
+        drawSprite(ctx, card, 0, 0, sc, a * kin * (1 - kout));
         ctx.restore();
       }
       lines.forEach((l, i) => {
-        const k = clamp((t - 0.6 - i * 0.25) / 0.6, 0, 1);
-        if (i < 2) bigText(ctx, l, PANEL_X[1], SLOT_Y - 110 + i * 70, 60, { alpha: a * k, bed: i === 0 });
-        else plainText(ctx, l, PANEL_X[1], SLOT_Y + 40 + (i - 2) * 44, 36, { color: '#ffe7b8', alpha: a * k });
+        const k = ease.out(clamp((t - 0.6 - i * 0.25) / 0.7, 0, 1));
+        const x = PANEL_X[1] + (1 - k) * 260 + 5 * Math.sin(this.time * 1.1 + i);
+        const al = a * k * (1 - kout);
+        if (i < 2) bigText(ctx, l, x, SLOT_Y - 110 + i * 70 - kout * 50, 60 * (1 + 0.04 * this.beat), { alpha: al, bed: i === 0 });
+        else plainText(ctx, l, x, SLOT_Y + 40 + (i - 2) * 44 - kout * 50, 36, { color: '#ffe7b8', alpha: al });
       });
     });
   }

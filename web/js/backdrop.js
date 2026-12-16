@@ -14,6 +14,12 @@
 // frost (frost cover 0..1, default 1), refract (ripple strength, default 1), glow [r,g,b] light colour,
 // veil (atmosphere mist over the photo 0..1, default 0; ~0.3-0.6 makes foreground pop), atmos [r,g,b]
 // (mist colour, default icy blue-grey; use dark colours for a smoky veil), edgeFrost (0..1 frost at the rim).
+// Ambient motion (on by default, scaled by app.backdrop.motion, off in lite mode):
+//   drift   slow camera drift for ripple / lantern / frost (0..1, default 1; false to pin the photo,
+//           e.g. when a scene traces overlays onto photo features). 'still' keeps its own fixed drift
+//           (scenes mirror it with stillView), so this option does not change it.
+//   twinkle small bright points of the photo (city lights, string lights, stars) twinkle (0..1, default 1)
+//   bokeh   a few soft out-of-focus gold discs drift across (0..1, default 1)
 // Scenes may call app.backdrop.tweak(partialSpec) at any time (only a new image triggers a reload),
 // and app.backdrop.splash(x, y, amount, size) for a ripple / flash at a point (0..1 coordinates).
 
@@ -50,6 +56,29 @@ float snow(vec2 u, float tt){
     float d=length(f-r*.7); s+=smoothstep(.06+.04*(1.-ph),0.,d)*(1.-ph)*.9; }
   return s;
 }
+uniform float motion, driftAmt, twinkleAmt, bokehAmt;
+vec2 iu;   // where the photo is sampled for this pixel (set by each effect)
+// Slow camera drift: zoom 1.014..1.026 and a pan of up to 0.6%, so the edges never show.
+vec2 cam(vec2 u){ float d=driftAmt*motion; if(d<=0.) return u;
+  float z=1.+d*(.02+.006*sin(t*.1)); vec2 c=vec2(.5)+d*.006*vec2(sin(t*.071),cos(t*.093));
+  return (u-c)/z+.5; }
+// Twinkle: points that are much brighter than their surroundings (lights, stars) flicker.
+vec3 twinkle(){ if(twinkleAmt*motion<=0.) return vec3(0);
+  vec3 b=texture(img,iu).rgb; float l=dot(b,vec3(.3,.55,.15));
+  float spot=smoothstep(.05,.22,l-dot(textureLod(img,iu,3.).rgb,vec3(.3,.55,.15)))*smoothstep(.3,.65,l);
+  if(spot<=0.) return vec3(0);
+  vec2 q=asp(iu);
+  float n=(snoise(q*42.+vec2(t*.05,0.))+snoise(q*29.-vec2(0.,t*.06)))*.5;
+  return b*spot*(smoothstep(.0,.6,n)*.9-.2)*twinkleAmt*motion; }
+// Bokeh: soft gold discs with a faint brighter rim, drifting and breathing slowly.
+vec3 bokeh(){ float k=bokehAmt*motion; if(k<=0.) return vec3(0); vec3 a=vec3(0); vec2 p=asp(uv);
+  for(int i=0;i<7;i++){ float fi=float(i); vec2 h=hash2(vec2(fi*7.13,3.7));
+    vec2 c=fract(h+vec2(.006,.0035)*(1.+fi*.17)*t*(h.x>.5?1.:-1.)); c=vec2(c.x*aspect,c.y);
+    float r=.035+.05*hash(vec2(fi,9.1)); float d=length(p-c)/r;
+    float life=.5+.5*sin(t*(.11+.03*fi)+fi*2.4);
+    float disc=smoothstep(1.,.86,d)*(.6+.4*smoothstep(.55,.95,d));
+    a+=mix(vec3(1.,.78,.42),vec3(1.,.93,.8),h.y)*disc*life*life; }
+  return a*.05*k; }
 vec2 voronoi(vec2 x){ vec2 n=floor(x), f=fract(x); float d1=8., d2=8.;
   for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 g=vec2(i,j); vec2 r=g+hash2(n+g)-f; float d=dot(r,r);
     if(d<d1){d2=d1; d1=d;} else if(d<d2) d2=d; }
@@ -87,7 +116,7 @@ const TAIL = `
   if (veil > 0. || edgeFrost > 0.) {
     vec2 ap = asp(uv);
     float mist = fbm(ap*1.3 + vec2(t*.015, -t*.01))*.5+.5;
-    vec3 soft = textureLod(img, uv, 5.).rgb;
+    vec3 soft = textureLod(img, iu, 5.).rgb;
     vec3 haze = mix(soft*.55, atmos, .55 + .3*mist);
     vec4 sv = texture(s,uv);
     float clear = clamp(abs(sv.r)*2.5 + sv.g*.5, 0., 1.);
@@ -97,6 +126,8 @@ const TAIL = `
     vec2 vv = voronoi(ap*34.); float cr = 1.-smoothstep(0.,.05,vv.y-vv.x);
     col = mix(col, vec3(.93,.97,1.)*(.9+.12*cr+.1*fbm(ap*20.)), fr*edgeFrost);
   }
+  col += twinkle();
+  col += bokeh();
   col *= tint * dim * (1. + pulse*.4);
   col += snow(uv,t)*snowAmt*dim;
   col *= 1.-vig*pow(length(uv-.5)*1.25,2.);
@@ -108,7 +139,8 @@ const DISP = {
   void main(){
     float hl=texture(s,uv-vec2(px.x,0)).r, hr=texture(s,uv+vec2(px.x,0)).r, hd=texture(s,uv-vec2(0,px.y)).r, hu=texture(s,uv+vec2(0,px.y)).r;
     vec3 n=normalize(vec3((hl-hr)*3., (hd-hu)*3., 1.));
-    vec3 col=texture(img, uv+n.xy*.03*refract).rgb;
+    iu=cam(uv);
+    vec3 col=texture(img, iu+n.xy*.03*refract).rgb;
     vec3 L=normalize(vec3(-.4,.5,.75)); float spec=pow(max(dot(reflect(-L,n),vec3(0,0,1)),0.),50.);
     col += glow*spec*1.2*refract;` + TAIL,
   lantern: LIB + DUNI + `
@@ -116,7 +148,8 @@ const DISP = {
     vec4 sm=texture(s,uv);
     float flick=.92+.08*snoise(vec2(t*3.,uv.x*4.));
     float L=clamp(sm.r*1.1+sm.g*.9*flick,0.,1.4);
-    vec3 im=texture(img,uv).rgb;
+    iu=cam(uv);
+    vec3 im=texture(img,iu).rgb;
     vec3 dark=im*vec3(.10,.13,.22)*(night/.12);
     vec3 lit=im*glow*(.6+.6*L);
     vec3 col=mix(dark,lit,smoothstep(0.,1.,L));
@@ -132,21 +165,23 @@ const DISP = {
     vec2 v=voronoi(p*26.); float cr=smoothstep(.0,.06,v.y-v.x);
     float fern=abs(fbm(p*9.));
     float pattern=clamp(.55+.6*(1.-cr)+fern*.5,0.,1.6);
-    vec3 im=texture(img,uv+vec2(mx,my)*.6).rgb;
+    iu=cam(uv);
+    vec3 im=texture(img,iu+vec2(mx,my)*.6).rgb;
     vec3 frosted=mix(im*.55+vec3(.55,.66,.78)*.45, vec3(.85,.92,1.), pattern*.45);
     vec3 col=mix(im*1.05, frosted, smoothstep(.05,.6,fr));
     float wet=smoothstep(.0,.12,length(vec2(mx,my)))*smoothstep(.05,.5,fr+.3);
     col+=glow*wet*.35;` + TAIL,
   still: LIB + DUNI + `
   void main(){ float z=1.04+.015*sin(t*.05); vec2 c2=vec2(.5+.015*sin(t*.03),.5+.012*cos(t*.04));
-    vec3 col=texture(img,(uv-c2)/z+.5).rgb;
+    iu=(uv-c2)/z+.5;
+    vec3 col=texture(img,iu).rgb;
     vec4 sm=texture(s,uv);
     col *= 1.+sm.r*.35+sm.g*.25; col += glow*sm.r*.05;` + TAIL,
 };
 
 const SIM_OF = { ripple: 'wave', lantern: 'heat', frost: 'heat', still: 'heat' };
 const HEAT = { lantern: [0.994, 0.06], frost: [0.9985, 0.05], still: [0.97, 0.03] };
-const DEFAULTS = { dim: 1, tint: [1, 1, 1], snow: 0.3, night: 0.12, frost: 1, refract: 1, vignette: 0.35, glow: null, veil: 0, atmos: [0.55, 0.66, 0.8], edgeFrost: 0 };
+const DEFAULTS = { dim: 1, tint: [1, 1, 1], snow: 0.3, night: 0.12, frost: 1, refract: 1, vignette: 0.35, glow: null, veil: 0, atmos: [0.55, 0.66, 0.8], edgeFrost: 0, drift: 1, twinkle: 1, bokeh: 1 };
 const GLOW = { ripple: [0.85, 0.93, 1], lantern: [1.25, 1.05, 0.85], frost: [0.7, 0.85, 1], still: [1, 0.85, 0.6] };
 
 export class Backdrop {
@@ -158,6 +193,7 @@ export class Backdrop {
     this.fade = 0;
     this.splashes = [];
     this.t0 = performance.now();
+    this.motion = 1; // scales drift / twinkle / bokeh for every scene (0 = off)
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, premultipliedAlpha: false });
     this.ok = !!(gl && gl.getExtension('EXT_color_buffer_float'));
     if (!this.ok) { console.warn('Backdrop: WebGL2 float targets unavailable, showing still images'); this.initFallback(); return; }
@@ -200,7 +236,8 @@ export class Backdrop {
 
   get active() { return !!this.spec; }
 
-  // Lite mode for slower laptops: draw the photo + effects at 60% resolution (CSS scales it back up).
+  // Lite mode for slower laptops: draw the photo + effects at 60% resolution (CSS scales it back up),
+  // without the ambient drift / twinkle / bokeh.
   setLite(on) {
     if (!this.gl || this.lite === !!on) return;
     this.lite = !!on;
@@ -263,6 +300,9 @@ export class Backdrop {
     gl.uniform1f(u('night'), sp.night); gl.uniform1f(u('frostAmt'), sp.frost); gl.uniform1f(u('refract'), sp.refract);
     gl.uniform1f(u('pulse'), this.pulse || 0);
     gl.uniform1f(u('veil'), sp.veil); gl.uniform1f(u('edgeFrost'), sp.edgeFrost); gl.uniform3fv(u('atmos'), sp.atmos);
+    const mo = this.lite ? 0 : this.motion;
+    gl.uniform1f(u('motion'), mo);
+    gl.uniform1f(u('driftAmt'), +sp.drift || 0); gl.uniform1f(u('twinkleAmt'), +sp.twinkle || 0); gl.uniform1f(u('bokehAmt'), +sp.bokeh || 0);
     gl.uniform3fv(u('tint'), sp.tint); gl.uniform3fv(u('glow'), sp.glow || GLOW[sp.fx]);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.A.tex);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
