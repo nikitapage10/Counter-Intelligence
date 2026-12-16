@@ -2,8 +2,9 @@
 // Photo backdrop with live water physics: every touch sends real ripples across the pools.
 // Drifting steam (a quarter-res density field textured with scrolling noise) covers the springs and
 // parts where hands move, then slowly rolls back in. Bubbles rise and pop in the pools.
-// BUILD: hold a hand still for a moment and a river stone drops from above onto that spot; keep
-// holding (or come back) to stack a cairn. Cairns are drawn in projected 3D (each stone higher up is
+// BUILD: hover a hand and it holds a river stone high above the rocks (its shadow shows where it will
+// land, snapping onto a nearby cairn; over a pool the water warms and bubbles under it). Touch to let
+// go: the stone drops onto that spot; keep the hand down (or come back) to stack a cairn. Cairns are drawn in projected 3D (each stone higher up is
 // closer to the camera: bigger, with parallax and shadows on the stones below) and wobble as stones
 // land; a cairn taller than 8 stones topples with a clatter. Cups become bubbling jets.
 // Music: steam breathes with the bass, bubbles rise on every beat, stones hop; a drop sets off a geyser.
@@ -11,6 +12,7 @@
 import { Sparkles, clamp, rand, makeNoise, glowSprite } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { TouchTracker, BeatClock, haloTextBoth, canvas, TAU } from './colorado-common.js';
+import { Hands } from './hands.js';
 
 const POOLS = [[0.66, 0.47, 0.15, 0.25], [0.3, 0.13, 0.09, 0.09], [0.22, 0.73, 0.12, 0.16]];
 const GW = 96, GH = 49;          // steam density grid
@@ -57,6 +59,7 @@ export default class HotSpringsScene {
     this.splashCool = 0;
     this.geyser = 0;
     this.hop = 0;
+    this.hands = new Hands();
   }
 
   _makeSteam() {
@@ -102,6 +105,7 @@ export default class HotSpringsScene {
   update(dt, field) {
     const { W, H } = this;
     this.time += dt;
+    this.hands.update(dt, field, W, H);
     const beat = this.clock.update(dt, this.app.music);
 
     // ---- steam: regrow toward the base, cleared by hands, boosted by cups/geyser
@@ -147,6 +151,22 @@ export default class HotSpringsScene {
       }
     }
 
+    // ---- hands: hover holds a stone above its landing spot; touching lets it go
+    for (const h of this.hands.list) {
+      if (h.spr === undefined) h.spr = (Math.random() * this.stones.length) | 0;
+      const r = h.edgeRot ?? h.rot;
+      h.ax = h.x + Math.sin(r) * 46; h.ay = h.y - Math.cos(r) * 46;
+      const c = this.cairns.find((q) => !q.fading && Math.hypot(q.x - h.ax, q.y - h.ay) < 110);
+      h.snap = c || null;
+      if (h.tapped) {
+        this.dropStone(h.ax, h.ay, h.spr);
+        h.spr = (Math.random() * this.stones.length) | 0;
+        const live = this.tracker.list.find((q) => Math.hypot(q.x - h.x, q.y - h.y) < 120);
+        if (live) live.still = -0.6;
+      }
+      if (h.state === 'hover' && this.inPool(h.ax, h.ay) && Math.random() < dt * 9 * h.hover) this.addBubbles(h.ax, h.ay, 2, 40, 0.8);
+    }
+
     // ---- bubbles: ambient, on beats, and cup jets
     this.bubbleIn -= dt;
     if (this.bubbleIn <= 0) {
@@ -190,7 +210,7 @@ export default class HotSpringsScene {
     return c.stones.reduce((h, s) => h + s.thick, 0);
   }
 
-  dropStone(x, y) {
+  dropStone(x, y, spr) {
     let cairn = this.cairns.find((c) => !c.fading && Math.hypot(c.x - x, c.y - y) < 110);
     if (!cairn) {
       cairn = { x, y, stones: [], wob: 0, wt: 0, fading: false, fade: 1 };
@@ -201,7 +221,7 @@ export default class HotSpringsScene {
     if (this.falling.some((f) => f.cairn === cairn)) return;
     const n = cairn.stones.length + this.falling.filter((f) => f.cairn === cairn).length;
     const size = Math.max(46, 136 - n * 13 + rand(-6, 6));
-    this.falling.push({ cairn, h: this.topHeight(cairn) + 520, v: 0, size, aspect: rand(0.62, 0.8), rot: rand(0, TAU), spr: (Math.random() * this.stones.length) | 0, thick: size * rand(0.26, 0.34), ox: rand(-14, 14), oy: rand(-14, 14) });
+    this.falling.push({ cairn, h: this.topHeight(cairn) + 520, v: 0, size, aspect: rand(0.62, 0.8), rot: rand(0, TAU), spr: spr ?? (Math.random() * this.stones.length) | 0, thick: size * rand(0.26, 0.34), ox: rand(-14, 14), oy: rand(-14, 14) });
   }
 
   landStone(s, target) {
@@ -340,6 +360,8 @@ export default class HotSpringsScene {
     }
     ctx.restore();
 
+    this.renderHeld(ctx);
+
     // hold progress rings
     for (const tr of this.tracker.list) {
       if (tr.still < 0.12) continue;
@@ -357,9 +379,44 @@ export default class HotSpringsScene {
     this.fx.render(ctx);
 
     if (!this.cairns.length && !this.falling.length) {
-      const a = 0.55 + 0.3 * Math.sin(t * 1.5);
-      haloTextBoth(ctx, 'HOLD YOUR HAND STILL', W / 2, H / 2, 370, { font: 'bold 40px system-ui, sans-serif', color: '#fff4e0', alpha: a });
-      haloTextBoth(ctx, 'to stack a river-stone cairn', W / 2, H / 2, 320, { font: '600 28px system-ui, sans-serif', color: '#d8f2ff', alpha: a * 0.9 });
+      const a = (0.55 + 0.3 * Math.sin(t * 1.5)) * (1 - Math.min(1, this.hands.list.length));
+      haloTextBoth(ctx, 'HOVER TO PICK UP A STONE', W / 2, H / 2, 370, { font: 'bold 40px system-ui, sans-serif', color: '#fff4e0', alpha: a });
+      haloTextBoth(ctx, 'touch to drop it and stack a river-stone cairn', W / 2, H / 2, 320, { font: '600 28px system-ui, sans-serif', color: '#d8f2ff', alpha: a * 0.9 });
+    }
+  }
+
+  // The stone a hovering hand holds: high above its landing spot (big, with parallax), swaying a
+  // little, its soft shadow (and a target ring) on the spot it will land.
+  renderHeld(ctx) {
+    const t = this.time;
+    for (const h of this.hands.list.concat(this.hands.fading)) {
+      const a = h.hover;
+      if (a < 0.03 || h.spr === undefined) continue;
+      const base = h.snap ? this.topHeight(h.snap) : 0;
+      const tx = h.snap ? h.snap.x : h.ax, ty = h.snap ? h.snap.y : h.ay;
+      const n = h.snap ? h.snap.stones.length : 0;
+      const size = Math.max(46, 136 - n * 13);
+      const [gx, gy] = this.project(tx, ty, base);
+      // landing mark
+      ctx.save();
+      ctx.globalAlpha = a * 0.5;
+      ctx.drawImage(glowSprite('0,0,0', 64), gx - size * 0.55 + 10, gy - size * 0.4 + 12, size * 1.1, size * 0.8);
+      ctx.globalAlpha = a * (0.45 + 0.25 * Math.sin(t * 5));
+      ctx.strokeStyle = 'rgba(255,244,225,0.95)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 9]);
+      ctx.lineDashOffset = -t * 30;
+      ctx.beginPath(); ctx.ellipse(gx, gy, size * 0.62, size * 0.5, 0, 0, TAU); ctx.stroke();
+      ctx.setLineDash([]);
+      // the held stone, ~380 px up, gently swinging
+      const hh = base + 380 + Math.sin(t * 2.1 + h.id) * 12;
+      const [x, y, sc] = this.project(tx + Math.sin(t * 1.7 + h.id) * 6, ty, hh);
+      const w = size * sc * 0.85, ht = w * 0.72;
+      ctx.globalAlpha = a;
+      ctx.translate(x, y);
+      ctx.rotate((h.edgeRot ?? h.rot) + Math.sin(t * 1.3 + h.id) * 0.1);
+      ctx.drawImage(this.stones[h.spr], -w / 2, -ht / 2, w, ht);
+      ctx.restore();
     }
   }
 

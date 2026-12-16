@@ -1,7 +1,9 @@
 // SNOW GLOBE (build scene)
 // The island is the inside of a giant snow globe with a tiny village in the middle. Snow is a real
 // lit 3D height field (xmas-common Relief): flakes that land pile up into drifts, and a hand held
-// still PACKS SNOW, rolling a snowman ball by ball (base, body, head + hat and carrot). Snowmen stay.
+// still PACKS SNOW, rolling a snowman ball by ball (base, body, head + hat and carrot), facing whoever
+// built it. Snowmen stay. A hovering hand wears a knit mitten: falling flakes are caught and swirl
+// around its fingertips, and a ghost snowball shows where a touch would start rolling a snowman.
 // Swipe or wave to shake the globe: a vortex kicks the snow up into a swirling 3D blizzard that
 // slowly settles. Cups become little lit pine trees. Music: snow swirls on beats, snowmen hop,
 // tree lights chase, a drop sets off a full blizzard.
@@ -9,6 +11,7 @@
 import { clamp, rand, glowSprite, textBothSides, makeNoise } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { Relief, proj, sphereSprite, shadowSprite, beatOf, makeCanvas } from './xmas-common.js';
+import { Hands } from './hands.js';
 
 const SNOW = [214, 224, 244];
 const VILLAGE = { x: 960, y: 452, rx: 260, ry: 205 };
@@ -30,6 +33,7 @@ export default class SnowGlobeScene {
     this.relief = new Relief(this.W, this.H, 6, { maxH: 170, ambient: 0.3, sparkle: 0.9, shadow: 0.6 });
     this.glass = this._glass();
     this.flakeSpr = glowSprite('255,255,255', 32);
+    this.mitten = makeMitten();
     this.reset();
   }
 
@@ -45,6 +49,7 @@ export default class SnowGlobeScene {
     this.prevHands = [];
     this.idle = 0;
     this.sndCool = {};
+    this.hands = new Hands();
     // soft drifts banked against the glass
     const r = this.relief, nz = makeNoise(7);
     r.clear();
@@ -104,6 +109,14 @@ export default class SnowGlobeScene {
   update(dt, field) {
     this.time += dt;
     const { W, H } = this, r = this.relief, beat = beatOf(this.app);
+    this.hands.update(dt, field, W, H);
+    const catchers = [];
+    for (const h of this.hands.list) {
+      const ro = h.edgeRot ?? h.rot;
+      h.ax = h.x + Math.sin(ro) * 60; h.ay = h.y - Math.cos(ro) * 60;
+      h.canBuild = !this.inVillage(h.ax, h.ay) && !this.snowmen.some((s) => Math.hypot(s.x - h.ax, s.y - h.ay) < 120);
+      if (h.state === 'hover' && h.hover > 0.2 && Math.hypot(h.vx, h.vy) < 500) catchers.push(h);
+    }
 
     // --- hands: track velocity by matching to last frame's blobs
     const hands = field.touches.map((t) => ({ x: t.x * W, y: t.y * H, touch: true })).concat(field.hovers.map((t) => ({ x: t.x * W, y: t.y * H, touch: false })));
@@ -131,23 +144,29 @@ export default class SnowGlobeScene {
         this._sound('whoosh', h.x / W, { vol: 0.35 }, 1.6);
         continue;
       }
-      if (this.inVillage(h.x, h.y)) continue;
-      let b = this.builds.find((o) => Math.hypot(o.x - h.x, o.y - h.y) < 110);
+      const th = this.hands.nearest(h.x, h.y, 160), hx = th ? th.ax : h.x, hy = th ? th.ay : h.y;
+      if (this.inVillage(hx, hy)) continue;
+      let b = this.builds.find((o) => Math.hypot(o.x - hx, o.y - hy) < 110);
       if (!b) {
-        if (this.snowmen.some((s) => Math.hypot(s.x - h.x, s.y - h.y) < 120)) continue;
-        b = { x: h.x, y: h.y, t: 0, stage: 0 };
+        if (this.snowmen.some((s) => Math.hypot(s.x - hx, s.y - hy) < 120)) continue;
+        b = { x: hx, y: hy, t: 0, stage: 0 };
         this.builds.push(b);
       }
       b.held = true;
-      b.x += (h.x - b.x) * dt * 2;
-      b.y += (h.y - b.y) * dt * 2;
+      b.x += (hx - b.x) * dt * 2;
+      b.y += (hy - b.y) * dt * 2;
       b.t += dt;
       r.add(b.x, b.y, 110, dt * 14, SNOW, 0.3);
       if (Math.random() < dt * 20) this._spawnFlake(b.x + rand(-60, 60), b.y + rand(-60, 60), rand(5, 30), rand(-60, 60), rand(-60, 60), rand(40, 140));
       const stage = b.t > 3.3 ? 3 : b.t > 2.2 ? 2 : b.t > 1.1 ? 1 : 0;
       if (stage > b.stage) {
         b.stage = stage;
-        if (!b.man) { b.man = new Snowman(b.x, b.y, H); this.snowmen.push(b.man); }
+        if (!b.man) {
+          b.man = new Snowman(b.x, b.y, H);
+          const who = this.hands.nearest(b.x, b.y, 220);
+          if (who) { const ro = who.edgeRot ?? who.rot; b.man.face = Math.atan2(Math.cos(ro), -Math.sin(ro)) + rand(-0.3, 0.3); }
+          this.snowmen.push(b.man);
+        }
         b.man.stage = stage;
         b.man.pop = 1;
         this._sound(stage === 3 ? 'chime' : 'pop', b.x / W, { vol: 0.5, pitch: 0.8 + stage * 0.15 }, 0.1);
@@ -201,6 +220,15 @@ export default class SnowGlobeScene {
           ay += h.vy * k * 2 + hx * k * 3;
           f.vz += k * 260 * dt;
         }
+      }
+      // a hovering mitten catches flakes: they swirl in a little eddy around its fingertips
+      for (const h of catchers) {
+        const hx = h.ax - f.x, hy = h.ay - f.y, d2 = hx * hx + hy * hy;
+        if (d2 > 280 * 280) continue;
+        const dd = Math.sqrt(d2) + 1, k = h.hover * (1 - dd / 280);
+        ax += ((hx / dd) * (dd - 70) * 2.2 - (hy / dd) * 160) * k;
+        ay += ((hy / dd) * (dd - 70) * 2.2 + (hx / dd) * 160) * k;
+        f.vz += (60 - f.z) * k * dt * 1.5;
       }
       f.vx += ax * dt * 1.2;
       f.vy += ay * dt * 1.2;
@@ -277,6 +305,7 @@ export default class SnowGlobeScene {
     this._drawFlakes(ctx, 0, 120);
     for (const it of items) it.render(ctx, W, H, beat, this.time);
     this._drawFlakes(ctx, 120, 1e9);
+    this._renderHands(ctx);
     ctx.drawImage(this.glass, 0, 0);
 
     // a gentle hint while nobody is playing and nothing is built yet
@@ -286,6 +315,36 @@ export default class SnowGlobeScene {
       ctx.globalAlpha = a;
       const msg = Math.floor(this.time / 7) % 2 ? 'SWIPE TO SHAKE THE SNOW GLOBE' : 'HOLD A HAND ON THE SNOW TO BUILD A SNOWMAN';
       textBothSides(ctx, msg, W / 2, H / 2, 372, { font: '700 34px system-ui, sans-serif', color: '#f2f7ff', glow: 'rgba(10,25,70,0.95)' });
+      ctx.restore();
+    }
+  }
+
+  // Hover: a ghost snowball where a touch would start a snowman, and the knit mitten itself.
+  _renderHands(ctx) {
+    const t = this.time;
+    for (const h of this.hands.list.concat(this.hands.fading)) {
+      const a = h.hover;
+      if (a < 0.03 || h.ax === undefined) continue;
+      if (h.canBuild) {
+        ctx.save();
+        ctx.globalAlpha = a * 0.55;
+        const R = 58 * (1 + 0.05 * Math.sin(t * 3));
+        ctx.drawImage(shadowSprite(), h.ax - R + 12, h.ay - R + 14, R * 2, R * 2);
+        ctx.drawImage(sphereSprite(SNOW), h.ax - R, h.ay - R, R * 2, R * 2);
+        ctx.globalAlpha = a * 0.8;
+        ctx.strokeStyle = 'rgba(235,245,255,0.95)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([8, 10]);
+        ctx.lineDashOffset = t * 24;
+        ctx.beginPath(); ctx.arc(h.ax, h.ay, R + 10, 0, 6.283); ctx.stroke();
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      ctx.rotate((h.edgeRot ?? h.rot) + Math.sin(t * 1.8 + h.id) * 0.08);
+      ctx.globalAlpha = a;
+      const M = this.mitten;
+      ctx.drawImage(M, -M.width / 2, -M.height / 2 + 10);
       ctx.restore();
     }
   }
@@ -543,4 +602,28 @@ class Tree {
     if (beat !== null && beat.count) return 0.6 + 0.6 * ((i + beat.count) % 3 === 0 ? 1 - beat.phase : 0.2);
     return 0.65 + 0.35 * Math.sin(t * 3 + i * 1.7 + li);
   }
+}
+
+// A red knit mitten seen from above (fingers toward -y, cuff toward the person), with a white
+// snowflake band and a fuzzy cuff.
+function makeMitten() {
+  const w = 130, h = 150, c = makeCanvas(w, h), g = c.getContext('2d');
+  g.translate(w / 2, h / 2);
+  g.fillStyle = 'rgba(0,10,40,0.35)';
+  g.beginPath(); g.ellipse(8, 4, 40, 56, 0, 0, 6.283); g.fill();
+  const knit = g.createRadialGradient(-10, -20, 6, 0, -6, 56);
+  knit.addColorStop(0, '#ff6a5e'); knit.addColorStop(0.6, '#c8202a'); knit.addColorStop(1, '#7a0d14');
+  g.fillStyle = knit;
+  g.beginPath(); g.ellipse(0, -10, 36, 50, 0, 0, 6.283); g.fill();
+  g.beginPath(); g.ellipse(-36, 4, 13, 24, -0.6, 0, 6.283); g.fill();
+  g.fillStyle = '#f4f7ff';
+  for (let i = -2; i <= 2; i++) { g.beginPath(); g.arc(i * 12, -8, 3.6, 0, 6.283); g.fill(); }
+  g.strokeStyle = 'rgba(255,255,255,0.18)';
+  g.lineWidth = 2;
+  for (let y = -50; y < 30; y += 9) { g.beginPath(); g.moveTo(-28, y); g.lineTo(28, y); g.stroke(); }
+  g.fillStyle = '#eef3ff';
+  g.beginPath(); g.roundRect(-34, 32, 68, 24, 10); g.fill();
+  g.fillStyle = 'rgba(160,175,210,0.6)';
+  for (let i = 0; i < 9; i++) { g.beginPath(); g.arc(-28 + i * 7, 44 + (i % 2) * 4, 3, 0, 6.283); g.fill(); }
+  return c;
 }

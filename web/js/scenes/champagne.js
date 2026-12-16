@@ -7,10 +7,19 @@
 // Cups become champagne coupes with their own fizz; bring two together and they CLINK in sparkles.
 // Music: fizz bursts with the bass, coupes overflow on beats, a drop fires confetti cannons from
 // every corner.
+// Hands: HOVER = a champagne bottle appears in your hand, neck toward the table; it trembles and
+// fizz leaks from the cork as the pressure builds. TOUCH = POP: the cork flies out in a 3D arc,
+// foam and confetti spray forward; keep the hand down and it pours a golden stream (straight into
+// a drink if one is in front of you, which overflows). Moving hands still stir the fizz.
 
 import { Sparkles, clamp, rand, glowSprite } from '../fx.js';
 import { sfx } from '../sfx.js';
-import { TouchTracker, BeatClock, haloTextBoth, canvas, TAU } from './colorado-common.js';
+import { BeatClock, haloTextBoth, canvas, TAU } from './colorado-common.js';
+import { Hands } from './hands.js';
+
+const rotOf = (h) => h.edgeRot ?? h.rot;
+const NECK = 150;   // bottle neck tip, ahead of the hand
+const POUR = 300;   // where the pour lands, ahead of the hand
 
 const CONF = [[255, 200, 70], [240, 240, 250], [255, 170, 160], [255, 220, 120], [200, 205, 215], [230, 170, 60]];
 const F = 1400;
@@ -21,6 +30,7 @@ export default class ChampagneScene {
   static cupArt = true;
   static title = 'Champagne';
   static kind = 'ambient';
+  static touchFx = { trails: false }; // the bottle is the hand's feedback
   static backdrop = { image: 'bg-champagne.jpg', fx: 'ripple', refract: 0.6, dim: 0.5, snow: 0, veil: 0.34, atmos: [0.12, 0.07, 0.02], vignette: 0.5, glow: [1, 0.9, 0.7] };
 
   constructor(app) {
@@ -28,7 +38,8 @@ export default class ChampagneScene {
     this.W = app.W;
     this.H = app.H;
     this.ownSounds = true;
-    this.tracker = new TouchTracker(this.W, this.H);
+    this.hands = new Hands();
+    this.bottle = makeBottle();
     this.clock = new BeatClock(118);
     this.fx = new Sparkles();
     this.glass = makeGlass();
@@ -49,6 +60,43 @@ export default class ChampagneScene {
     this.cheers = [];
     this.idle = 0;
     this.glint = [];
+    this.corks = [];
+    this.pours = new Map(); // hand id -> { popped, shake }
+  }
+
+  // a point in the hand's frame (forward toward the table centre = -y)
+  local(h, lx, ly) {
+    const r = rotOf(h), c = Math.cos(r), s = Math.sin(r);
+    return [h.x + lx * c - ly * s, h.y + lx * s + ly * c];
+  }
+
+  // where the pour lands: ahead of the hand, or into a drink close to that spot
+  pourTarget(h) {
+    let [x, y] = this.local(h, 0, -POUR), cup = null, bd = 230;
+    for (const c of this.app.cups.cups) { const d = Math.hypot(c.x * this.W - x, c.y * this.H - y); if (d < bd) { bd = d; cup = c; } }
+    if (cup) { x = cup.x * this.W; y = cup.y * this.H; }
+    return [x, y, cup];
+  }
+
+  popCork(h, st) {
+    const { W, H } = this;
+    st.popped = true;
+    const [nx, ny] = this.local(h, 0, -NECK);
+    const r = rotOf(h), fx = Math.sin(r), fy = -Math.cos(r);
+    const v = rand(520, 700);
+    this.corks.push({ x: nx, y: ny, z: 90, vx: fx * v + rand(-80, 80), vy: fy * v + rand(-80, 80), vz: rand(520, 700), rot: rand(0, TAU), spin: rand(-14, 14), t: 0, bounced: 0 });
+    // a cone of foam out of the neck
+    for (let k = 0; k < 60; k++) {
+      const b = this.newBubble(), a = Math.atan2(fy, fx) + rand(-0.45, 0.45), sp = rand(150, 650);
+      Object.assign(b, { x: nx, y: ny, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: rand(0.8, 1.8), r: rand(3, 8) });
+      this.bubbles.push(b);
+    }
+    this.fx.burst(nx, ny, { count: 40, color: '255,235,170', speed: 380, size: 18, life: 0.8 });
+    this.fx.ring(nx, ny, { color: '255,230,160', radius: 160, life: 0.5, width: 6 });
+    this.cannon(nx, ny, 45, true);
+    sfx.play('pop', { x: nx / W, vol: 0.95, pitch: 0.75 });
+    setTimeout(() => sfx.play('sparkle', { x: nx / W, vol: 0.4 }), 140);
+    this.app.backdrop?.splash(nx / W, ny / H, 1.2, 2.5);
   }
 
   newBubble(any = false) {
@@ -105,7 +153,7 @@ export default class ChampagneScene {
     if (this.bubbles.length > 900) this.bubbles.splice(0, this.bubbles.length - 900);
   }
 
-  cannon(x, y, n = 110) {
+  cannon(x, y, n = 110, quiet = false) {
     const { W, H } = this;
     const a0 = Math.atan2(H / 2 - y, W / 2 - x);
     for (let k = 0; k < n && this.conf.length < 900; k++) {
@@ -114,6 +162,7 @@ export default class ChampagneScene {
       this.conf.push({ x, y, z: rand(20, 80), vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: rand(250, 700), rx: rand(0, TAU), ry: rand(0, TAU), rz: rand(0, TAU), sx: rand(4, 11), sy: rand(4, 11), sz: rand(-3, 3), w: rand(16, 26), h: rand(9, 14), c, landed: false, age: 0 });
     }
     for (let k = 0; k < 2; k++) this.addStreamer(x, y, a0 + rand(-0.4, 0.4));
+    if (quiet) return;
     sfx.play('pop', { x: x / W, vol: 0.7, pitch: 0.8 });
     sfx.play('whoosh', { x: x / W, vol: 0.35 });
     this.app.backdrop?.splash(x / W, y / H, 1.2, 3);
@@ -131,14 +180,59 @@ export default class ChampagneScene {
     this.time += dt;
     const beat = this.clock.update(dt, this.app.music);
 
-    // hands: velocity from tracking, hovers too
-    const tracked = this.tracker.update(dt, field.touches);
-    const hands = tracked.map((t) => ({ x: t.x, y: t.y, vx: (t.x - t.px) / Math.max(dt, 1e-3), vy: (t.y - t.py) / Math.max(dt, 1e-3), r: 240, down: t.down }));
-    for (const hv of field.hovers) hands.push({ x: hv.x * W, y: hv.y * H, vx: 0, vy: 0, r: 160 });
-    for (const h of hands) {
-      if (h.down) { sfx.play('pop', { x: h.x / W, vol: 0.25, pitch: rand(1.2, 1.6) }); this.fizzBurst(h.x, h.y, 18, 160); }
+    // hands: each one holds a bottle; hover builds pressure, touch pops then pours
+    this.hands.update(dt, field, W, H);
+    const hands = this.hands.list.map((h) => ({ x: h.x, y: h.y, vx: h.vx, vy: h.vy, r: h.state === 'touch' ? 240 : 160 }));
+    const live = new Set();
+    for (const h of this.hands.list) {
+      live.add(h.id);
+      let st = this.pours.get(h.id);
+      if (!st) this.pours.set(h.id, (st = { popped: false, shake: 0, pour: 0 }));
+      st.shake = h.state === 'hover' && !st.popped ? Math.min(1, st.shake + dt / 3) : Math.max(0, st.shake - dt * 2);
+      // pressure: fizz leaking from the cork
+      if (!st.popped && h.hover > 0.5 && Math.random() < dt * (3 + st.shake * 14)) {
+        const [nx, ny] = this.local(h, rand(-6, 6), -NECK);
+        const b = this.newBubble(), a = rand(0, TAU), sp = rand(20, 80);
+        Object.assign(b, { x: nx, y: ny, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: rand(0.6, 1.2), r: rand(2, 4) });
+        this.bubbles.push(b);
+      }
+      if (h.tapped) { if (!st.popped) this.popCork(h, st); else sfx.play('pop', { x: h.x / W, vol: 0.25, pitch: rand(1.2, 1.6) }); }
+      st.pour = h.state === 'touch' && st.popped ? Math.min(1, st.pour + dt * 3) : Math.max(0, st.pour - dt * 4);
+      if (st.pour > 0.1) {
+        // a golden stream of fizz from the neck to the glass (or the table)
+        const [nx, ny] = this.local(h, 0, -NECK - 8), [tx, ty, cup] = this.pourTarget(h);
+        const d = Math.hypot(tx - nx, ty - ny) || 1, sp = 520;
+        for (let k = 0; k < 5 * st.pour; k++) {
+          const b = this.newBubble(), j = rand(-1, 1) * 10;
+          Object.assign(b, { x: nx + j * 0.3, y: ny + j * 0.3, vx: ((tx - nx) / d) * sp * rand(0.9, 1.1), vy: ((ty - ny) / d) * sp * rand(0.9, 1.1), life: d / sp + rand(0, 0.15), r: rand(3, 6), stream: true });
+          this.bubbles.push(b);
+        }
+        st.splashIn = (st.splashIn ?? 0) - dt;
+        if (st.splashIn <= 0) {
+          st.splashIn = cup ? 0.18 : 0.3;
+          this.fizzBurst(tx, ty, cup ? 10 : 6, cup ? 220 : 120);
+          if (cup) { st.fill = (st.fill || 0) + 1; if (st.fill % 6 === 0) sfx.play('sparkle', { x: tx / W, vol: 0.3 }); }
+          this.app.backdrop?.splash(tx / W, ty / H, 0.5, 1);
+        }
+      }
     }
-    if (field.touches.length) this.idle = 0; else this.idle += dt;
+    for (const id of this.pours.keys()) if (!live.has(id) && !this.hands.fading.some((h) => h.id === id)) this.pours.delete(id);
+    if (this.hands.list.length) this.idle = 0; else this.idle += dt;
+
+    // corks: fly in a 3D arc, bounce once, rest a while
+    for (const c of this.corks) {
+      c.t += dt;
+      if (c.z > 0 || c.vz > 0) {
+        c.vz -= 1400 * dt;
+        c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt; c.rot += c.spin * dt;
+        if (c.z <= 0) {
+          c.z = 0;
+          if (c.bounced++ < 1) { c.vz = 260; c.vx *= 0.45; c.vy *= 0.45; c.spin *= 0.5; sfx.play('plunk', { x: c.x / W, vol: 0.4, pitch: 0.7 }); this.app.backdrop?.splash(c.x / W, c.y / H, 0.6, 1); }
+          else { c.vx = c.vy = c.vz = 0; }
+        }
+      }
+    }
+    this.corks = this.corks.filter((c) => c.t < 9 && c.x > -60 && c.x < W + 60 && c.y > -60 && c.y < H + 60);
 
     // bubbles
     for (const b of this.bubbles) {
@@ -149,6 +243,7 @@ export default class ChampagneScene {
         b.y += (b.ty + Math.cos(this.time * 2.6 + b.ty) * 2 - b.y) * k;
         continue;
       }
+      if (b.stream) { b.x += b.vx * dt; b.y += b.vy * dt; if (b.t > b.life) b.popped = true; continue; }
       for (const h of hands) {
         const dx = b.x - h.x, dy = b.y - h.y, d = Math.hypot(dx, dy);
         if (d < h.r && d > 1) {
@@ -318,6 +413,7 @@ export default class ChampagneScene {
     for (const p of air) this.drawConf(ctx, p);
     for (const s of this.streamers) if (!s.landed) this.drawStreamer(ctx, s);
 
+    this.renderBottles(ctx);
     this.fx.render(ctx);
     for (const c of this.cheers) {
       const a = Math.min(1, c.t * 4) * Math.min(1, (2 - c.t) * 2), sc = 1 + Math.min(1, c.t * 3) * 0.2;
@@ -325,8 +421,70 @@ export default class ChampagneScene {
     }
     if (this.idle > 6 && !this.form && !this.cheers.length) {
       const a = Math.min(1, (this.idle - 6) / 2) * (0.55 + 0.3 * Math.sin(this.time * 1.7));
-      haloTextBoth(ctx, 'STIR THE CHAMPAGNE', W / 2, H / 2, 370, { font: 'bold 40px Georgia, serif', color: '#ffe7a8', alpha: a });
+      haloTextBoth(ctx, 'HOLD A HAND OVER THE TABLE · TOUCH TO POP & POUR', W / 2, H / 2, 370, { font: 'bold 40px Georgia, serif', color: '#ffe7a8', alpha: a });
       haloTextBoth(ctx, 'bring two drinks together to clink', W / 2, H / 2, 322, { font: '600 28px system-ui, sans-serif', color: '#fff2d6', alpha: a * 0.9 });
+    }
+  }
+
+  renderBottles(ctx) {
+    // flying / resting corks with their shadows
+    for (const c of this.corks) {
+      const [x, y, s] = this.proj(c.x, c.y, c.z);
+      const a = clamp(9 - c.t, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = a * 0.5;
+      ctx.drawImage(glowSprite('0,0,0', 64), c.x + c.z * 0.15 - 20, c.y + c.z * 0.2 - 16, 40, 32);
+      ctx.globalAlpha = a;
+      ctx.translate(x, y);
+      ctx.rotate(c.rot);
+      const w = 30 * s, l = 40 * s * (0.6 + 0.4 * Math.abs(Math.sin(c.rot * 0.7)));
+      ctx.fillStyle = '#b98a52';
+      ctx.beginPath(); ctx.ellipse(0, 0, w / 2, l / 2, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#e1b57a';
+      ctx.beginPath(); ctx.ellipse(-w * 0.1, -l * 0.1, w * 0.3, l * 0.3, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#d4af37'; ctx.lineWidth = 3 * s;
+      ctx.beginPath(); ctx.ellipse(0, 0, w / 2, l / 2, 0, 0, TAU); ctx.stroke();
+      ctx.restore();
+    }
+    // the bottles in the hands
+    for (const h of [...this.hands.list, ...this.hands.fading]) {
+      const st = this.pours.get(h.id) || { popped: false, shake: 0, pour: 0 };
+      const a = clamp(Math.max(h.hover, h.press), 0, 1);
+      if (a < 0.02) continue;
+      const r = rotOf(h), t = this.time;
+      const tremble = st.shake * st.shake * 0.07 * Math.sin(t * 47) + Math.sin(t * 2.2 + h.id) * 0.04 * h.hover;
+      const tilt = 1 + st.pour * 0.18; // a pouring bottle tips over: it looks longer from above
+      ctx.save();
+      ctx.globalAlpha = a;
+      // shadow on the table (light from the upper left)
+      ctx.save();
+      ctx.translate(h.x + 26, h.y + 30);
+      ctx.rotate(r + tremble);
+      ctx.globalAlpha = a * 0.35;
+      ctx.drawImage(glowSprite('0,0,0', 64), -55, -150 * tilt, 110, 210 * tilt);
+      ctx.restore();
+      ctx.translate(h.x, h.y);
+      ctx.rotate(r + tremble);
+      ctx.scale(1, tilt);
+      const B = this.bottle;
+      ctx.drawImage(B, -B.width / 2, -NECK - 10, B.width, B.height);
+      // the cork + cage until it pops, then the open neck with foam
+      ctx.scale(1, 1 / tilt);
+      const ny = (-NECK - 2) * tilt;
+      if (!st.popped) {
+        const bulge = 1 + st.shake * 0.25 + Math.sin(t * 30) * st.shake * 0.05;
+        ctx.fillStyle = '#c89a5e';
+        ctx.beginPath(); ctx.ellipse(0, ny - 4 * bulge, 14 * bulge, 12 * bulge, 0, 0, TAU); ctx.fill();
+        ctx.strokeStyle = '#e8d9a8'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(-12, ny - 4); ctx.lineTo(12, ny - 4); ctx.moveTo(0, ny - 15); ctx.lineTo(0, ny + 6); ctx.stroke();
+      } else {
+        ctx.fillStyle = '#1a2a16';
+        ctx.beginPath(); ctx.ellipse(0, ny, 10, 9, 0, 0, TAU); ctx.fill();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = a * (0.4 + st.pour * 0.6);
+        ctx.drawImage(glowSprite('255,235,170', 64), -34, ny - 34, 68, 68);
+      }
+      ctx.restore();
     }
   }
 
@@ -396,6 +554,63 @@ export default class ChampagneScene {
     }
     ctx.restore();
   }
+}
+
+// A champagne bottle seen from above, tipped toward the table centre: dark glass body near the hand,
+// shoulders, gold-foiled neck pointing to -y. Cached.
+function makeBottle() {
+  const w = 110, h = 260, c = canvas(w, h), g = c.getContext('2d'), m = w / 2;
+  // neck tip at y=8, body from y=110 to 250
+  g.beginPath();
+  g.moveTo(m - 14, 8);
+  g.lineTo(m + 14, 8);
+  g.lineTo(m + 16, 70);
+  g.bezierCurveTo(m + 18, 92, m + 44, 100, m + 44, 125);
+  g.lineTo(m + 44, 238);
+  g.quadraticCurveTo(m + 44, 254, m + 28, 254);
+  g.lineTo(m - 28, 254);
+  g.quadraticCurveTo(m - 44, 254, m - 44, 238);
+  g.lineTo(m - 44, 125);
+  g.bezierCurveTo(m - 44, 100, m - 18, 92, m - 16, 70);
+  g.closePath();
+  const glass = g.createLinearGradient(m - 44, 0, m + 44, 0);
+  glass.addColorStop(0, '#0d2a17');
+  glass.addColorStop(0.3, '#2f6a3e');
+  glass.addColorStop(0.55, '#173d22');
+  glass.addColorStop(1, '#07170c');
+  g.fillStyle = glass;
+  g.fill();
+  g.strokeStyle = 'rgba(0,0,0,0.6)';
+  g.lineWidth = 2;
+  g.stroke();
+  // gold foil over the neck
+  const foil = g.createLinearGradient(m - 16, 0, m + 16, 0);
+  foil.addColorStop(0, '#8a6a1e');
+  foil.addColorStop(0.35, '#ffe08a');
+  foil.addColorStop(0.6, '#d4a93a');
+  foil.addColorStop(1, '#6e5214');
+  g.fillStyle = foil;
+  g.beginPath();
+  g.moveTo(m - 15, 6); g.lineTo(m + 15, 6); g.lineTo(m + 17, 78); g.lineTo(m - 17, 78); g.closePath();
+  g.fill();
+  g.strokeStyle = 'rgba(90,60,10,0.6)';
+  g.lineWidth = 1.5;
+  for (let y = 18; y < 76; y += 9) { g.beginPath(); g.moveTo(m - 15, y); g.lineTo(m + 15, y + 3); g.stroke(); }
+  // label: cream with a gold border and star
+  g.fillStyle = '#f3ead2';
+  g.fillRect(m - 36, 150, 72, 62);
+  g.strokeStyle = '#c9a23a'; g.lineWidth = 3;
+  g.strokeRect(m - 32, 154, 64, 54);
+  g.fillStyle = '#c9a23a';
+  g.beginPath();
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? 7 : 16; g.lineTo(m + Math.cos(a) * rr, 181 + Math.sin(a) * rr); }
+  g.closePath(); g.fill();
+  // highlight down the glass
+  g.strokeStyle = 'rgba(220,255,230,0.45)';
+  g.lineWidth = 5; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(m - 26, 128); g.lineTo(m - 26, 240); g.stroke();
+  g.beginPath(); g.moveTo(m - 7, 84); g.lineTo(m - 8, 104); g.stroke();
+  return c;
 }
 
 // Top-down champagne coupe: crystal rim, golden liquid, highlights.

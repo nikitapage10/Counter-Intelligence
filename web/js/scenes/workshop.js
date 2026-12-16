@@ -1,6 +1,8 @@
 // SANTA'S WORKSHOP (build scene)
 // A long conveyor runs down the workbench. Boxes of parts roll out of the hopper; elves at their
-// stations hammer them into toys (teddy bears, trains, balls, blocks). Touch a toy to wrap it in
+// stations hammer them into toys (teddy bears, trains, balls, blocks). Hover a hand: it holds a big
+// ribbon bow, and the toy under it lifts while a see-through box in the paper it would get unfolds
+// around it (over a box of parts: a glow says "touch to build"). Touch a toy to wrap it in that
 // shiny paper with a bow (anything left unwrapped gets plain brown paper at the end of the line).
 // Every present lands on a growing 3D pile at the end of the bench; when the pile is full, Santa's
 // sleigh swoops in and carries it off in a shower of confetti. Cups become stacks of presents that
@@ -10,6 +12,7 @@
 import { Sparkles, clamp, rand, textBothSides, loadImage } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { proj, drawBox, sphereSprite, shadowSprite, beatOf } from './xmas-common.js';
+import { Hands } from './hands.js';
 
 const BELT = { x0: 170, x1: 1630, y: 491, w: 200, z: 34 };
 const PILE = { x: 1778, y: 491 };
@@ -48,6 +51,7 @@ export default class WorkshopScene {
 
   reset() {
     this.time = 0;
+    this.hands = new Hands();
     this.idle = 0;
     this.scroll = 0;
     this.speed = 100;
@@ -76,6 +80,14 @@ export default class WorkshopScene {
     const { W, H } = this, beat = beatOf(this.app);
     const touches = field.touches.map((t) => ({ x: t.x * W, y: t.y * H }));
     this.idle = touches.length ? 0 : this.idle + dt;
+    (this.hands ||= new Hands()).update(dt, field, W, H);
+    for (const h of this.hands.list) {
+      h.toy = null;
+      if (h.state !== 'hover') continue;
+      let bd = 110;
+      for (const t of this.toys) { const d = Math.hypot(h.x - t.x, h.y - t.y); if (d < bd && t.state !== 'wrapped') { bd = d; h.toy = t; } }
+      if (h.toy && !h.toy.paperNext) { h.toy.paperNext = PAPERS[Math.floor(Math.random() * PAPERS.length)]; h.toy.ribbonNext = RIBBONS[Math.floor(Math.random() * RIBBONS.length)]; }
+    }
 
     // --- conveyor speed: speeds up while the music builds
     let target = 100;
@@ -206,8 +218,8 @@ export default class WorkshopScene {
     t.state = 'wrapped';
     t.pop = 1;
     t.fancy = fancy;
-    t.paper = fancy ? PAPERS[Math.floor(Math.random() * PAPERS.length)] : KRAFT;
-    t.ribbon = fancy ? RIBBONS[Math.floor(Math.random() * RIBBONS.length)] : [230, 215, 180];
+    t.paper = fancy ? t.paperNext || PAPERS[Math.floor(Math.random() * PAPERS.length)] : KRAFT;
+    t.ribbon = fancy ? t.ribbonNext || RIBBONS[Math.floor(Math.random() * RIBBONS.length)] : [230, 215, 180];
     t.size = t.kind === 'train' ? [110, 72, 58] : t.kind === 'teddy' ? [96, 96, 64] : [84, 84, 70];
     if (fancy) {
       this.fx.burst(t.x, t.y, { count: 40, color: t.paper.join(','), speed: 300, size: 20, life: 0.9 });
@@ -277,7 +289,30 @@ export default class WorkshopScene {
     const { W, H } = this, beat = beatOf(this.app);
     this._renderBelt(ctx);
     this._renderPile(ctx);
-    for (const t of this.toys) this._renderToy(ctx, t);
+    const hov = new Map();
+    for (const h of (this.hands?.list || [])) if (h.toy) hov.set(h.toy, Math.max(hov.get(h.toy) || 0, h.hover));
+    for (const t of this.toys) {
+      const a = hov.get(t) || 0;
+      if (a > 0.03 && t.state === 'toy') {
+        // lifted toy + a ghost of the wrapping it would get
+        const sz = t.kind === 'train' ? [110, 72, 58] : t.kind === 'teddy' ? [96, 96, 64] : [84, 84, 70];
+        const br = 1 + 0.06 * Math.sin(this.time * 6);
+        ctx.save();
+        ctx.translate(t.x, t.y); ctx.scale(1.12, 1.12); ctx.translate(-t.x, -t.y - 6);
+        this._renderToy(ctx, t);
+        ctx.restore();
+        drawBox(ctx, W, H, t.x, t.y, 6, sz[0] * br, sz[1] * br, sz[2], t.rot, t.paperNext, { ribbon: t.ribbonNext, alpha: 0.42 * a });
+      } else {
+        if (a > 0.03) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = a * (0.5 + 0.2 * Math.sin(this.time * 8));
+          ctx.drawImage(sphereSprite([255, 220, 140], 64, 0), t.x - 70, t.y - 70, 140, 140);
+          ctx.restore();
+        }
+        this._renderToy(ctx, t);
+      }
+    }
     for (const e of this.elves) this._renderElf(ctx, e, beat);
     for (const s of this.stacks.values()) this._renderStack(ctx, s);
     // flying presents (3D arcs)
@@ -294,6 +329,19 @@ export default class WorkshopScene {
       drawBox(ctx, W, H, x, y, z, f.size[0], f.size[1], f.size[2], f.rot + (1 - k) * 2, f.paper, { ribbon: f.ribbon });
     }
     this._renderConfetti(ctx);
+    // the bow in each hovering hand, in the ribbon colour of the toy below (gold otherwise)
+    for (const h of (this.hands ? this.hands.list.concat(this.hands.fading) : [])) {
+      if (h.hover < 0.03) continue;
+      const col = h.toy?.ribbonNext || [255, 215, 80];
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      ctx.rotate((h.edgeRot ?? h.rot) + Math.sin(this.time * 2 + h.id) * 0.1);
+      ctx.translate(0, -60);
+      ctx.globalAlpha = h.hover;
+      const B = bowSprite(col);
+      ctx.drawImage(B, -B.width / 2, -B.height / 2);
+      ctx.restore();
+    }
     this.fx.render(ctx);
 
     if (this.banner) {
@@ -475,4 +523,34 @@ export default class WorkshopScene {
     }
     ctx.restore();
   }
+}
+
+// A big satin ribbon bow seen from above (two loops, two tails toward the holder), cached per colour.
+const bowCache = new Map();
+function bowSprite(rgb) {
+  const key = rgb.join(',');
+  if (bowCache.has(key)) return bowCache.get(key);
+  const w = 150, h = 120, c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.translate(w / 2, h / 2 - 8);
+  const col = (k) => `rgb(${rgb.map((v) => Math.round(Math.min(255, v * k))).join(',')})`;
+  g.fillStyle = 'rgba(0,0,0,0.35)';
+  g.beginPath(); g.ellipse(6, 8, 62, 30, 0, 0, Math.PI * 2); g.fill();
+  for (const s of [-1, 1]) {
+    g.fillStyle = col(0.75);
+    g.beginPath(); g.moveTo(s * 6, 6); g.lineTo(s * 30, 52); g.lineTo(s * 18, 50); g.lineTo(s * 10, 58); g.lineTo(-s * 2, 8); g.closePath(); g.fill();
+    const lg = g.createLinearGradient(0, -30, s * 64, 20);
+    lg.addColorStop(0, col(0.7)); lg.addColorStop(0.5, col(1.15)); lg.addColorStop(1, col(0.6));
+    g.fillStyle = lg;
+    g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(s * 30, -44, s * 74, -26, s * 62, 4); g.bezierCurveTo(s * 54, 26, s * 24, 18, 0, 0); g.fill();
+    g.fillStyle = col(0.5);
+    g.beginPath(); g.moveTo(s * 8, 0); g.bezierCurveTo(s * 26, -18, s * 46, -10, s * 44, 2); g.bezierCurveTo(s * 34, 8, s * 20, 6, s * 8, 0); g.fill();
+  }
+  g.fillStyle = col(1);
+  g.beginPath(); g.ellipse(0, 0, 13, 11, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = 'rgba(255,255,255,0.5)';
+  g.beginPath(); g.ellipse(-4, -4, 5, 3, -0.5, 0, Math.PI * 2); g.fill();
+  bowCache.set(key, c);
+  return c;
 }

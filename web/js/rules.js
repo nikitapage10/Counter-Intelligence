@@ -170,7 +170,7 @@ export const RULES = {
     goal: 'Watch the crystal ball drop from 11 PM to midnight.',
     lines: [
       'The ball slides down the pole with the real clock; the readout shows time left to 2027',
-      'Tap the table for glitter and to spin the ball faster',
+      'Hover to aim a party popper at the ball; tap to pop confetti at it and spin it faster',
       'Set a cup down to light a sparkler',
     ],
   },

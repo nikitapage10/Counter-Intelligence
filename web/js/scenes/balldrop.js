@@ -3,7 +3,9 @@
 // bigger the higher it is). Its height follows the real clock on Dec 31: at the top until 23:00,
 // sliding down to the bottom at midnight, then glowing "2027" at the bottom with confetti.
 // "MM:SS TO 2027" readout for both long sides; time marks along the pole.
-// Taps: glitter bursts and the ball spins faster. Cups: sparklers.
+// HOVER: you hold a party popper aimed at the ball (a glitter aim line leads to it and the ball
+// spins up a little in anticipation). TOUCH: pop! A stream of gold confetti shoots toward the ball,
+// glitter bursts at your hand and the ball spins faster. Cups: sparklers.
 // Testing: set app.balldropTestMin (minutes to midnight, e.g. 45, 10, 0.5, -5); it then runs on
 // from that value in real time.
 
@@ -11,6 +13,7 @@ import { clamp, rand, glowSprite, Sparkles } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { Confetti } from './games-common.js';
 import { TouchTracker, TAU } from './colorado-common.js';
+import { Hands } from './hands.js';
 import { glowText, drawSprite, nextYear } from './midnight.js';
 
 const F = 1500;                  // camera height (px)
@@ -44,6 +47,7 @@ export default class BallDropScene {
       for (const tri of [0, 1]) this.facets.push({ i, j, tri, c: FACET_COLS[(i * 5 + j * 3 + tri * 7) % FACET_COLS.length], ph: rand(0, TAU), rate: rand(1.5, 4) });
     }
     this.base = { x: this.W * 0.467, y: this.H * 0.5 };   // the plaza centre in the backdrop
+    this.popper = makePopper();
     this.reset();
   }
 
@@ -60,6 +64,7 @@ export default class BallDropScene {
     this.year = nextYear();
     this.cam = { x: this.base.x - 900, y: this.H / 2 };
     this.mins = this.minutesToMidnight();
+    this.hands = new Hands();
   }
 
   // minutes until midnight (negative after it)
@@ -86,6 +91,21 @@ export default class BallDropScene {
     const { W, H } = this;
     this.time += dt;
     const m = this.mins = this.minutesToMidnight();
+    this.hands.update(dt, field, W, H);
+    {
+      const [bx, by] = this.ballScreen();
+      for (const h of this.hands.list) {
+        // aim at the ball, but never back toward the holder
+        const ro = h.edgeRot ?? h.rot, fwd = ro - Math.PI / 2;
+        let aim = Math.atan2(by - h.y, bx - h.x), d = Math.atan2(Math.sin(aim - fwd), Math.cos(aim - fwd));
+        d = clamp(d, -1.2, 1.2);
+        const target = fwd + d;
+        h.aim = h.aim === undefined ? target : h.aim + Math.atan2(Math.sin(target - h.aim), Math.cos(target - h.aim)) * Math.min(1, dt * 10);
+        h.mx = h.x + Math.cos(h.aim) * 175; h.my = h.y + Math.sin(h.aim) * 175;
+        if (h.state === 'hover') this.boost = Math.max(this.boost, 0.5 * h.hover);
+        if (h.tapped) this.pop(h);
+      }
+    }
     this.cam.y = H / 2 + Math.sin(this.time * 0.13) * 22;
 
     // marks: chime on each quarter hour, a tick each minute of the last ten, the big moment at 0
@@ -148,6 +168,20 @@ export default class BallDropScene {
     this.confetti.update(dt);
   }
 
+  // a party popper goes off: a cone of confetti toward the ball
+  pop(h) {
+    const v0 = 1500;
+    for (let k = 0; k < 70; k++) {
+      const a = h.aim + rand(-0.28, 0.28), v = v0 * rand(0.35, 1);
+      this.confetti.p.push({ x: h.mx, y: h.my, vx: Math.cos(a) * v, vy: Math.sin(a) * v, rot: rand(0, TAU), vr: rand(-14, 14), z: rand(0.6, 1.4),
+        w: rand(10, 20), h: rand(5, 10), c: GOLDS[(Math.random() * GOLDS.length) | 0], life: rand(2, 3.5), ph: rand(0, TAU) });
+    }
+    if (this.confetti.p.length > 1200) this.confetti.p.splice(0, this.confetti.p.length - 1200);
+    this.sparkles.burst(h.mx, h.my, { count: 18, color: '255,235,180', speed: 300, life: 0.5, size: 22 });
+    h.kick = 1;
+    sfx.play('pop', { x: h.x / this.W, vol: 0.55, pitch: rand(1, 1.3) });
+  }
+
   newYear() {
     const { W, H } = this;
     this.flash = 1;
@@ -202,6 +236,7 @@ export default class BallDropScene {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.sparkles.render(ctx);
     this.renderReadout(ctx, m);
+    this.renderHands(ctx);
 
     if (this.flash > 0) {
       ctx.globalCompositeOperation = 'lighter';
@@ -210,6 +245,37 @@ export default class BallDropScene {
       ctx.globalCompositeOperation = 'source-over';
     }
     ctx.restore();
+  }
+
+  // the popper in each hovering hand, with a dancing glitter aim line toward the ball
+  renderHands(ctx) {
+    const t = this.time;
+    for (const h of this.hands.list.concat(this.hands.fading)) {
+      const a = Math.max(h.hover, (h.kick || 0) * h.press);
+      h.kick = Math.max(0, (h.kick || 0) - 1 / 30);
+      if (a < 0.03 || h.aim === undefined) continue;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let k = 0; k < 9; k++) {
+        const u = ((t * 0.9 + k / 9) % 1), d = 40 + u * 380;
+        const wob = Math.sin(t * 5 + k * 1.7) * 14 * u;
+        const x = h.mx + Math.cos(h.aim) * d - Math.sin(h.aim) * wob, y = h.my + Math.sin(h.aim) * d + Math.cos(h.aim) * wob;
+        const s = 40 * (1 - u * 0.5);
+        ctx.globalAlpha = h.hover * Math.min(1, (1 - u) * 1.4);
+        ctx.drawImage(glowSprite(GOLDS[k % GOLDS.length], 32), x - s / 2, y - s / 2, s, s);
+      }
+      ctx.restore();
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      ctx.rotate(h.aim + Math.PI / 2);
+      const kick = h.kick || 0;
+      ctx.translate(0, kick * 18);
+      ctx.globalAlpha = a;
+      const P = this.popper;
+      ctx.scale(1.45, 1.45);
+      ctx.drawImage(P, -P.width / 2, -P.height + 30);
+      ctx.restore();
+    }
   }
 
   renderBeams(ctx, bx, by, R) {
@@ -424,4 +490,36 @@ export default class BallDropScene {
       ctx.restore();
     }
   }
+}
+
+// A party popper seen from above: a striped gold-and-navy cone opening toward -y with confetti
+// peeking from the mouth and the pull string trailing toward the hand (+y). Base at y = h - 30.
+function makePopper() {
+  const w = 96, h = 150, c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.translate(w / 2, 0);
+  const tip = h - 34, mouth = 26;
+  g.fillStyle = 'rgba(0,0,0,0.4)';
+  g.beginPath(); g.moveTo(6, tip + 6); g.lineTo(40, mouth + 6); g.lineTo(-28, mouth + 6); g.closePath(); g.fill();
+  g.save();
+  g.beginPath(); g.moveTo(0, tip); g.lineTo(34, mouth); g.ellipse(0, mouth, 34, 14, 0, 0, Math.PI, true); g.closePath(); g.clip();
+  for (let k = -6; k < 12; k++) {
+    g.fillStyle = k % 2 ? '#1b2a5c' : '#e6b84a';
+    g.beginPath(); g.moveTo(-60, mouth + k * 16 - 20); g.lineTo(60, mouth + k * 16 + 10); g.lineTo(60, mouth + k * 16 + 26); g.lineTo(-60, mouth + k * 16 - 4); g.closePath(); g.fill();
+  }
+  const sh = g.createLinearGradient(-34, 0, 34, 0);
+  sh.addColorStop(0, 'rgba(0,0,0,0.45)'); sh.addColorStop(0.45, 'rgba(255,255,255,0.25)'); sh.addColorStop(1, 'rgba(0,0,0,0.5)');
+  g.fillStyle = sh; g.fillRect(-40, 0, 80, h);
+  g.restore();
+  g.fillStyle = '#20180c';
+  g.beginPath(); g.ellipse(0, mouth, 32, 12, 0, 0, Math.PI * 2); g.fill();
+  const cols = ['#ffd45e', '#fff4d0', '#ff9fb0', '#8fc4ff', '#ffb347'];
+  for (let k = 0; k < 22; k++) {
+    g.fillStyle = cols[k % cols.length];
+    g.save(); g.translate((Math.random() - 0.5) * 52, mouth + (Math.random() - 0.5) * 16); g.rotate(Math.random() * 6); g.fillRect(-4, -2, 8, 4); g.restore();
+  }
+  g.strokeStyle = '#f2f2f2'; g.lineWidth = 3; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(0, tip); g.bezierCurveTo(10, tip + 12, -8, tip + 22, 4, h - 4); g.stroke();
+  return c;
 }

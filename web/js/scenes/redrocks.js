@@ -4,13 +4,17 @@
 // On top, live: a crowd of phone lights and glow sticks across the rows bobbing to the beat
 // (mic or demo beat), moving-head beams and lasers sweeping from the stage, colour washes on the
 // rocks, and pyro. Touch the crowd: a wave of lights rolls through the rows. Touch the stage:
-// pyro + a laser fan. Touch the rocks: they flare up. Hover: follow-spots track your hands.
+// pyro + a laser fan. Touch the rocks: they flare up. Hover: you hold up a lighter and a follow-spot
+// finds you; over the crowd the nearby phones turn warm and sway with you (lighters-up), over the
+// stage the pyro cannons near you arm and smoulder, over the rocks the wash gathers toward you.
 // Bounce / drops: everything at once.
 
 import { Sparkles, clamp, rand, lerp, glowSprite } from '../fx.js';
 import { beat, PALETTES, drawBeam, drawBeamTo, drawBeatBadge } from './audio-common.js';
+import { Hands } from './hands.js';
 
 const TAU = Math.PI * 2;
+const WARM = '255,196,110';
 const STICKS = ['80,255,120', '255,60,200', '60,200,255', '255,220,60', '200,90,255', '255,120,40'];
 
 // Photo geometry in normalized coordinates (bg-redrocks.jpg).
@@ -34,6 +38,7 @@ export default class RedRocksScene {
     this.fx = new Sparkles();
     this._buildCrowd();
     this.heads = Array.from({ length: 6 }, (_, i) => ({ x: this.sx + (i - 2.5) * 58, y: this.sy - 8 }));
+    this.lighter = makeLighter();
     this.reset();
   }
 
@@ -48,6 +53,7 @@ export default class RedRocksScene {
     this.cool = [];
     this.rockWash = 0;
     this.laserMode = false;
+    this.hands = new Hands();
   }
 
   // Seating trapezoid edges at canvas y.
@@ -85,6 +91,7 @@ export default class RedRocksScene {
   update(dt, field) {
     const { W, H } = this;
     this.time += dt;
+    this.hands.update(dt, field, W, H);
     beat.update(dt);
     if (beat.onBeat) {
       this.beats++;
@@ -118,8 +125,11 @@ export default class RedRocksScene {
     this.fans = this.fans.filter((f) => f.t < 2.2);
 
     // follow-spots ease toward hovering hands
-    const hands = field.hovers.concat(field.touches).map((h) => ({ x: h.x * W, y: h.y * H }));
-    for (const h of hands) {
+    for (const h of this.hands.list) {
+      h.zone = this.inStage(h.x, h.y) ? 'stage' : this.inSeats(h.x, h.y) ? 'seats' : 'rocks';
+      if (h.zone === 'rocks' && h.state === 'hover') this.rockWash = Math.max(this.rockWash, 0.35 * h.hover);
+    }
+    for (const h of this.hands.list) {
       let s = this.spots.find((sp) => (sp.x - h.x) ** 2 + (sp.y - h.y) ** 2 < 260 ** 2 && !sp.claimed);
       if (!s) { s = { x: h.x, y: h.y, a: 0 }; this.spots.push(s); }
       s.claimed = true;
@@ -160,6 +170,57 @@ export default class RedRocksScene {
   onEvent(name, e) {
     if (name === 'bounce') this._drop();
     else if (name === 'cupAdded' && e.x != null) this._wave(e.x * this.W, e.y * this.H);
+  }
+
+  // Hover: a lighter held up at the fingertips (flame toward the table centre); over the stage the
+  // nearest pyro cannons arm with a smouldering glow.
+  _renderHands(ctx) {
+    const t = this.time;
+    const all = this.hands.list.concat(this.hands.fading);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const h of all) {
+      if (h.hover < 0.03 || h.zone !== 'stage') continue;
+      for (let i = 0; i < 6; i++) {
+        const px = this.sx + (i - 2.5) * 62, near = Math.exp(-(((px - h.x) / 170) ** 2));
+        if (near < 0.1) continue;
+        const k = clamp(h.hoverTime / 1.2, 0, 1);
+        const s = 50 + 70 * k * near + 12 * Math.sin(t * 17 + i * 2);
+        ctx.globalAlpha = h.hover * near * (0.35 + 0.5 * k);
+        ctx.drawImage(glowSprite('255,120,40', 64), px - s / 2, this.sy + 10 - s / 2, s, s);
+        if (Math.random() < 0.15 * near * h.hover) this.fx.burst(px, this.sy + 10, { count: 1, color: '255,180,90', speed: 90, size: 10, life: 0.5 });
+      }
+    }
+    ctx.restore();
+    for (const h of all) {
+      const a = h.hover;
+      if (a < 0.03) continue;
+      const lean = clamp(-h.vx / 900, -0.6, 0.6);
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      ctx.rotate(h.edgeRot ?? h.rot);
+      ctx.globalAlpha = a;
+      const L = this.lighter;
+      ctx.drawImage(L, -L.width / 2, -40 - L.height / 2);
+      // flame just past the fingertips, flickering, bending away from the motion
+      ctx.globalCompositeOperation = 'lighter';
+      const fx = Math.sin(lean) * 26 + Math.sin(t * 23 + h.id) * 2, fy = -110;
+      const fl = 1 + 0.12 * Math.sin(t * 31 + h.id) + 0.08 * Math.sin(t * 13);
+      ctx.globalAlpha = a * 0.5;
+      ctx.drawImage(glowSprite('255,150,50', 64), fx - 90 * fl, fy - 90 * fl, 180 * fl, 180 * fl);
+      ctx.globalAlpha = a * 0.9;
+      ctx.drawImage(glowSprite('255,190,90', 64), fx - 30 * fl, fy - 34 * fl, 60 * fl, 68 * fl);
+      ctx.globalAlpha = a;
+      ctx.globalCompositeOperation = 'source-over';
+      const F = FLAME || (FLAME = makeFlame());
+      ctx.save();
+      ctx.translate(fx * 0.4, -70);
+      ctx.rotate(lean * 0.8 + Math.sin(t * 19 + h.id) * 0.06);
+      ctx.scale(fl, fl * (1 + 0.1 * Math.sin(t * 27)));
+      ctx.drawImage(F, -F.width / 2, -F.height + 6);
+      ctx.restore();
+      ctx.restore();
+    }
   }
 
   render(ctx) {
@@ -228,8 +289,13 @@ export default class RedRocksScene {
     // crowd lights (with a dark halo each, so they pop on the photo)
     const sway = Math.sin((beat.count + ph) * Math.PI / 2);
     const lit = [];
+    const raised = this.hands.list.concat(this.hands.fading).filter((h) => h.hover > 0.05 && h.zone === 'seats');
     for (const p of this.lights) {
       let boost = 0, wc = null;
+      for (const h of raised) {
+        const e = h.hover * Math.exp(-((p.x - h.x) ** 2 + (p.y - h.y) ** 2) / (230 * 230)) * 0.75;
+        if (e > boost) { boost = e; wc = WARM; }
+      }
       for (const w of this.waves) {
         const d = Math.hypot(p.x - w.x, p.y - w.y);
         const e = Math.exp(-(((d - w.t * 600) / 70) ** 2)) * (1 - w.t / 3.2);
@@ -243,7 +309,8 @@ export default class RedRocksScene {
     for (const [p] of lit) ctx.fillRect(p.x - 5, p.y - 5, 10, 10);
     ctx.globalCompositeOperation = 'lighter';
     for (const [p, boost, wc, jump] of lit) {
-      const x = p.x + sway * (p.phone ? 5 : 8) * Math.sin(p.ph);
+      // lighters up: the lights near a raised lighter sway slowly together
+      const x = p.x + (wc === WARM ? Math.sin(t * 2.2) * 10 * boost : sway * (p.phone ? 5 : 8) * Math.sin(p.ph));
       const y = p.y + jump * 3 * Math.cos(p.ph);
       const s = p.s * (0.9 + 0.5 * jump * (0.4 + bass) + boost * 1.3);
       ctx.globalAlpha = clamp(0.45 + 0.3 * lvl + 0.25 * jump + boost, 0, 1);
@@ -277,7 +344,49 @@ export default class RedRocksScene {
     }
     ctx.restore();
 
+    this._renderHands(ctx);
     this.fx.render(ctx);
     drawBeatBadge(ctx, W, H, t);
   }
+}
+
+// A classic flip-top lighter seen from above, lid open toward the flame end (-y), body toward the hand.
+function makeLighter() {
+  const w = 70, h = 120, c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.translate(w / 2, h / 2);
+  g.fillStyle = 'rgba(0,0,0,0.45)';
+  g.beginPath(); g.roundRect(-18, -30, 42, 86, 8); g.fill();
+  const body = g.createLinearGradient(-20, 0, 20, 0);
+  body.addColorStop(0, '#6b0d14'); body.addColorStop(0.35, '#d8323e'); body.addColorStop(0.6, '#ff7b84'); body.addColorStop(1, '#5a0a10');
+  g.fillStyle = body;
+  g.beginPath(); g.roundRect(-20, -14, 40, 66, 7); g.fill();
+  const steel = g.createLinearGradient(-20, 0, 20, 0);
+  steel.addColorStop(0, '#5b5f66'); steel.addColorStop(0.45, '#f1f3f6'); steel.addColorStop(1, '#4a4d53');
+  g.fillStyle = steel;
+  g.beginPath(); g.roundRect(-20, -38, 40, 26, 5); g.fill();
+  g.fillStyle = '#2b2d31';
+  g.beginPath(); g.ellipse(0, -30, 9, 6, 0, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,0.35)';
+  g.lineWidth = 2;
+  g.beginPath(); g.moveTo(-12, -8); g.lineTo(-12, 46); g.stroke();
+  return c;
+}
+
+// A teardrop lighter flame (blue root, white-gold core, orange tip); its root sits at (0, 0).
+let FLAME = null;
+function makeFlame() {
+  const w = 44, h = 76, c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  const path = () => { g.beginPath(); g.moveTo(w / 2, 2); g.bezierCurveTo(w / 2 + 8, h * 0.35, w - 4, h * 0.62, w / 2, h - 4); g.bezierCurveTo(4, h * 0.62, w / 2 - 8, h * 0.35, w / 2, 2); g.closePath(); };
+  const grd = g.createLinearGradient(0, 0, 0, h);
+  grd.addColorStop(0, 'rgba(255,110,20,0)'); grd.addColorStop(0.25, 'rgba(255,140,30,0.95)'); grd.addColorStop(0.6, 'rgba(255,220,120,1)'); grd.addColorStop(0.88, 'rgba(255,250,230,1)'); grd.addColorStop(1, 'rgba(90,140,255,0.9)');
+  g.fillStyle = grd; path(); g.fill();
+  g.globalCompositeOperation = 'lighter';
+  const core = g.createRadialGradient(w / 2, h * 0.72, 1, w / 2, h * 0.72, 14);
+  core.addColorStop(0, 'rgba(255,255,255,0.9)'); core.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = core; g.fillRect(0, 0, w, h);
+  return c;
 }

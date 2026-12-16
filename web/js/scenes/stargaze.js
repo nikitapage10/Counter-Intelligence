@@ -10,10 +10,13 @@
 // Cups become planets (Saturn, Jupiter, Mars, Neptune) with moons on tilted 3D orbits that pass
 // behind and in front. Music: stars twinkle per spectrum band and flash on beats, figures pulse,
 // a drop sets off a meteor shower.
+// Two-state hands: HOVER = a star-finder reticle locks onto the star under your hand and faint
+// dotted hints point to the stars you could trace to next. TOUCH = start tracing from that star.
 
 import { clamp, rand, glowSprite } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { TouchTracker, BeatClock, haloText, haloTextBoth, sphereSprite, canvas, TAU } from './colorado-common.js';
+import { Hands } from './hands.js';
 
 const ADJ = ['Great', 'Little', 'Dancing', 'Sleepy', 'Mighty', 'Lost', 'Lucky', 'Frosty', 'Wandering', 'Jolly', 'Brave', 'Cosmic'];
 const NOUN = ['Ski Lift', 'Moose', 'Snowboard', 'Marmot', 'Bighorn', 'Margarita', 'Green Chile', 'Bronco', 'Fondue Pot', 'Hot Tub', 'Elk', 'Mountain Goat', 'Snowplow', 'Trout', 'Gondola', 'Yeti', 'Pika', 'Mitten'];
@@ -47,6 +50,7 @@ export default class StargazeScene {
     this.H = app.H;
     this.ownSounds = true;
     this.tracker = new TouchTracker(this.W, this.H);
+    this.hands = new Hands();
     this.clock = new BeatClock(84);
     this.flare = makeFlare();
     this.planetSprites = PLANETS.map(makePlanet);
@@ -98,6 +102,20 @@ export default class StargazeScene {
       s.glow += (g - s.glow) * Math.min(1, dt * 6);
       s.flash = Math.max(0, s.flash - dt * 2.5);
       if (beat.onBeat && Math.random() < (beat.music ? 0.3 : 0.06)) s.flash = 1;
+    }
+
+    // ---- hover: lock onto the star under the hand, hint at its neighbours
+    this.hands.update(dt, field, W, H);
+    for (const h of this.hands.list) {
+      if (h.state !== 'hover') continue;
+      const i = this.nearestStar(h.x, h.y, 130);
+      if (i !== h.lock) { h.lock = i; h.lockT = 0; if (i >= 0 && h.hover > 0.5) sfx.play('tick', { x: h.x / W, vol: 0.08, pitch: 1.6 }); }
+      h.lockT = (h.lockT || 0) + dt;
+      h.hints = [];
+      if (i >= 0) {
+        const s0 = this.stars[i];
+        h.hints = this.stars.map((s, j) => [j, Math.hypot(s.x - s0.x, s.y - s0.y)]).filter(([j, d]) => j !== i && d > 60 && d < 300).sort((a, b) => a[1] - b[1]).slice(0, 3).map(([j]) => j);
+      }
     }
 
     // ---- tracing
@@ -267,6 +285,39 @@ export default class StargazeScene {
     for (const st of this.strokes.values()) if (st.chain.length) drawChain(st.chain, 1, [st.x, st.y]);
     for (const f of this.fading) drawChain(f.chain, 1 - f.t / 1.5);
 
+    // star-finder reticles under hovering hands
+    for (const h of [...this.hands.list, ...this.hands.fading]) {
+      const a = h.hover;
+      if (a < 0.03 || h.lock == null || h.lock < 0) continue;
+      const s0 = this.stars[h.lock], snap = Math.min(1, (h.lockT || 0) * 5);
+      const R = 34 + (1 - snap) * 30 + Math.sin(this.time * 4) * 2;
+      ctx.globalAlpha = a * 0.9;
+      ctx.strokeStyle = 'rgba(190,225,255,0.9)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(s0.x, s0.y, R, 0, TAU); ctx.stroke();
+      ctx.beginPath();
+      for (let q = 0; q < 4; q++) {
+        const an = q * (Math.PI / 2) + this.time * 0.8;
+        ctx.moveTo(s0.x + Math.cos(an) * (R + 4), s0.y + Math.sin(an) * (R + 4));
+        ctx.lineTo(s0.x + Math.cos(an) * (R + 18), s0.y + Math.sin(an) * (R + 18));
+      }
+      ctx.stroke();
+      // dotted hints to the neighbours you could trace to
+      ctx.setLineDash([5, 10]);
+      ctx.lineDashOffset = -this.time * 25;
+      ctx.lineWidth = 4;
+      for (const j of h.hints || []) {
+        const s1 = this.stars[j], d = Math.hypot(s1.x - s0.x, s1.y - s0.y) || 1;
+        const ux = (s1.x - s0.x) / d, uy = (s1.y - s0.y) / d;
+        ctx.globalAlpha = a * 0.85 * snap;
+        ctx.beginPath(); ctx.moveTo(s0.x + ux * (R + 6), s0.y + uy * (R + 6)); ctx.lineTo(s1.x - ux * 14, s1.y - uy * 14); ctx.stroke();
+        ctx.globalAlpha = a * 0.7 * snap;
+        ctx.drawImage(glowSprite('190,225,255', 32), s1.x - 26, s1.y - 26, 52, 52);
+      }
+      ctx.setLineDash([]);
+    }
+    ctx.globalAlpha = 1;
+
     // real constellation reveal
     if (this.reveal) this.renderReveal(ctx);
 
@@ -311,7 +362,7 @@ export default class StargazeScene {
 
     if (!this.figures.length && !this.strokes.size) {
       const a = 0.5 + 0.3 * Math.sin(this.time * 1.6);
-      haloTextBoth(ctx, 'TRACE FROM STAR TO STAR', W / 2, H / 2, 380, { font: 'bold 40px system-ui, sans-serif', color: '#dbe8ff', alpha: a });
+      haloTextBoth(ctx, 'HOVER TO FIND A STAR · TRACE FROM STAR TO STAR', W / 2, H / 2, 380, { font: 'bold 40px system-ui, sans-serif', color: '#dbe8ff', alpha: a });
       haloTextBoth(ctx, 'to draw your own constellation', W / 2, H / 2, 330, { font: '600 28px system-ui, sans-serif', color: '#b8c8ee', alpha: a * 0.9 });
     }
   }

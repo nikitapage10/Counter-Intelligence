@@ -7,13 +7,16 @@
 // plaza, the bare trees twinkle with fairy lights, tiny people stroll and cars cruise up the avenue.
 // Touch a track: a light sweep runs down the rails and a train arrives (or a waiting one leaves).
 // Touch a building: its windows switch to new festive colours (and off again). Touch the station:
-// the neon sign flips. Touch the plaza tree: new light colours. Hover a hand: people gather to look.
+// the neon sign flips. Touch the plaza tree: new light colours. Hover a hand: you hold a conductor's
+// lantern (it swings, shows the colour of what a touch will do and previews it: a signal chase down
+// the rails, the next window colours, the other sign, the next tree lights) and people gather to look.
 // Cups get a ring of fairy lights; lifting a cup or a bounce sets off fireworks over downtown.
 
 import { Sparkles, glowSprite, clamp, rand, lerp } from '../fx.js';
 import { drawPine } from './pond.js';
 import { Fireworks, Path, seeded } from './winter-common.js';
 import { sfx } from '../sfx.js';
+import { Hands } from './hands.js';
 
 // --- geometry traced from bg-denver.jpg (canvas px, 1920 x 982)
 // The light-rail line: terminal at the left (s = 0), curving up and off to the right.
@@ -121,6 +124,7 @@ export default class UnionStationScene {
     this.lanes = [-26, 26].map((dx) => new Path(AVENUE.map(([x, y]) => [x + dx, y])));
     this.fx = new Sparkles();
     this.fw = new Fireworks();
+    this.lantern = makeLantern();
     this.reset();
   }
 
@@ -142,6 +146,8 @@ export default class UnionStationScene {
     this.peds = Array.from({ length: 44 }, (_, i) => new Ped(this, i));
     this.cars = Array.from({ length: 9 }, (_, i) => new Car(this, i));
     this.hovers = [];
+    this.hands = new Hands();
+    this.flares = [];
   }
 
   // ------------------------------------------------------------------------------ layout
@@ -400,6 +406,99 @@ export default class UnionStationScene {
     if (name === 'cupAdded') this.fx.ring(e.x * this.W, e.y * this.H, { color: '255,215,120', radius: 110, width: 8 });
   }
 
+  // What a touch at (x, y) would do (same tests as the presses in update()).
+  _targetAt(x, y) {
+    for (let i = 0; i < 2; i++) {
+      const n = this.tracks[i].nearest(x, y), o = this.tracks[1 - i].nearest(x, y);
+      if (n.d < 34 && n.d <= o.d && x < this.W) return { kind: 'track', i, s: n.s };
+    }
+    if (x > STATION.x0 && x < STATION.x1 && y < STATION.y1) return { kind: 'station' };
+    if ((x - TREE.x) ** 2 + (y - TREE.y) ** 2 < 90 * 90) return { kind: 'tree' };
+    for (const b of this.buildings) if (inPoly(b.pts, x, y)) return { kind: 'building', b };
+    return null;
+  }
+
+  _targetColor(tg) {
+    if (!tg) return '255,205,130';
+    if (tg.kind === 'track') return this.trains[tg.i]?.state === 'dwell' ? '255,190,70' : '110,255,160';
+    if (tg.kind === 'station') return this.sign ? '255,70,70' : '70,180,255';
+    if (tg.kind === 'tree') return TREE_SCHEMES[(this.treeScheme + 1) % TREE_SCHEMES.length][0];
+    const n = tg.b.scheme + 1 >= SCHEMES.length ? -1 : tg.b.scheme + 1;
+    return n < 0 ? '235,240,255' : SCHEMES[n][0];
+  }
+
+  // Hover: the lantern and a preview of what a touch would do here.
+  _renderHands(ctx) {
+    const t = this.time;
+    const glow = (rgb, x, y, s, a) => { ctx.globalAlpha = a; ctx.drawImage(glowSprite(rgb, 64), x - s / 2, y - s / 2, s, s); };
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const f of this.flares) {
+      const k = f.t / 0.7;
+      glow(f.c, f.x, f.y, 120 + 380 * easeOut(k), (1 - k) * 0.7);
+    }
+    for (const h of this.hands.list.concat(this.hands.fading)) {
+      const a = h.hover;
+      const tg = h.target;
+      if (a < 0.02 || !tg) continue;
+      if (tg.kind === 'track') {
+        // signal chase along the rails: in toward the terminal (a train will come), or out (it leaves)
+        const path = this.tracks[tg.i], out = this.trains[tg.i]?.state === 'dwell';
+        for (let k = 0; k < 12; k++) {
+          const u = ((t * 1.6 + k / 12) % 1);
+          const d = out ? tg.s + u * 520 : tg.s - u * 520;
+          if (d < 0 || d > path.total) continue;
+          const p = path.at(d);
+          glow(h.col, p.x, p.y, 30, a * 0.85 * (1 - u));
+        }
+        const p = path.at(tg.s);
+        glow(h.col, p.x, p.y, 90, a * (0.5 + 0.3 * Math.sin(t * 8)));
+      } else if (tg.kind === 'building') {
+        const b = tg.b, n = b.scheme + 1 >= SCHEMES.length ? -1 : b.scheme + 1;
+        const cols = n < 0 ? ['200,210,230'] : SCHEMES[n];
+        b.bulbs.forEach(([x, y], i) => { if ((i + ((t * 6) | 0)) % 3 === 0) glow(cols[i % cols.length], x, y, 26, a * 0.8); });
+        ctx.fillStyle = `rgba(${cols[0]},${0.07 * a})`;
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        b.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.closePath();
+        ctx.fill();
+      } else if (tg.kind === 'station') {
+        const sc = this.signs[1 - this.sign];
+        ctx.globalAlpha = a * (0.25 + 0.2 * (Math.sin(t * 23) > 0 ? 1 : 0));
+        ctx.drawImage(sc, SIGN.x - sc.width / 2, SIGN.y - sc.height / 2 + 8);
+      } else if (tg.kind === 'tree') {
+        const sch = TREE_SCHEMES[(this.treeScheme + 1) % TREE_SCHEMES.length];
+        for (let i = 0; i < 14; i++) {
+          const ang = (i / 14) * TAU + t * 0.8;
+          glow(sch[i % sch.length], TREE.x + Math.cos(ang) * 78, TREE.y + Math.sin(ang) * 78, 26, a * 0.8);
+        }
+      }
+    }
+    ctx.restore();
+    // the lantern itself, swinging at the fingertips, its bail toward the person holding it
+    for (const h of this.hands.list.concat(this.hands.fading)) {
+      const a = h.hover;
+      if (a < 0.02) continue;
+      const sw = Math.sin(t * 2.3 + h.id) * 0.16 + clamp(h.vx / 1500, -0.3, 0.3);
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      ctx.rotate(h.edgeRot ?? h.rot);
+      ctx.translate(0, -18);
+      ctx.rotate(sw);
+      ctx.globalCompositeOperation = 'lighter';
+      glow(h.col, 0, -62, 300, a * 0.4);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = a;
+      const L = this.lantern;
+      ctx.drawImage(L, -L.width / 2, -62 - L.width / 2);
+      ctx.globalCompositeOperation = 'lighter';
+      glow(h.col, 0, -62, 70 + 8 * Math.sin(t * 9 + h.id), a);
+      glow('255,255,255', 0, -62, 30, a * 0.8);
+      ctx.restore();
+    }
+  }
+
   // ------------------------------------------------------------------------------ update
 
   _pressed(key, hit, dt) {
@@ -415,8 +514,16 @@ export default class UnionStationScene {
   update(dt, field) {
     const { W, H } = this;
     this.time += dt;
+    this.hands.update(dt, field, W, H);
     const touches = field.touches.map((t) => ({ x: t.x * W, y: t.y * H }));
-    this.hovers = field.hovers.map((t) => ({ x: t.x * W, y: t.y * H }));
+    this.hovers = this.hands.list.filter((h) => h.state === 'hover');
+    for (const h of this.hands.list) {
+      if (h.state === 'hover' || !h.target) h.target = this._targetAt(h.x, h.y);
+      h.col = this._targetColor(h.target);
+      if (h.tapped) this.flares.push({ x: h.x, y: h.y, c: h.col, t: 0 });
+    }
+    for (const f of this.flares) f.t += dt;
+    this.flares = this.flares.filter((f) => f.t < 0.7);
 
     // presses: tracks first, then station, tree, buildings
     const used = new Set();
@@ -615,9 +722,42 @@ export default class UnionStationScene {
       ctx.restore();
     }
 
+    this._renderHands(ctx);
     this.fw.render(ctx);
     this.fx.render(ctx);
   }
+}
+
+const TAU = Math.PI * 2;
+
+// A railway hand lantern seen from above: dark iron cap and rim around a round glass (tinted by a
+// glow on top), with the wire bail reaching back toward the hand (+y).
+function makeLantern() {
+  const S = 120, c = canvas(S, S), g = c.getContext('2d'), m = S / 2;
+  g.translate(m, m);
+  g.fillStyle = 'rgba(0,0,0,0.4)';
+  g.beginPath(); g.arc(5, 7, 40, 0, TAU); g.fill();
+  g.strokeStyle = '#2a2622';
+  g.lineWidth = 5;
+  g.beginPath(); g.moveTo(-26, 8); g.quadraticCurveTo(0, 70, 26, 8); g.stroke();
+  const rim = g.createRadialGradient(-10, -10, 4, 0, 0, 40);
+  rim.addColorStop(0, '#6f6457'); rim.addColorStop(0.7, '#2f2a25'); rim.addColorStop(1, '#16130f');
+  g.fillStyle = rim;
+  g.beginPath(); g.arc(0, 0, 38, 0, TAU); g.fill();
+  const gl = g.createRadialGradient(0, 0, 4, 0, 0, 30);
+  gl.addColorStop(0, 'rgba(255,255,240,0.95)'); gl.addColorStop(1, 'rgba(255,240,200,0.35)');
+  g.fillStyle = gl;
+  g.beginPath(); g.arc(0, 0, 29, 0, TAU); g.fill();
+  g.strokeStyle = 'rgba(30,26,22,0.9)';
+  g.lineWidth = 3;
+  for (let k = 0; k < 4; k++) { const a = (k / 4) * TAU + 0.4; g.beginPath(); g.moveTo(Math.cos(a) * 12, Math.sin(a) * 12); g.lineTo(Math.cos(a) * 30, Math.sin(a) * 30); g.stroke(); }
+  const cap = g.createRadialGradient(-4, -4, 1, 0, 0, 14);
+  cap.addColorStop(0, '#9a8c78'); cap.addColorStop(1, '#2a2520');
+  g.fillStyle = cap;
+  g.beginPath(); g.arc(0, 0, 13, 0, TAU); g.fill();
+  g.fillStyle = '#d9c9a4';
+  g.beginPath(); g.arc(-3, -3, 3, 0, TAU); g.fill();
+  return c;
 }
 
 // ------------------------------------------------------------------------------ helpers

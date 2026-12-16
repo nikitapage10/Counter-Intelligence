@@ -6,10 +6,15 @@
 // skiers over); touch the forest to shake snow off the trees. Touch a skier and they wipe out, then
 // dust themselves off. Hover and skiers carve away from your hand; elk shy away from hands.
 // A bounce or lifting a cup sets off a big snow-burst avalanche from that spot.
+// Two-state hands: HOVER over a run = the slab starts to crack under your hand (a fracture line
+// that spreads the longer you wait, snow trickling, the slide path lit down the fall line);
+// TOUCH = it lets go: an avalanche, a big one if the crack had spread all the way. HOVER over the
+// forest = snow sifts off the pines under your hand; TOUCH shakes the whole load off.
 
 import { sfx } from '../sfx.js';
 import { Sparkles, clamp, rand, glowSprite } from '../fx.js';
 import { Path, stillView, drawCharacter, sprites, hueVariants } from './winter-common.js';
+import { Hands } from './hands.js';
 
 const JACKETS = ['#e53935', '#1e88e5', '#43a047', '#fdd835', '#8e24aa', '#fb8c00', '#00acc1', '#f06292', '#212121', '#ffffff'];
 // Everything below is in photo coordinates (canvas px of the un-zoomed image); see stillView().
@@ -40,6 +45,7 @@ export default class MountainScene {
     this.boarderImgs = hueVariants(this.img['skier-2'], [0, 160, 260]);
     this.trails = this._layer();
     this.fx = new Sparkles();
+    this.hands = new Hands();
     this.reset();
   }
 
@@ -84,12 +90,23 @@ export default class MountainScene {
     const avoid = field.hovers.map((t) => ({ ...P(t), r: 240 }))
       .concat(field.objects.map((o) => ({ ...P(o), r: 130 })));
 
-    // new touches (blobs that weren't there last frame)
-    for (const t of touches) {
-      if (this.lastTouches.some((o) => Math.hypot(o.x - t.x, o.y - t.y) < 90)) continue;
-      this._press(t.x, t.y);
+    // hands: hover cracks the slab (or sifts the pines), touch lets it go
+    this.hands.update(dt, field, W, H);
+    for (const h of this.hands.list) {
+      const p = view.toPhoto(h.x, h.y);
+      h.px = p.x; h.py = p.y;
+      const near = this._nearestRun(p.x, p.y);
+      h.near = near;
+      h.onRun = near.d < 120;
+      h.crack = h.state === 'hover' && h.onRun ? Math.min(1, (h.crack || 0) + dt / 1.8) : h.state === 'hover' ? 0 : h.crack || 0;
+      if (h.state === 'hover' && h.hover > 0.5) {
+        if (h.onRun && Math.random() < dt * (2 + h.crack * 10)) this._puff(p.x + rand(-40, 40) * (0.5 + h.crack), p.y + rand(-20, 20), 1, 40 + h.crack * 60);
+        if (!h.onRun && Math.random() < dt * 8) {
+          this.powder.push({ x: p.x + rand(-90, 90), y: p.y + rand(-90, 90), vx: rand(-10, 10), vy: rand(10, 40), size: rand(8, 16), grow: 6, life: rand(0.6, 1.1), max: 1.1, drag: 1 });
+        }
+      }
+      if (h.tapped) { this._press(p.x, p.y, h.crack || 0); h.crack = 0; }
     }
-    this.lastTouches = touches;
     // a hand held on a skier keeps knocking them down
     for (const t of touches) for (const s of this.skiers) if (s.canFall() && Math.hypot(s.x - t.x, s.y - t.y) < 60) s.wipeout(0, 0);
 
@@ -121,14 +138,14 @@ export default class MountainScene {
     this.fx.update(dt);
   }
 
-  _press(x, y) {
+  _press(x, y, charge = 0) {
     const hit = this.skiers.filter((s) => s.canFall() && Math.hypot(s.x - x, s.y - y) < 85);
     if (hit.length) {
       for (const s of hit) s.wipeout(0, 0);
       return;
     }
     const near = this._nearestRun(x, y);
-    if (near.d < 120) this.avalanche(x, y, false);
+    if (near.d < 120) this.avalanche(x, y, charge > 0.95);
     else {
       // snow shaken off the pines
       this.fx.burst(x, y, { count: 30, color: '235,242,255', speed: 240, size: 20, life: 1 });
@@ -237,8 +254,65 @@ export default class MountainScene {
       ctx.drawImage(puff, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
     }
     ctx.globalAlpha = 1;
+    this._renderHands(ctx);
     this.fx.render(ctx);
     ctx.restore();
+  }
+
+  // (photo coordinates) the fracture under a hovering hand and the path the slide would take
+  _renderHands(ctx) {
+    const t = this.time;
+    for (const h of [...this.hands.list, ...this.hands.fading]) {
+      const a = h.hover;
+      if (a < 0.03 || h.px == null) continue;
+      if (!h.onRun) {
+        // a soft glow over the pines
+        ctx.globalAlpha = a * 0.35;
+        ctx.drawImage(glowSprite('225,235,255', 64), h.px - 110, h.py - 110, 220, 220);
+        ctx.globalAlpha = 1;
+        continue;
+      }
+      const run = h.near.run, s0 = h.near.s, base = run.path.at(s0), k = h.crack || 0;
+      const ox = h.px - base.x, oy = h.py - base.y, big = k > 0.95;
+      // slide path: chevrons flowing down the fall line
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let i = 1; i <= 9; i++) {
+        const f = ((i + t * 2.2) % 9) / 9;
+        const q = run.path.at(s0 + 40 + f * (260 + k * 220));
+        const x = q.x + ox * (1 - f * 0.3), y = q.y + oy * (1 - f * 0.3), w = 16 + f * 18 + k * 12;
+        ctx.globalAlpha = a * Math.sin(f * Math.PI) * (0.45 + k * 0.45);
+        ctx.strokeStyle = big ? 'rgba(255,120,90,0.95)' : 'rgba(225,240,255,0.95)';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(x + Math.cos(q.a + 2.4) * w, y + Math.sin(q.a + 2.4) * w);
+        ctx.lineTo(x, y);
+        ctx.lineTo(x + Math.cos(q.a - 2.4) * w, y + Math.sin(q.a - 2.4) * w);
+        ctx.stroke();
+      }
+      // the crack: a jagged line across the slope, spreading sideways with the charge
+      const pxn = -Math.sin(base.a), pyn = Math.cos(base.a), L = 30 + k * 150;
+      const shake = k * 1.6 * Math.sin(t * 40);
+      const pts = [];
+      for (let i = -6; i <= 6; i++) {
+        const u = (i / 6) * L, j = (i % 2 ? 1 : -1) * (0.4 + (((i + 13) * 7919) % 11) / 11) * (0.5 + k * 0.6);
+        pts.push([h.px + pxn * u + Math.cos(base.a) * j * 9 + shake, h.py + pyn * u + Math.sin(base.a) * j * 9]);
+      }
+      ctx.globalAlpha = a;
+      for (const [w, c] of [[9, 'rgba(20,30,80,0.55)'], [4, 'rgba(10,20,60,0.95)'], [1.5, 'rgba(255,255,255,0.9)']]) {
+        ctx.strokeStyle = c;
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y + (w === 1.5 ? -2 : 0)) : ctx.moveTo(x, y + (w === 1.5 ? -2 : 0))));
+        ctx.stroke();
+      }
+      if (big) {
+        ctx.globalAlpha = a * (0.4 + 0.3 * Math.sin(t * 10));
+        ctx.drawImage(glowSprite('255,140,110', 64), h.px - 90, h.py - 90, 180, 180);
+      }
+      ctx.restore();
+    }
   }
 
   // The Colorado flag flying from the lift tower (blue-white-blue with the red C and gold disc).

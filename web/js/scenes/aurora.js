@@ -6,9 +6,13 @@
 // constellation that lingers, then fades. Hovering hands make the aurora ripple and brighten.
 // Shooting stars streak past now and then (more often when people play).
 // Bounce: aurora flare + a burst of shooting stars. Cup lifted: a firework of stars.
+// Two-state hands: HOVER = light gathers into a little star cupped under your hand, and a dashed
+// thread reaches to the constellation star it will join (any recent constellation within reach,
+// however long you wait). TOUCH = the star is placed and the thread lights up.
 
 import { sfx } from '../sfx.js';
 import { Sparkles, clamp, rand, lerp, glowSprite, groove } from '../fx.js';
+import { Hands } from './hands.js';
 
 const AS = 6; // aurora buffer downscale factor
 const LINK_TIME = 3; // s: stars placed within this time join the same constellation
@@ -67,6 +71,7 @@ export default class AuroraScene {
   }
 
   reset() {
+    this.hh = new Hands();
     this.constellations = [];
     this.shooters = [];
     this.tracks = [];
@@ -96,6 +101,17 @@ export default class AuroraScene {
       if (this.ripples[i].t > 3) this.ripples.splice(i, 1);
     }
 
+    // hover: aim a new star at the constellation star it will link to
+    this.hh.update(dt, field, this.W, this.H);
+    for (const h of this.hh.list) {
+      if (h.state !== 'hover') continue;
+      h.link = null;
+      let bd = 750;
+      for (const c of this.constellations) {
+        if (this.time - c.last > LINGER || c.stars.length >= 14) continue;
+        for (const st of c.stars) { const d = Math.hypot(st.x - h.x, st.y - h.y); if (d < bd && d > 60) { bd = d; h.link = { star: st, con: c }; } }
+      }
+    }
     this._handleTouches(field);
 
     for (let i = this.constellations.length - 1; i >= 0; i--) {
@@ -133,7 +149,8 @@ export default class AuroraScene {
       }
       if (!best) {
         best = { x, y, sx: x, sy: y, st: this.time };
-        this._placeStar(x, y);
+        const h = this.hh.nearest(x, y, 170);
+        this._placeStar(x, y, h && h.link);
       } else if (Math.hypot(best.sx - x, best.sy - y) > 170 && this.time - best.st > 0.25) {
         best.sx = x; best.sy = y; best.st = this.time;
         this._placeStar(x, y);
@@ -144,9 +161,9 @@ export default class AuroraScene {
     this.tracks = next;
   }
 
-  _placeStar(x, y) {
-    let con = this.constellations[this.constellations.length - 1];
-    const fresh = con && this.time - this.lastStarT < LINK_TIME && con.stars.length < 14 &&
+  _placeStar(x, y, aimed = null) {
+    let con = aimed && this.constellations.includes(aimed.con) ? aimed.con : this.constellations[this.constellations.length - 1];
+    const fresh = con && (aimed || this.time - this.lastStarT < LINK_TIME) && con.stars.length < 14 &&
       con.stars.some((s) => Math.hypot(s.x - x, s.y - y) < 750);
     if (!fresh) {
       con = { stars: [], links: [], last: this.time };
@@ -159,6 +176,7 @@ export default class AuroraScene {
       const d = Math.hypot(s.x - x, s.y - y);
       if (d < nd) { nd = d; near = s; }
     }
+    if (fresh && aimed && con.stars.includes(aimed.star)) { near = aimed.star; nd = Math.hypot(near.x - x, near.y - y); }
     if (near && nd > 30) con.links.push({ a: near, b: star, t: this.time });
     con.stars.push(star);
     con.last = this.time;
@@ -353,9 +371,46 @@ export default class AuroraScene {
     ctx.globalAlpha = 1;
     this._renderShooters(ctx);
     this._renderConstellations(ctx);
+    this._renderAim(ctx);
     ctx.restore();
 
     this.fx.render(ctx);
+  }
+
+  // (inside the 'lighter' pass) the star gathering under a hovering hand, and its thread
+  _renderAim(ctx) {
+    const t = this.time;
+    for (const h of [...this.hh.list, ...this.hh.fading]) {
+      const a = h.hover;
+      if (a < 0.03) continue;
+      const k = Math.min(1, h.hoverTime / 1.2 + 0.2);
+      // motes of light spiralling in
+      for (let i = 0; i < 10; i++) {
+        const ph = (t * 0.7 + i / 10) % 1, ang = i * 2.4 + t * 2 + ph * 3;
+        const r = 30 + (1 - ph) * 140;
+        ctx.globalAlpha = a * ph * 0.9;
+        const sz = 8 + ph * 8;
+        ctx.drawImage(glowSprite(STAR_TINTS[i % 4]), h.x + Math.cos(ang) * r - sz / 2, h.y + Math.sin(ang) * r - sz / 2, sz, sz);
+      }
+      const r = 18 + k * 22 + Math.sin(t * 6) * 3;
+      ctx.globalAlpha = a * 0.8;
+      ctx.drawImage(glowSprite('200,240,255'), h.x - r * 2, h.y - r * 2, r * 4, r * 4);
+      // the thread it will make
+      const L = h.link;
+      if (L && h.state === 'hover') {
+        ctx.save();
+        ctx.globalAlpha = a * (0.45 + 0.25 * Math.sin(t * 5));
+        ctx.strokeStyle = 'rgba(190,240,255,0.9)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([10, 14]);
+        ctx.lineDashOffset = -t * 40;
+        ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(L.star.x, L.star.y); ctx.stroke();
+        ctx.restore();
+        ctx.globalAlpha = a * (0.5 + 0.3 * Math.sin(t * 5));
+        ctx.drawImage(glowSprite('190,240,255'), L.star.x - 70, L.star.y - 70, 140, 140);
+      }
+    }
+    ctx.globalAlpha = 1;
   }
 
   _renderShooters(ctx) {

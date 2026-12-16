@@ -8,6 +8,9 @@
 //   celebrate 0: champagne-gold flash, "2026" shatters, 2027 lights up, confetti cannons from the
 //             corners, a fireworks finale, horns and cheers; then the party carries on forever
 //             (fireworks, confetti, HAPPY NEW YEAR 2027). Taps launch fireworks + confetti there.
+// HOVER: you hold a lit sparkler (spitting gold sparks at your fingertips; the gold motes swirl to
+// it). Before midnight a touch flares it into a gold burst; after midnight a hovering hand also shows
+// a pulsing aim ring where a touch will launch its firework.
 // The fireworks themselves are the Fireworks scene's 3D engine (composed, not copied).
 
 import { clamp, rand, glowSprite, Sparkles } from '../fx.js';
@@ -15,9 +18,11 @@ import { sfx } from '../sfx.js';
 import { Confetti, FONT } from './games-common.js';
 import { TouchTracker, canvas, TAU } from './colorado-common.js';
 import FireworksScene from './fireworks.js';
+import { Hands } from './hands.js';
 
 const GOLDS = ['255,205,90', '255,225,140', '240,240,250', '255,180,60', '255,170,170', '210,215,230'];
 const GOLD = '255,200,90';
+const SPARKLER = 150; // px from the hand to the burning tip
 
 // ------------------------------------------------------------------ shared helpers (balldrop uses them)
 
@@ -131,6 +136,7 @@ export default class MidnightScene {
     this.salvoIn = 28;
     this.highlighted = false;
     this.time = 0;
+    this.hands = new Hands();
     this.fw.reset();
     this.confetti.p.length = 0;
   }
@@ -152,6 +158,11 @@ export default class MidnightScene {
   update(dt, field) {
     const { W, H } = this;
     this.time += dt;
+    this.hands.update(dt, field, W, H);
+    for (const h of this.hands.list) {
+      const ro = (h.edgeRot ?? h.rot) + Math.sin(this.time * 1.7 + h.id) * 0.12;
+      h.sx = h.x + Math.sin(ro) * SPARKLER; h.sy = h.y - Math.cos(ro) * SPARKLER; h.sr = ro;
+    }
     this.rem = (this.target - Date.now()) / 1000;
     const rem = this.rem, phase = this.phase;
     if (rem > 0 && this.moment !== null) {   // re-armed (a new test countdown)
@@ -191,7 +202,15 @@ export default class MidnightScene {
     // gold motes spiral in toward the clock, faster as midnight nears
     if (phase !== 'celebrate') {
       const urgency = 1 + clamp((60 - rem) / 60, 0, 1) * 2.5;
+      const cx = W / 2, cy = H / 2;
       for (const m of this.motes) {
+        // motes near a sparkler are drawn to it and circle it for a moment
+        const mx = cx + Math.cos(m.a) * m.d, my = cy + Math.sin(m.a) * m.d * 0.62;
+        for (const h of this.hands.list) {
+          if (h.state !== 'hover' || (h.sx - mx) ** 2 + (h.sy - my) ** 2 > 240 * 240) continue;
+          m.tw += dt * 10;
+          m.d += Math.sign(Math.hypot(h.sx - cx, h.sy - cy) - m.d) * 40 * dt * h.hover;
+        }
         m.d -= m.sp * urgency * dt;
         m.a += m.spin * urgency * dt;
         m.tw += dt * 5;
@@ -326,6 +345,7 @@ export default class MidnightScene {
       this.renderCelebrate(ctx);
     }
     if (phase !== 'celebrate') { this.confetti.render(ctx); ctx.setTransform(1, 0, 0, 1, 0, 0); }
+    this.renderHands(ctx);
     this.sparkles.render(ctx);
 
     if (this.flash > 0) {
@@ -335,6 +355,58 @@ export default class MidnightScene {
       ctx.globalCompositeOperation = 'source-over';
     }
     ctx.restore();
+  }
+
+  // a sparkler in each hovering hand (+ an aim ring after midnight)
+  renderHands(ctx) {
+    const t = this.time, after = this.phase === 'celebrate';
+    for (const h of this.hands.list.concat(this.hands.fading)) {
+      const a = h.hover;
+      if (a < 0.03 || h.sx === undefined) continue;
+      ctx.save();
+      if (after) {
+        const r = 70 + 12 * Math.sin(t * 6);
+        ctx.globalAlpha = a * 0.8;
+        ctx.strokeStyle = `rgba(${GOLD},0.9)`;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([6, 12]);
+        ctx.lineDashOffset = -t * 40;
+        ctx.beginPath(); ctx.arc(h.x, h.y, r, 0, TAU); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // the wire
+      ctx.globalAlpha = a;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.moveTo(h.x + 8, h.y + 10); ctx.lineTo(h.sx + 8, h.sy + 10); ctx.stroke();
+      ctx.strokeStyle = '#9a9aa4';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(h.sx, h.sy); ctx.stroke();
+      ctx.strokeStyle = '#3a3230';
+      ctx.lineWidth = 7;
+      const bx = h.x + (h.sx - h.x) * 0.55, by = h.y + (h.sy - h.y) * 0.55;
+      ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(h.sx, h.sy); ctx.stroke();
+      // the burning tip spitting sparks
+      ctx.globalCompositeOperation = 'lighter';
+      const f = 1 + 0.2 * Math.sin(t * 37 + h.id);
+      ctx.globalAlpha = a * 0.55;
+      ctx.drawImage(glowSprite(GOLD, 64), h.sx - 110 * f, h.sy - 110 * f, 220 * f, 220 * f);
+      ctx.globalAlpha = a;
+      ctx.drawImage(glowSprite('255,250,230', 32), h.sx - 22, h.sy - 22, 44, 44);
+      ctx.strokeStyle = 'rgba(255,230,170,0.95)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let k = 0; k < 16; k++) {
+        const ang = Math.random() * TAU, r0 = 8 + Math.random() * 10, r1 = r0 + 20 + Math.random() * 55;
+        ctx.moveTo(h.sx + Math.cos(ang) * r0, h.sy + Math.sin(ang) * r0);
+        const x1 = h.sx + Math.cos(ang) * r1, y1 = h.sy + Math.sin(ang) * r1;
+        ctx.lineTo(x1, y1);
+        if (k % 3 === 0) { ctx.moveTo(x1, y1); ctx.lineTo(x1 + Math.cos(ang + 0.8) * 10, y1 + Math.sin(ang + 0.8) * 10); }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   renderMotes(ctx) {

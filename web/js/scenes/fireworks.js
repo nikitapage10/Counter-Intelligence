@@ -8,10 +8,14 @@
 // was placed, so guests compose a show together. Cues retire after 8 plays.
 // Shells cycle: peony, willow, crossette, ring, palm. Cups become gold fountains (gerbs).
 // Idle: an automatic show. Music: a shell on every beat, cues snap to beats, finale salvo on drops.
+// Hands: HOVER = you hold a lit portfire (fuse stick) spitting sparks, and a ghost of the next
+// shell (its type and colour) hangs just ahead of your fingers, fuse dots climbing to it; the
+// longer you aim, the bigger it charges. TOUCH = light it: the shell launches and bursts there.
 
 import { clamp, rand, glowSprite } from '../fx.js';
 import { sfx } from '../sfx.js';
-import { TouchTracker, BeatClock, haloTextBoth, haloText, TAU } from './colorado-common.js';
+import { BeatClock, haloTextBoth, haloText, TAU } from './colorado-common.js';
+import { Hands } from './hands.js';
 
 const COLORS = ['255,70,80', '80,170,255', '255,215,90', '120,255,150', '220,110,255', '255,140,40', '255,255,255', '90,240,255'];
 const GOLD = '255,190,90';
@@ -19,12 +23,16 @@ const TYPES = ['peony', 'willow', 'crossette', 'ring', 'palm'];
 const F = 1500;        // camera height above the table (px)
 const MAXP = 2000;     // particle cap
 const GRAV = 170;
+const AIM = 150;       // the shell bursts this far ahead of the hand (so the hand never hides it)
+const TYPE_NAME = { peony: 'PEONY', willow: 'GOLD WILLOW', crossette: 'CROSSETTE', ring: 'RING', palm: 'PALM' };
+const rotOf = (h) => h.edgeRot ?? h.rot;
 
 export default class FireworksScene {
   static id = 'fireworks';
   static cupArt = true;
   static title = 'Fireworks';
   static kind = 'ambient';
+  static touchFx = { trails: false }; // the portfire is the hand's light
   static backdrop = { image: 'bg-fireworks.jpg', fx: 'lantern', night: 0.42, dim: 1, snow: 0.08, veil: 0.18, atmos: [0.03, 0.03, 0.08], vignette: 0.45, glow: [1.2, 1.0, 0.95] };
 
   constructor(app) {
@@ -32,7 +40,7 @@ export default class FireworksScene {
     this.W = app.W;
     this.H = app.H;
     this.ownSounds = true;
-    this.tracker = new TouchTracker(this.W, this.H);
+    this.hands = new Hands();
     this.clock = new BeatClock(110);
     this.reset();
   }
@@ -52,6 +60,13 @@ export default class FireworksScene {
     this.cam = { x: this.W / 2, y: this.H / 2 };
     this.firedThisBeat = false;
     this.finale = [];
+    this.hsparks = [];      // 2D sparks from hand-held portfires
+  }
+
+  // the aim point ahead of a hand, toward the table centre
+  aim(h) {
+    const r = rotOf(h);
+    return [h.x + Math.sin(r) * AIM, h.y - Math.cos(r) * AIM];
   }
 
   // ------------------------------------------------------------------ 3D projection
@@ -67,22 +82,22 @@ export default class FireworksScene {
   }
 
   // ------------------------------------------------------------------ launching
-  launch(sx, sy, { type, color, vol = 0.5, delay = 0 } = {}) {
+  launch(sx, sy, { type, color, vol = 0.5, delay = 0, scale = 1 } = {}) {
     type = type || TYPES[this.typeIdx++ % TYPES.length];
     color = color || COLORS[this.colorIdx++ % COLORS.length];
     const z = rand(330, 470);
     const [bx, by] = this.unproj(sx, sy, z);
     // launch from a point on the ground a little offset, so the trail reads as rising
     const gx = bx + rand(-60, 60), gy = by + rand(-40, 40);
-    this.rockets.push({ x: gx, y: gy, z: 0, bx, by, bz: z, t: -delay, dur: rand(0.75, 1.0), type, color, vol, sx, sy });
+    this.rockets.push({ x: gx, y: gy, z: 0, bx, by, bz: z, t: -delay, dur: rand(0.75, 1.0), type, color, vol, sx, sy, scale });
     if (delay <= 0) sfx.play('whoosh', { x: sx / this.W, vol: vol * 0.45, pitch: rand(1.1, 1.5) });
   }
 
   burst(r) {
-    const { x, y, z, type, color } = r;
+    const { x, y, z, type, color } = r, sc = r.scale || 1;
     const add = (vx, vy, vz, o) => {
       if (this.parts.length >= MAXP) return;
-      this.parts.push({ x, y, z, vx, vy, vz, life: o.life, max: o.life, c: o.c || color, size: o.size || 14, drag: o.drag ?? 1.2, streak: o.streak ?? 0.08, kind: o.kind || 0, g: o.g ?? 1, flick: o.flick || 0, fade: o.fade });
+      this.parts.push({ x, y, z, vx: vx * sc, vy: vy * sc, vz: vz * sc, life: o.life, max: o.life, c: o.c || color, size: o.size || 14, drag: o.drag ?? 1.2, streak: o.streak ?? 0.08, kind: o.kind || 0, g: o.g ?? 1, flick: o.flick || 0, fade: o.fade });
     };
     const sph = () => {
       let a = rand(-1, 1), b = rand(-1, 1), c = rand(-1, 1), n = Math.hypot(a, b, c) || 1;
@@ -158,26 +173,44 @@ export default class FireworksScene {
       if (crossed && this.time - c.born > 0.5) {
         c.plays++;
         c.flash = 1;
-        this.launch(c.x, c.y, { type: c.type, color: c.color, vol: 0.4 });
+        this.launch(c.x, c.y, { type: c.type, color: c.color, vol: 0.4, scale: c.scale || 1 });
         this.firedThisBeat = true;
       }
       c.flash = Math.max(0, (c.flash || 0) - dt * 2);
     }
     this.cues = this.cues.filter((c) => c.plays < 8 || (c.fade = (c.fade ?? 1) - dt) > 0);
 
-    // ---- touches: each fresh tap launches a shell and records a cue
-    const tracked = this.tracker.update(dt, field.touches);
-    for (const t of tracked) {
-      if (!t.down) continue;
+    // ---- hands: hovering aims + charges a portfire; touching lights it (launch + record a cue)
+    this.hands.update(dt, field, W, H);
+    for (const h of this.hands.list) {
+      h.charge = clamp((h.charge || 0) + (h.state === 'hover' ? dt / 2.5 : 0), 0, 1);
+      // the portfire tip spits sparks while hovering
+      const r = rotOf(h), [ax, ay] = [h.x + Math.sin(r) * 62, h.y - Math.cos(r) * 62];
+      const n = h.hover * (2 + h.charge * 3);
+      for (let k = 0; k < n && this.hsparks.length < 220; k++) {
+        const a = rand(0, TAU), v = rand(60, 220);
+        this.hsparks.push({ x: ax, y: ay, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(0.2, 0.45), max: 0.45 });
+      }
+      if (!h.tapped) continue;
+      const [tx, ty] = this.aim(h);
       const type = TYPES[this.typeIdx % TYPES.length], color = COLORS[this.colorIdx % COLORS.length];
-      this.launch(t.x, t.y, { vol: 0.6 });
+      const scale = 0.9 + h.charge * 0.55;
+      this.launch(tx, ty, { vol: 0.6, scale });
+      for (let k = 0; k < 30 && this.hsparks.length < 260; k++) {
+        const a = rand(0, TAU), v = rand(150, 420);
+        this.hsparks.push({ x: tx, y: ty, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(0.3, 0.6), max: 0.6 });
+      }
+      sfx.play('fire', { x: tx / W, vol: 0.35 });
+      h.charge = 0;
       let phase = this.loop;
       if (music) phase = (Math.round(phase * 16) % 16) / 16;
-      this.cues.push({ x: t.x, y: t.y, phase, type, color, plays: 0, born: this.time, flash: 1 });
+      this.cues.push({ x: tx, y: ty, phase, type, color, plays: 0, born: this.time, flash: 1, scale });
       if (this.cues.length > 24) this.cues.shift();
       this.idle = 0;
     }
-    if (field.touches.length) this.idle = 0; else this.idle += dt;
+    if (this.hands.list.length) this.idle = 0; else this.idle += dt;
+    for (const p of this.hsparks) { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 1 - 3 * dt; p.vy *= 1 - 3 * dt; }
+    this.hsparks = this.hsparks.filter((p) => p.life > 0);
 
     // ---- music: a shell on every beat that has no cue, finale on a drop
     if (music && beat.onBeat) {
@@ -343,6 +376,100 @@ export default class FireworksScene {
     ctx.restore();
 
     this.renderShow(ctx);
+    this.renderHands(ctx);
+  }
+
+  // Hover: a portfire in the hand + a ghost of the next shell at the aim point.
+  renderHands(ctx) {
+    const type = TYPES[this.typeIdx % TYPES.length], color = COLORS[this.colorIdx % COLORS.length];
+    ctx.save();
+    for (const h of [...this.hands.list, ...this.hands.fading]) {
+      const a = clamp(h.hover + h.press * 0.6, 0, 1);
+      if (a < 0.02) continue;
+      const r = rotOf(h), ch = h.charge || 0;
+      const [tx, ty] = this.aim(h);
+      // the stick (hand frame: forward = -y)
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      ctx.rotate(r);
+      ctx.globalAlpha = a;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 9;
+      ctx.beginPath(); ctx.moveTo(10, 30); ctx.lineTo(10, -50); ctx.stroke();
+      ctx.strokeStyle = '#7a5a3a';
+      ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.moveTo(0, 20); ctx.lineTo(0, -58); ctx.stroke();
+      ctx.strokeStyle = '#d9d2c4';
+      ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.moveTo(0, -30); ctx.lineTo(0, -60); ctx.stroke();
+      ctx.globalCompositeOperation = 'lighter';
+      const fl = 70 + Math.random() * 20 + ch * 40;
+      ctx.drawImage(glowSprite(GOLD, 64), -fl / 2, -62 - fl / 2, fl, fl);
+      ctx.drawImage(glowSprite('255,250,230', 32), -12, -74, 24, 24);
+      ctx.restore();
+
+      // the ghost shell: pulses, rotates, grows with charge
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const hv = h.hover;
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * 6);
+      const R = (42 + ch * 46) * (0.92 + pulse * 0.08);
+      // fuse dots climbing from the portfire to the aim point
+      const [fx, fy] = [h.x + Math.sin(r) * 62, h.y - Math.cos(r) * 62];
+      for (let i = 0; i < 5; i++) {
+        const k = ((this.time * 1.6 + i / 5) % 1);
+        ctx.globalAlpha = hv * 0.8 * Math.sin(k * Math.PI);
+        const x = fx + (tx - fx) * k, y = fy + (ty - fy) * k;
+        ctx.drawImage(glowSprite(GOLD, 32), x - 9, y - 9, 18, 18);
+      }
+      ctx.globalAlpha = hv * (0.35 + 0.3 * pulse);
+      ctx.strokeStyle = `rgb(${color})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 10]);
+      ctx.beginPath(); ctx.arc(tx, ty, R + 14, this.time, this.time + TAU); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = hv * (0.55 + 0.35 * pulse);
+      const spr = glowSprite(color, 32), rot = this.time * 0.6;
+      const dot = (x, y, s) => ctx.drawImage(spr, x - s / 2, y - s / 2, s, s);
+      if (type === 'peony' || type === 'willow') {
+        for (let i = 0; i < 16; i++) {
+          const ang = rot + (i / 16) * TAU, x = tx + Math.cos(ang) * R, y = ty + Math.sin(ang) * R;
+          dot(x, y, 16);
+          if (type === 'willow') { dot(x, y + 14, 10); dot(x, y + 26, 7); }
+        }
+      } else if (type === 'ring') {
+        for (let i = 0; i < 20; i++) { const ang = rot + (i / 20) * TAU; dot(tx + Math.cos(ang) * R, ty + Math.sin(ang) * R * 0.45, 14); }
+        dot(tx, ty, 22);
+      } else if (type === 'palm') {
+        for (let i = 0; i < 7; i++) {
+          const ang = rot + (i / 7) * TAU;
+          for (let k = 1; k <= 3; k++) dot(tx + Math.cos(ang) * R * k / 3, ty + Math.sin(ang) * R * k / 3, 18 - k * 3);
+        }
+      } else {
+        for (let i = 0; i < 5; i++) {
+          const ang = rot + (i / 5) * TAU, x = tx + Math.cos(ang) * R * 0.7, y = ty + Math.sin(ang) * R * 0.7;
+          dot(x, y, 16);
+          for (let k = 0; k < 4; k++) { const b = ang + (k * TAU) / 4 + 0.6; dot(x + Math.cos(b) * 18, y + Math.sin(b) * 18, 9); }
+        }
+      }
+      ctx.restore();
+      // name of the shell, facing the person, on the near side of the ghost
+      if (hv > 0.3) {
+        const lx = tx - Math.sin(r) * (R + 40) * -1, ly = ty + Math.cos(r) * (R + 40) * -1;
+        haloText(ctx, TYPE_NAME[type] + (ch > 0.95 ? ' · MAX' : ''), lx, ly, { font: 'bold 24px system-ui, sans-serif', color: `rgb(${color})`, alpha: (hv - 0.3) * 1.4, rot: r });
+      }
+    }
+    // portfire sparks
+    ctx.globalCompositeOperation = 'lighter';
+    const spr = glowSprite('255,220,150', 32);
+    for (const p of this.hsparks) {
+      const k = p.life / p.max;
+      ctx.globalAlpha = k;
+      const s = 4 + 8 * k;
+      ctx.drawImage(spr, p.x - s / 2, p.y - s / 2, s, s);
+    }
+    ctx.restore();
   }
 
   // Cue markers on the ground, the loop timelines on both short ends, and the hint.
@@ -398,7 +525,7 @@ export default class FireworksScene {
     const n = this.cues.length;
     if (n === 0) {
       const a = 0.55 + 0.35 * Math.sin(this.time * 2);
-      haloTextBoth(ctx, 'TAP THE SKY TO LAUNCH A FIREWORK', W / 2, H / 2, 370, { font: 'bold 40px system-ui, sans-serif', color: '#ffe7b0', alpha: a });
+      haloTextBoth(ctx, 'HOLD A HAND OVER THE SKY TO AIM · TOUCH TO LAUNCH', W / 2, H / 2, 370, { font: 'bold 40px system-ui, sans-serif', color: '#ffe7b0', alpha: a });
       haloTextBoth(ctx, 'every shell joins your show and repeats', W / 2, H / 2, 318, { font: '600 28px system-ui, sans-serif', color: '#d8e2ff', alpha: a * 0.9 });
     } else {
       const txt = `YOUR SHOW · ${n} SHELL${n > 1 ? 'S' : ''}`;

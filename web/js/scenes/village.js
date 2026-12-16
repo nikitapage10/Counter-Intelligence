@@ -3,13 +3,16 @@
 // town sleeps in blue moonlight and every hand is a warm light that wakes it up; cups glow like
 // candles. Stylized life on top: villagers (some carrying lanterns) stroll the streets around the
 // town tree, skaters loop the rink, chimneys puff smoke, windows twinkle, and the big tree wears
-// code-drawn lights. Touch the big tree: its lights switch to a new colour scheme. Villagers
-// gather to look at a hovering hand and scatter from touches. Cups get a ring of fairy lights;
+// code-drawn lights. HOVER: you hold a lit paper sky lantern and villagers gather to look at it;
+// over the big tree its lights preview the next colour scheme. TOUCH: let the lantern go and it
+// drifts up into the night; touch the big tree and its lights switch to that scheme. Villagers
+// scatter from touches. Cups get a ring of fairy lights;
 // lifting a cup (or a bounce) sets off fireworks over the town.
 
 import { sfx } from '../sfx.js';
 import { Sparkles, clamp, rand, glowSprite, groove } from '../fx.js';
 import { Path, Presser, Fireworks, photoLights, drawCharacter, sprites, hueVariants } from './winter-common.js';
+import { Hands } from './hands.js';
 
 const COATS = ['#d32f2f', '#1976d2', '#388e3c', '#fbc02d', '#7b1fa2', '#f57c00', '#0097a7', '#c2185b', '#5d4037', '#eceff1'];
 const WARM = '255,190,110';
@@ -51,6 +54,7 @@ export default class VillageScene {
     this.presser = new Presser(0.6);
     this.smokeSprite = glowSprite('215,222,240', 64);
     this.halo = makeHalo();
+    this.paper = makeSkyLantern();
     this.img = sprites('villager', 'caroler', 'husky', 'snowman', 'skater-1', 'skater-2', 'skater-3');
     this.villagerImgs = hueVariants(this.img.villager, [0, 335, 22, 195, 160]);
     this.carolerImgs = hueVariants(this.img.caroler, [0, 0, 180, 0]);
@@ -67,6 +71,8 @@ export default class VillageScene {
     this.villagers = Array.from({ length: 18 }, (_, i) => new Villager(this, i));
     this.notes = [];
     this._noteT = 0;
+    this.hands = new Hands();
+    this.sky = [];
     this.dog = { x: this.villagers[1].x, y: this.villagers[1].y, heading: 0, phase: 0 };
     this.skaters = Array.from({ length: 9 }, (_, i) => ({
       img: ['skater-1', 'skater-2', 'skater-3'][i % 3],
@@ -122,8 +128,27 @@ export default class VillageScene {
   update(dt, field) {
     this.time += dt;
     const { W, H } = this;
+    this.hands.update(dt, field, W, H);
     const touches = field.touches.map((t) => ({ x: t.x * W, y: t.y * H }));
-    const hovers = field.hovers.map((t) => ({ x: t.x * W, y: t.y * H }));
+    const hovers = this.hands.list.filter((h) => h.state === 'hover');
+    const bt = this.bigTree;
+    for (const h of this.hands.list) {
+      const ro = h.edgeRot ?? h.rot;
+      h.ax = h.x + Math.sin(ro) * 70; h.ay = h.y - Math.cos(ro) * 70;
+      h.onTree = (h.x - bt.x) ** 2 + (h.y - bt.y) ** 2 < bt.r * bt.r;
+      const onRink = ((h.x - RINK.x) / RINK.rx) ** 2 + ((h.y - RINK.y) / RINK.ry) ** 2 < 1;
+      if (h.tapped && !h.onTree && !onRink && this.sky.length < 14) {
+        this.sky.push({ x: h.ax, y: h.ay, vx: rand(-14, 14) + h.vx * 0.05, vy: rand(-14, 14) + h.vy * 0.05, t: 0, life: rand(8, 11), rot: (h.edgeRot ?? h.rot), ph: rand(0, 6) });
+        this.fx.burst(h.ax, h.ay, { count: 16, color: '255,210,140', speed: 160, size: 16, life: 0.8 });
+        sfx.play('whoosh', { x: h.x / W, vol: 0.25, pitch: 1.5 });
+      }
+    }
+    for (const L of this.sky) {
+      L.t += dt;
+      L.x += (L.vx + Math.sin(this.time * 0.6 + L.ph) * 10) * dt;
+      L.y += (L.vy + Math.cos(this.time * 0.5 + L.ph) * 8) * dt;
+    }
+    this.sky = this.sky.filter((L) => L.t < L.life);
 
     this.presser.update(dt, [this.bigTree], touches, () => this._pressBigTree());
     // a soft sparkle when a hand lands on the village (rate-limited)
@@ -306,8 +331,52 @@ export default class VillageScene {
     ctx.restore();
 
     this._renderCupRings(ctx);
+    this._renderLanterns(ctx);
     this.fx.render(ctx);
     this.fw.render(ctx);
+  }
+
+  // Sky lanterns: the one each hovering hand holds (plus a preview of the next tree lights when the
+  // hand is over the big tree), and released ones rising toward the viewer, swelling and fading.
+  _renderLanterns(ctx) {
+    const t = this.time, P = this.paper;
+    const draw = (x, y, rot, sc, a, flick) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = a * 0.45;
+      const g = 230 * sc * flick;
+      ctx.drawImage(glowSprite(WARM, 64), -g / 2, -g / 2, g, g);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = a;
+      ctx.drawImage(P, -P.width * sc / 2, -P.height * sc / 2, P.width * sc, P.height * sc);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = a * flick;
+      ctx.drawImage(glowSprite('255,235,180', 32), -18 * sc, -18 * sc, 36 * sc, 36 * sc);
+      ctx.restore();
+    };
+    for (const L of this.sky) {
+      const k = L.t / L.life;
+      draw(L.x, L.y, L.rot + Math.sin(t + L.ph) * 0.2, 1 + k * 1.6, Math.min(1, L.t * 3) * (k > 0.7 ? (1 - k) / 0.3 : 1), 0.85 + 0.15 * Math.sin(t * 11 + L.ph));
+    }
+    const sc = SCHEMES[(this.scheme + 1) % SCHEMES.length];
+    for (const h of this.hands.list.concat(this.hands.fading)) {
+      const a = h.hover;
+      if (a < 0.03 || h.ax === undefined) continue;
+      if (h.onTree) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const step = (t * 8) | 0;
+        for (const L of this.bigTree.lights) {
+          if ((L.i + step) % 3) continue;
+          ctx.globalAlpha = a * 0.8;
+          ctx.drawImage(glowSprite(sc.cols[L.i % sc.cols.length]), L.x - 16, L.y - 16, 32, 32);
+        }
+        ctx.restore();
+      }
+      draw(h.ax, h.ay, (h.edgeRot ?? h.rot) + Math.sin(t * 2 + h.id) * 0.1, 0.8, a, 0.85 + 0.15 * Math.sin(t * 13 + h.id));
+    }
   }
 
   _renderCarolers(ctx) {
@@ -701,4 +770,26 @@ class Villager {
     }
     ctx.restore();
   }
+}
+
+// A paper sky lantern seen from above: a rounded square of glowing red-orange paper with the ring
+// opening and wick in the middle.
+function makeSkyLantern() {
+  const S = 110, c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.translate(S / 2, S / 2);
+  const p = g.createRadialGradient(0, 0, 8, 0, 0, 52);
+  p.addColorStop(0, '#fff2c0'); p.addColorStop(0.45, '#ffb04a'); p.addColorStop(0.85, '#e0502a'); p.addColorStop(1, '#a8301c');
+  g.fillStyle = p;
+  g.beginPath(); g.roundRect(-44, -44, 88, 88, 22); g.fill();
+  g.strokeStyle = 'rgba(140,40,20,0.55)';
+  g.lineWidth = 2;
+  for (const d of [-22, 0, 22]) { g.beginPath(); g.moveTo(d, -42); g.lineTo(d * 0.5, 0); g.moveTo(-42, d); g.lineTo(0, d * 0.5); g.moveTo(d, 42); g.lineTo(d * 0.5, 0); g.moveTo(42, d); g.lineTo(0, d * 0.5); g.stroke(); }
+  g.strokeStyle = 'rgba(70,40,20,0.9)';
+  g.lineWidth = 3;
+  g.beginPath(); g.arc(0, 0, 15, 0, Math.PI * 2); g.stroke();
+  g.fillStyle = '#fffbe8';
+  g.beginPath(); g.arc(0, 0, 7, 0, Math.PI * 2); g.fill();
+  return c;
 }

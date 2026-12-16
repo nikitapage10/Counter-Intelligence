@@ -2,15 +2,19 @@
 // A club laser show on the island. Laser emitters at both short ends and all four corners fan
 // beams across the table in sync with the music (mic, or a demo beat), switching patterns every
 // 8 beats and colour palettes every 8-16 beats. Bass pulses ripple out from the centre through a
-// drifting haze. Touch the table to fire a starburst of lasers from your hand, drag to paint neon
-// trails, and hover to bend nearby beams toward your hand. Flashes are soft and rate-limited
+// drifting haze. HOVER: you hold a glowing crystal prism; nearby beams bend into it and it splits
+// them into a rainbow fan ahead of your fingertips that grows the longer you hover (charging).
+// TOUCH: the prism fires a starburst of lasers from your hand (bigger when charged); drag to paint
+// neon trails. Flashes are soft and rate-limited
 // (never more than ~2.5 big flashes per second) for photosensitive guests.
 
 import { Sparkles, clamp, rand, makeNoise, glowSprite } from '../fx.js';
 import { beat, PALETTES, drawBeam, drawBeatBadge } from './audio-common.js';
+import { Hands } from './hands.js';
 
 const PATTERNS = ['fan', 'scissor', 'step', 'converge', 'wave', 'tunnel'];
 const TAU = Math.PI * 2;
+const RAINBOW = ['255,60,80', '255,170,40', '240,255,80', '60,255,160', '90,140,255'];
 
 export default class RaveScene {
   static id = 'rave';
@@ -27,6 +31,7 @@ export default class RaveScene {
     this.H = app.H;
     this.fx = new Sparkles();
     this._makeHaze();
+    this.prism = makePrism();
     const { W, H } = this;
     // Emitters: base angle points into the table; spread = how wide their fan may open.
     this.emitters = [
@@ -55,6 +60,7 @@ export default class RaveScene {
     this.lastFlash = -9;
     this.flare = 0;
     this.touchCool = [];
+    this.hands = new Hands();
   }
 
   // Two layers of quarter-res smoke; tinted every frame into a small canvas (cheap).
@@ -94,6 +100,7 @@ export default class RaveScene {
   update(dt, field) {
     const { W, H } = this;
     this.time += dt;
+    this.hands.update(dt, field, W, H);
     beat.update(dt);
 
     if (beat.onBeat) {
@@ -118,19 +125,22 @@ export default class RaveScene {
 
     // touches: starbursts (debounced per place) and neon trails
     this.touchCool = this.touchCool.filter((c) => (c.t -= dt) > 0);
-    for (const t of field.touches) {
-      const x = t.x * W, y = t.y * H;
-      const near = this.touchCool.find((c) => (c.x - x) ** 2 + (c.y - y) ** 2 < 220 ** 2);
-      if (!near) this._burst(x, y);
-      else { near.x = x; near.y = y; near.t = Math.max(near.t, 0.3); }
-      this._trail(x, y);
+    for (const h of this.hands.list) {
+      const ro = h.edgeRot ?? h.rot;
+      h.ax = h.x + Math.sin(ro) * 70; h.ay = h.y - Math.cos(ro) * 70;
+      if (h.state === 'hover') h.charge = Math.min(1, (h.charge || 0) + dt / 1.6);
+      if (h.tapped) {
+        const near = this.touchCool.find((c) => (c.x - h.x) ** 2 + (c.y - h.y) ** 2 < 220 ** 2);
+        if (!near) this._burst(h.x, h.y, h.charge || 0);
+        h.charge = 0;
+      }
     }
+    for (const t of field.touches) this._trail(t.x * W, t.y * H);
     for (const b of this.bursts) b.t += dt;
     this.bursts = this.bursts.filter((b) => b.t < 1.1);
     for (const tr of this.trails) tr.pts = tr.pts.filter((p) => this.time - p.t < 1.6);
     this.trails = this.trails.filter((tr) => tr.pts.length > 0);
 
-    this.hands = field.hovers.concat(field.touches).map((h) => ({ x: h.x * W, y: h.y * H }));
     this.fx.update(dt);
   }
 
@@ -142,11 +152,12 @@ export default class RaveScene {
     this.app.backdrop?.tweak({ tint: [r, g, b] });
   }
 
-  _burst(x, y) {
-    this.touchCool.push({ x, y, t: 0.6 });
+  _burst(x, y, charge = 0) {
+    this.touchCool.push({ x, y, t: 0.35 });
     const c = this.colors;
-    this.bursts.push({ x, y, t: 0, rot: Math.random() * TAU, c: c[(Math.random() * 3) | 0], c2: c[(Math.random() * 3) | 0] });
-    this.fx.burst(x, y, { count: 30, color: c[0], speed: 520, size: 22, life: 0.8 });
+    this.bursts.push({ x, y, t: 0, rot: Math.random() * TAU, c: c[(Math.random() * 3) | 0], c2: c[(Math.random() * 3) | 0], n: 16 + Math.round(charge * 3) * 4, w: 1 + charge * 0.8 });
+    this.fx.burst(x, y, { count: 30 + Math.round(charge * 40), color: c[0], speed: 520 + charge * 400, size: 22, life: 0.8 });
+    if (charge > 0.6) this.fx.ring(x, y, { color: '255,255,255', radius: 420, life: 0.8, width: 12 });
     this.fx.ring(x, y, { color: c[1], radius: 200, life: 0.6, width: 8 });
     this.app.backdrop?.splash(x / this.W, y / this.H, 0.6, 1);
   }
@@ -221,7 +232,7 @@ export default class RaveScene {
   // Hands pull nearby beams toward them.
   _bend(x, y, a) {
     let best = a;
-    for (const h of this.hands || []) {
+    for (const h of this.hands.list) {
       const ha = Math.atan2(h.y - y, h.x - x);
       let d = ha - a;
       d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -295,9 +306,9 @@ export default class RaveScene {
     });
 
     // hands catching beams glow
-    for (const h of this.hands || []) {
-      const s = 220 + bass * 120;
-      ctx.globalAlpha = 0.55;
+    for (const h of this.hands.list) {
+      const s = (220 + bass * 120) * (0.6 + 0.4 * h.press);
+      ctx.globalAlpha = 0.55 * Math.max(h.press, 0.5);
       ctx.drawImage(glowSprite(cols[2], 64), h.x - s / 2, h.y - s / 2, s, s);
     }
     ctx.globalAlpha = 1;
@@ -315,11 +326,11 @@ export default class RaveScene {
       const k = b.t / 1.1;
       const len = 200 + (1 - Math.pow(1 - k, 3)) * 1400;
       const al = (1 - k) * 1.1;
-      for (let i = 0; i < 16; i++) {
-        const a = b.rot + (i / 16) * TAU + k * 0.6;
+      for (let i = 0; i < b.n; i++) {
+        const a = b.rot + (i / b.n) * TAU + k * 0.6;
         const c = i % 2 ? b.c : b.c2;
-        drawBeam(ctx, b.x, b.y, a, len, 34, c, al * 0.5);
-        drawBeam(ctx, b.x, b.y, a, len, 8, c, al);
+        drawBeam(ctx, b.x, b.y, a, len, 34 * b.w, c, al * 0.5);
+        drawBeam(ctx, b.x, b.y, a, len, 8 * b.w, c, al);
       }
     }
 
@@ -341,7 +352,36 @@ export default class RaveScene {
         }
       }
     }
+    // the prism's split rainbow fan, ahead of the fingertips (grows as it charges)
+    for (const h of this.hands.list.concat(this.hands.fading)) {
+      const a = h.hover;
+      if (a < 0.03 || h.ax === undefined) continue;
+      const ro = (h.edgeRot ?? h.rot) - Math.PI / 2, ch = h.charge || 0;
+      const n = 5, len = 260 + ch * 900;
+      for (let i = 0; i < n; i++) {
+        const ang = ro + (i / (n - 1) - 0.5) * (0.5 + ch * 0.5) + Math.sin(t * 1.5 + h.id) * 0.12;
+        drawBeam(ctx, h.ax, h.ay, ang, len, 22, RAINBOW[i], a * (0.25 + 0.25 * ch));
+        drawBeam(ctx, h.ax, h.ay, ang, len, 6, RAINBOW[i], a * (0.6 + 0.4 * ch));
+      }
+      const gs = 120 + ch * 160 + Math.sin(t * 12) * 10 * ch;
+      ctx.globalAlpha = a * (0.5 + 0.4 * ch);
+      ctx.drawImage(glowSprite(cols[0], 64), h.ax - gs / 2, h.ay - gs / 2, gs, gs);
+    }
     ctx.restore();
+    for (const h of this.hands.list.concat(this.hands.fading)) {
+      const a = h.hover;
+      if (a < 0.03 || h.ax === undefined) continue;
+      ctx.save();
+      ctx.translate(h.ax, h.ay);
+      ctx.rotate((h.edgeRot ?? h.rot) + Math.sin(t * 0.9 + h.id) * 0.25);
+      ctx.globalAlpha = a;
+      const P = this.prism;
+      ctx.drawImage(P, -P.width / 2, -P.height / 2);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = a * (0.3 + 0.5 * (h.charge || 0)) * (0.8 + 0.2 * Math.sin(t * 9));
+      ctx.drawImage(P, -P.width / 2, -P.height / 2);
+      ctx.restore();
+    }
 
     this.fx.render(ctx);
 
@@ -369,4 +409,24 @@ export default class RaveScene {
     ctx.drawImage(this._vig, 0, 0);
     drawBeatBadge(ctx, W, H, t);
   }
+}
+
+// A faceted crystal prism seen from above: a long hexagon with bevelled faces, cool glass colours.
+function makePrism() {
+  const w = 90, h = 120, c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.translate(w / 2, h / 2);
+  const P = [[0, -54], [30, -26], [30, 30], [0, 56], [-30, 30], [-30, -26]];
+  const path = (k = 1) => { g.beginPath(); P.forEach(([x, y], i) => (i ? g.lineTo(x * k, y * k) : g.moveTo(x * k, y * k))); g.closePath(); };
+  const grd = g.createLinearGradient(-30, -50, 30, 50);
+  grd.addColorStop(0, 'rgba(200,250,255,0.95)'); grd.addColorStop(0.4, 'rgba(120,170,255,0.75)'); grd.addColorStop(0.7, 'rgba(230,140,255,0.75)'); grd.addColorStop(1, 'rgba(120,255,230,0.9)');
+  g.fillStyle = grd; path(); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,0.95)'; g.lineWidth = 3; g.stroke();
+  g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,255,255,0.7)';
+  path(0.5); g.stroke();
+  for (const [x, y] of P) { g.beginPath(); g.moveTo(x, y); g.lineTo(x * 0.5, y * 0.5); g.stroke(); }
+  g.fillStyle = 'rgba(255,255,255,0.85)';
+  g.beginPath(); g.moveTo(-14, -30); g.lineTo(-4, -40); g.lineTo(-4, -12); g.lineTo(-14, -4); g.closePath(); g.fill();
+  return c;
 }

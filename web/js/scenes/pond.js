@@ -2,9 +2,13 @@
 // A moonlit skating pond. Little skaters glide around in loops, carving trails into the ice.
 // Touch the ice and frost crystals bloom out from your hand; skaters swerve around hands
 // and drinks, and if you tap one directly it spins out (and gets back up).
+// Two-state hands: HOVER = an ice crystal slowly grows under your hand and nearby skaters swing
+// over to skate a ring around you. TOUCH = the crystal shatters into a frost bloom across the ice
+// (bigger the longer it grew) and the skaters in your ring spin a jump.
 
 import { Snowfall, Sparkles, clamp, rand, makeNoise, glowSprite, loadImage, groove } from '../fx.js';
 import { sfx } from '../sfx.js';
+import { Hands } from './hands.js';
 const SKATERS = ['skater-1.png', 'skater-2.png', 'skater-3.png'];
 
 const JACKETS = ['#e53935', '#1e88e5', '#43a047', '#fdd835', '#8e24aa', '#fb8c00', '#00acc1', '#f06292', '#ffffff', '#6d4c41'];
@@ -26,6 +30,7 @@ export default class PondScene {
     this.fx = new Sparkles();
     this.seeds = [];
     this._seedTimer = 0;
+    this.hands = new Hands();
     this.reset();
   }
 
@@ -162,9 +167,25 @@ export default class PondScene {
       }
     }
 
-    const hands = field.touches.concat(field.hovers).map((b) => ({ x: b.x * W, y: b.y * H }));
-    for (const s of this.skaters) s.update(dt, field, hands, this.skaters);
-    this.fall.update(dt, this.time, hands.map((h) => ({ ...h, r: 150 })));
+    // hover grows a crystal and draws skaters into a ring; touch shatters it into frost
+    this.hands.update(dt, field, W, H);
+    for (const h of this.hands.list) {
+      h.crystal = h.state === 'hover' ? Math.min(1, (h.crystal || 0) + dt / 2.5) : h.crystal || 0;
+      if (h.tapped) {
+        const k = h.crystal || 0, n = Math.round(6 + k * 10);
+        for (let i = 0; i < n && this.seeds.length < 460; i++) this.seeds.push(new FrostBranch(h.x, h.y, (i / n) * 6.283 + rand(-0.1, 0.1), 4 + k * 7, 0));
+        this.fx.burst(h.x, h.y, { count: Math.round(14 + k * 30), color: '210,240,255', speed: 220 + k * 260, size: 14, life: 0.8 });
+        sfx.play('ice', { x: h.x / W, vol: 0.35 + k * 0.3, pitch: 1.3 - k * 0.4 });
+        if (k > 0.5) sfx.play('chime', { x: h.x / W, vol: 0.3, pitch: 1.4 });
+        this.app.backdrop?.splash(h.x / W, h.y / H, 0.6 + k, 1.5);
+        for (const sk of this.skaters) if (sk.state === 'skate' && sk.ringOf === h) { sk.state = 'spin'; sk.timer = 1.1; this.fx.burst(sk.x, sk.y, { count: 8, size: 10, speed: 120, life: 0.5 }); }
+        h.crystal = 0;
+      }
+    }
+    const hands = field.touches.map((b) => ({ x: b.x * W, y: b.y * H })); // skaters swerve around hands on the ice
+    const rings = this.hands.list.filter((h) => h.state === 'hover' && h.hover > 0.4);
+    for (const s of this.skaters) s.update(dt, field, hands, this.skaters, rings);
+    this.fall.update(dt, this.time, this.hands.list.map((h) => ({ x: h.x, y: h.y, r: 150 })));
     this.fx.update(dt);
   }
 
@@ -199,7 +220,45 @@ export default class PondScene {
     // sort by y so skaters overlap naturally
     const sorted = [...this.skaters].sort((a, b) => a.y - b.y);
     for (const s of sorted) s.render(ctx);
+    this._renderCrystals(ctx);
     this.fx.render(ctx);
+  }
+
+  // a six-armed ice crystal growing under each hovering hand
+  _renderCrystals(ctx) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const h of [...this.hands.list, ...this.hands.fading]) {
+      const a = h.hover, k = h.crystal || 0;
+      if (a < 0.03) continue;
+      const R = 50 + k * 120, rot = this.time * 0.25 + h.id;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = a * (0.25 + k * 0.25);
+      ctx.drawImage(glowSprite('160,220,255', 64), h.x - R * 1.3, h.y - R * 1.3, R * 2.6, R * 2.6);
+      ctx.globalCompositeOperation = 'source-over';
+      for (const [w, col] of [[6, 'rgba(40,90,140,0.35)'], [2.2, 'rgba(235,250,255,0.95)']]) {
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const an = rot + (i * Math.PI) / 3, c = Math.cos(an), s = Math.sin(an);
+          ctx.moveTo(h.x + c * 24, h.y + s * 24);
+          ctx.lineTo(h.x + c * R, h.y + s * R);
+          for (let j = 1; j <= 3; j++) {
+            const u = 24 + (R - 24) * (j / 4), b = (R - u) * 0.35 * Math.min(1, k * 2 + 0.3);
+            const bx = h.x + c * u, by = h.y + s * u;
+            for (const sd of [-1, 1]) {
+              const ba = an + sd * 0.8;
+              ctx.moveTo(bx, by);
+              ctx.lineTo(bx + Math.cos(ba) * b, by + Math.sin(ba) * b);
+            }
+          }
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 }
 
@@ -261,7 +320,7 @@ class Skater {
     this.ly = this.y;
   }
 
-  update(dt, field, hands, all) {
+  update(dt, field, hands, all, rings = []) {
     const s = this.s;
     const { W, H } = s;
     this.timer -= dt;
@@ -278,6 +337,15 @@ class Skater {
     let want = Math.atan2(cy, cx) + (Math.PI / 2) * this.dir;
     const r = Math.hypot(cx / (W * 0.5), cy / (W * 0.5));
     want += (r - 0.55) * 1.2 * this.dir; // drift towards a comfortable lane
+
+    // a hovering hand pulls nearby skaters into a ring around it
+    this.ringOf = null;
+    let rd = 620;
+    for (const h of rings) { const d = Math.hypot(this.x - h.x, this.y - h.y); if (d < rd) { rd = d; this.ringOf = h; } }
+    if (this.ringOf) {
+      const h = this.ringOf, ra = Math.atan2(this.y - h.y, this.x - h.x);
+      want = ra + (Math.PI / 2) * this.dir - clamp((rd - 200) / 160, -0.9, 0.9) * this.dir;
+    }
 
     let steerX = Math.cos(want), steerY = Math.sin(want);
     // avoid hands

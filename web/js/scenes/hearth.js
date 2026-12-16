@@ -3,15 +3,21 @@
 // warm). Flames and sparks are 3D particles in perspective: sparks rise toward you, swelling and
 // streaking past as they climb on the fire's updraft. Touch the fire to stoke it (a roaring spark
 // fountain); touch the hearth stones to stir up swirling embers and write glowing ember trails that
-// slowly cool to ash. Cups become steaming mugs of cocoa. Music: the fire breathes with the bass,
+// slowly cool to ash. HOVER: you hold a roasting stick with a marshmallow; hold it over the fire and
+// it toasts (white, golden, brown... and if you wait too long it catches fire). TOUCH: the toasted
+// marshmallow is done (a sweet sparkle; flaming ones puff out in smoke) and you get a fresh one.
+// Cups become steaming mugs of cocoa. Music: the fire breathes with the bass,
 // sparks fly on every beat, and a drop sets off a huge flare.
 
 import { clamp, rand, glowSprite, textBothSides, loadImage } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { proj, beatOf, makeCanvas, shadowSprite } from './xmas-common.js';
+import { Hands } from './hands.js';
 
 const FIRE = { x: 980, y: 478, r: 220 };
 const MAX_SPARKS = 800;
+const STICK = 165; // roasting stick length (px)
+const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * clamp(k, 0, 1)));
 
 export default class HearthScene {
   static id = 'hearth';
@@ -54,6 +60,7 @@ export default class HearthScene {
     this.cool = {};
     this.crackle = 2;
     this.tg.clearRect(0, 0, this.trail.width, this.trail.height);
+    this.hands = new Hands();
   }
 
   _sound(name, x, opts, cool) {
@@ -80,7 +87,30 @@ export default class HearthScene {
     this.time += dt;
     const { W, H } = this, beat = beatOf(this.app);
     const touches = field.touches.map((t) => ({ x: t.x * W, y: t.y * H }));
-    this.idle = touches.length ? 0 : this.idle + dt;
+    this.idle = touches.length || this.hands.list.length ? 0 : this.idle + dt;
+    this.hands.update(dt, field, W, H);
+    for (const h of this.hands.list) {
+      const ro = (h.edgeRot ?? h.rot) + Math.sin(this.time * 1.3 + h.id) * 0.06;
+      h.tipX = h.x + Math.sin(ro) * STICK; h.tipY = h.y - Math.cos(ro) * STICK;
+      h.toast = h.toast || 0;
+      const df = Math.hypot(h.tipX - FIRE.x, (h.tipY - FIRE.y) * 1.1) / FIRE.r;
+      if (h.state === 'hover' && df < 1.15) {
+        h.toast += dt * (0.4 + 1.1 * clamp(1.15 - df, 0, 1)) * (0.7 + this.heat * 0.4);
+        if (Math.random() < dt * (h.toast > 2.2 ? 14 : 3)) this._spark(h.tipX, h.tipY, 30, rand(-40, 40), rand(-40, 40), rand(90, 200), h.toast > 2.2 ? 1.1 : 0.7, 0.8);
+        if (h.toast > 2.2 && !h.lit) { h.lit = true; this._sound('fire', h.tipX / W, { vol: 0.4, pitch: 1.6 }, 0.5); }
+      }
+      if (h.tapped && h.toast > 0.25) {
+        if (h.lit) {
+          for (let i = 0; i < 14; i++) this.steam.push({ x: h.tipX + rand(-20, 20), y: h.tipY + rand(-20, 20), z: rand(20, 50), vz: rand(60, 120), vx: rand(-30, 30), vy: rand(-30, 30), life: rand(1.2, 2), max: 2, s: rand(30, 50), w: rand(0, 6) });
+          this._sound('whoosh', h.tipX / W, { vol: 0.35, pitch: 1.6 }, 0.2);
+        } else {
+          for (let i = 0; i < 24; i++) { const a = rand(0, 6.28); this._spark(h.tipX, h.tipY, 20, Math.cos(a) * 160, Math.sin(a) * 160, rand(60, 160), 1.2, 0.9); }
+          this._sound('sparkle', h.tipX / W, { vol: 0.45, pitch: 0.8 + Math.min(1, h.toast) * 0.4 }, 0.2);
+        }
+        h.toast = 0; h.lit = false; h.fresh = 0;
+      }
+      h.fresh = Math.min(1, (h.fresh ?? 1) + dt * 3);
+    }
 
     // --- touches: stoke the fire or stir up embers + draw cooling ember trails
     const g = this.tg;
@@ -223,6 +253,56 @@ export default class HearthScene {
     }
   }
 
+  // The roasting stick and marshmallow each hovering hand holds (toast 0 white .. 1 golden .. 2
+  // brown .. >2.2 on fire).
+  _renderSticks(ctx) {
+    const t = this.time;
+    for (const h of this.hands.list.concat(this.hands.fading)) {
+      const a = h.hover;
+      if (a < 0.03 || h.tipX === undefined) continue;
+      const ro = (h.edgeRot ?? h.rot) + Math.sin(t * 1.3 + h.id) * 0.06;
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      ctx.rotate(ro);
+      ctx.globalAlpha = a * 0.4;
+      ctx.strokeStyle = '#000';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 9;
+      ctx.beginPath(); ctx.moveTo(10, 30); ctx.lineTo(12, -STICK + 14); ctx.stroke();
+      ctx.globalAlpha = a;
+      ctx.strokeStyle = '#6b4424';
+      ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.moveTo(0, 24); ctx.quadraticCurveTo(4, -STICK * 0.5, 0, -STICK + 6); ctx.stroke();
+      ctx.strokeStyle = 'rgba(230,190,140,0.6)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-2, 20); ctx.quadraticCurveTo(2, -STICK * 0.5, -2, -STICK + 8); ctx.stroke();
+      // the marshmallow
+      const k = h.toast, s = 1.3 * (0.6 + 0.4 * (h.fresh ?? 1));
+      const col = k < 1 ? mix([250, 248, 240], [236, 180, 92], k) : k < 2 ? mix([236, 180, 92], [130, 70, 30], k - 1) : mix([130, 70, 30], [40, 24, 14], clamp(k - 2, 0, 1));
+      ctx.translate(0, -STICK);
+      ctx.drawImage(shadowSprite(), -18 + 8, -18 + 10, 36 * s, 36 * s);
+      const g = ctx.createRadialGradient(-6 * s, -6 * s, 2, 0, 0, 20 * s);
+      g.addColorStop(0, `rgb(${mix(col, [255, 255, 255], 0.35).join(',')})`);
+      g.addColorStop(0.7, `rgb(${col.join(',')})`);
+      g.addColorStop(1, `rgb(${mix(col, [0, 0, 0], 0.35).join(',')})`);
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.roundRect(-18 * s, -18 * s, 36 * s, 36 * s, 12 * s); ctx.fill();
+      if (k > 0.4) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = a * clamp((k - 0.4) * 0.5, 0, 0.45);
+        ctx.drawImage(this.spr.orange, -40, -40, 80, 80);
+      }
+      if (h.lit) {
+        ctx.globalCompositeOperation = 'lighter';
+        const f = 1 + 0.15 * Math.sin(t * 23 + h.id);
+        ctx.globalAlpha = a;
+        ctx.drawImage(this.spr.orange, -60 * f, -60 * f, 120 * f, 120 * f);
+        ctx.drawImage(this.spr.yellow, -30 * f, -34 * f, 60 * f, 60 * f);
+      }
+      ctx.restore();
+    }
+  }
+
   render(ctx) {
     const { W, H } = this, t = this.time;
     // ember trails on the stones
@@ -299,11 +379,14 @@ export default class HearthScene {
     }
     ctx.restore();
 
+    this._renderSticks(ctx);
+
     if (this.idle > 6 && this.time > 3) {
       const a = clamp((this.idle - 6) / 1.5, 0, 1) * (0.8 + 0.2 * Math.sin(t * 2));
       ctx.save();
       ctx.globalAlpha = a;
-      const msg = Math.floor(t / 7) % 2 ? 'DRAW ON THE HEARTH WITH GLOWING EMBERS' : 'TOUCH THE FIRE TO STOKE IT';
+      const m3 = Math.floor(t / 7) % 3;
+      const msg = m3 === 2 ? 'HOVER OVER THE FIRE TO TOAST A MARSHMALLOW' : m3 ? 'DRAW ON THE HEARTH WITH GLOWING EMBERS' : 'TOUCH THE FIRE TO STOKE IT';
       textBothSides(ctx, msg, W / 2, H / 2, 368, { font: '700 32px system-ui, sans-serif', color: '#ffe9cc', glow: 'rgba(30,8,0,0.95)' });
       ctx.restore();
     }

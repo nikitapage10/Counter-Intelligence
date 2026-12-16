@@ -1,7 +1,8 @@
 // GINGERBREAD BAKERY (build scene)
 // A flour-dusted bakery counter with a big gingerbread house in the middle, modelled as a real lit
 // 3D height field (xmas-common Relief): a gable roof with piped shingles and a chimney. Guests DECORATE
-// it: touching pipes raised 3D royal icing (each hand gets its own colour), holding still squeezes out
+// it: a hovering hand holds a piping bag of its own icing colour (a bead of icing glistens at the
+// star nozzle, right where it will pipe); touching pipes raised 3D royal icing, holding still squeezes out
 // a dollop topped with a glossy gumdrop, and moving hands scatter sprinkles. Decorations stay (they
 // slowly clean up only after a long quiet spell). Cups become steel cookie cutters; lift one and a
 // iced cookie is left behind. Little gingerbread people scurry around and run from hands.
@@ -10,6 +11,7 @@
 import { Sparkles, clamp, rand, textBothSides, loadImage, makeNoise } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { Relief, proj, shadowSprite, beatOf, makeCanvas, sphereSprite } from './xmas-common.js';
+import { Hands } from './hands.js';
 
 const CELL = 4;
 const HOUSE = { x: 960, y: 491, hw: 330, hh: 175, eave: 34, ridge: 112 };
@@ -53,6 +55,7 @@ export default class GingerbreadScene {
 
   reset() {
     this.time = 0;
+    this.hands = new Hands();
     this.idle = 0;
     this.cookies = [];
     this.cutters = new Map();
@@ -177,6 +180,8 @@ export default class GingerbreadScene {
     const { W, H } = this, r = this.relief, beat = beatOf(this.app);
     const touches = field.touches.map((t) => ({ x: t.x * W, y: t.y * H }));
     this.idle = touches.length ? 0 : this.idle + dt;
+    (this.hands ||= new Hands()).update(dt, field, W, H);
+    for (const h of this.hands.list) if (!h.col) h.col = ICING[this.colourIdx++ % ICING.length];
 
     // --- piping strokes: each touch blob continues the nearest stroke or starts a new one
     for (const s of this.strokes) s.seen = false;
@@ -185,7 +190,8 @@ export default class GingerbreadScene {
       let s = null, bd = 140;
       for (const o of this.strokes) { const d = Math.hypot(o.x - t.x, o.y - t.y); if (!o.seen && d < bd) { bd = d; s = o; } }
       if (!s) {
-        s = { x: t.x, y: t.y, col: ICING[this.colourIdx++ % ICING.length], still: 0, run: 0, gum: false };
+        const who = this.hands.nearest(t.x, t.y, 170);
+        s = { x: t.x, y: t.y, col: who?.col || ICING[this.colourIdx++ % ICING.length], still: 0, run: 0, gum: false };
         this.strokes.push(s);
         this._sound('pop', t.x / W, { vol: 0.3, pitch: 1.3 }, 0.15);
         this.fx.burst(t.x, t.y, { count: 14, color: '255,250,240', speed: 160, size: 16, life: 0.6 });
@@ -370,6 +376,27 @@ export default class GingerbreadScene {
   }
 
   // ------------------------------------------------------------------ render
+  // piping bags: nozzle at the hand point (where the icing goes), bag reaching back to the holder
+  _renderBags(ctx) {
+    if (!this.hands) return;
+    const t = this.time;
+    for (const h of this.hands.list.concat(this.hands.fading)) {
+      const a = Math.max(h.hover, h.press * 0.85);
+      if (a < 0.03 || !h.col) continue;
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      // ghost bead of icing on the house below the nozzle
+      ctx.globalAlpha = h.hover * (0.55 + 0.25 * Math.sin(t * 5 + h.id));
+      const r = 15 + 2 * Math.sin(t * 5 + h.id);
+      ctx.drawImage(sphereSprite(h.col, 64, 0.8), -r, -r, r * 2, r * 2);
+      ctx.rotate((h.edgeRot ?? h.rot) + Math.sin(t * 1.6 + h.id) * 0.08);
+      ctx.globalAlpha = a;
+      const B = bagSprite(h.col);
+      ctx.drawImage(B, -B.width / 2, -6 + h.press * 6);
+      ctx.restore();
+    }
+  }
+
   render(ctx) {
     const { W, H } = this;
     this.relief.render(ctx, 1 / 60);
@@ -396,6 +423,7 @@ export default class GingerbreadScene {
       ctx.drawImage(sphereSprite([225, 220, 215], 64, 0), x - s / 2, y - s / 2, s, s);
     }
     ctx.restore();
+    this._renderBags(ctx);
     this.fx.render(ctx);
 
     if (this.idle > 6 && this.time > 3) {
@@ -575,4 +603,37 @@ class GingerPerson {
     }
     ctx.restore();
   }
+}
+
+// A piping bag seen from above: a translucent cone filled with icing of the given colour, the wide
+// twisted end toward the holder (+y) and a silver star nozzle at the top (y = 0).
+const bagCache = new Map();
+function bagSprite(rgb) {
+  const key = rgb.join(',');
+  if (bagCache.has(key)) return bagCache.get(key);
+  const w = 110, h = 190, c = makeCanvas(w, h), g = c.getContext('2d');
+  g.translate(w / 2, 0);
+  g.fillStyle = 'rgba(0,0,0,0.3)';
+  g.beginPath(); g.moveTo(8, 20); g.lineTo(52, 150); g.quadraticCurveTo(8, 176, -36, 150); g.closePath(); g.fill();
+  const body = g.createLinearGradient(-46, 0, 46, 0);
+  const col = (k) => `rgb(${rgb.map((v) => Math.round(Math.min(255, v * k))).join(',')})`;
+  body.addColorStop(0, col(0.6)); body.addColorStop(0.4, col(1.08)); body.addColorStop(1, col(0.55));
+  g.fillStyle = body;
+  g.beginPath(); g.moveTo(0, 18); g.lineTo(44, 140); g.quadraticCurveTo(0, 162, -44, 140); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(255,255,255,0.35)';
+  g.beginPath(); g.moveTo(-4, 26); g.lineTo(-30, 130); g.lineTo(-20, 134); g.lineTo(2, 30); g.closePath(); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,0.6)'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(0, 18); g.lineTo(44, 140); g.quadraticCurveTo(0, 162, -44, 140); g.closePath(); g.stroke();
+  // twisted end
+  g.fillStyle = 'rgba(235,240,245,0.9)';
+  g.beginPath(); g.moveTo(-26, 150); g.quadraticCurveTo(0, 190, 26, 150); g.quadraticCurveTo(0, 166, -26, 150); g.fill();
+  // star nozzle
+  const nz = g.createLinearGradient(-12, 0, 12, 0);
+  nz.addColorStop(0, '#7d848e'); nz.addColorStop(0.5, '#f4f6f9'); nz.addColorStop(1, '#6a717b');
+  g.fillStyle = nz;
+  g.beginPath(); g.moveTo(-11, 26); g.lineTo(-6, 4); g.lineTo(6, 4); g.lineTo(11, 26); g.closePath(); g.fill();
+  g.fillStyle = col(1);
+  g.beginPath(); g.arc(0, 5, 5, 0, Math.PI * 2); g.fill();
+  bagCache.set(key, c);
+  return c;
 }

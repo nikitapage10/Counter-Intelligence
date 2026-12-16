@@ -9,11 +9,16 @@
 //  - FILL THE STANDS: touch the stands and fans pour into the seats; sell the place out.
 //  - Sweep a hand along the stands at the edge to start a wave around the ballpark.
 //  - Hits put runners on base; ghost runners from games gone by round the bases all night.
+//  - HOVER near home plate: your bat appears in your hand, the strike zone lights up, the pitcher
+//    gets ready, and an aim line from the plate shows where your hit will go (steer it by where
+//    your hand is; hold longer to charge the power). TOUCH = swing along that line.
+//    HOVER over the stands: a spotlight on the seats and the fans there get on their feet.
 //  - Music: the crowd stomps on every beat, the light towers pulse, the organ plays "Charge!",
 //    and a drop sets off a fireworks salvo.
 
 import { glowSprite, clamp, rand, loadImage } from '../fx.js';
 import { sfx } from '../sfx.js';
+import { Hands } from './hands.js';
 import { CAM, proj, drawShadow, drawPlayer, Tracker, Fireworks3D, stadiumSfx, bothSides, textAt, Callouts, segDist, crossesPoly, pointInPoly, inMenuZone } from './stadium-common.js';
 
 // --- geometry traced from bg-coors.jpg (canvas px, 1920 x 982)
@@ -35,6 +40,27 @@ const HEADS = ['#b08f74', '#8f6a4f', '#6b4630', '#3e2a1e', '#1e1826', '#4b2484',
 const FW = ['170,100,255', '220,200,255', '255,255,255', '190,200,215', '255,120,220'];
 
 const CATCH_R = 190; // a cup fielder's zone
+
+// A wooden bat, top-down, knob at the left, barrel to the right (+x). Cached.
+let batSpr = null;
+function batSprite() {
+  if (batSpr) return batSpr;
+  const c = document.createElement('canvas');
+  c.width = 200; c.height = 32;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(0,0,0,0.45)';
+  g.beginPath(); g.moveTo(14, 20); g.lineTo(80, 20); g.quadraticCurveTo(150, 30, 190, 28); g.quadraticCurveTo(198, 18, 190, 10); g.closePath(); g.fill();
+  const wood = g.createLinearGradient(0, 4, 0, 26);
+  wood.addColorStop(0, '#f3d39c'); wood.addColorStop(0.45, '#d9a866'); wood.addColorStop(1, '#8d5f2c');
+  g.fillStyle = wood;
+  g.beginPath();
+  g.moveTo(14, 13); g.lineTo(80, 13.5); g.quadraticCurveTo(140, 4, 186, 5); g.quadraticCurveTo(196, 15, 186, 25); g.quadraticCurveTo(140, 26, 80, 18.5); g.lineTo(14, 19); g.closePath();
+  g.fill();
+  g.fillStyle = '#2a1f3a'; // grip tape + knob
+  g.fillRect(14, 12.5, 40, 7);
+  g.beginPath(); g.ellipse(12, 16, 4, 6, 0, 0, 6.283); g.fill();
+  return (batSpr = c);
+}
 const fair = (a) => a >= FOUL[0] && a <= FOUL[1];
 // keep pop-up words on the open field, clear of the scoreboards and the plate
 const spot = (x, y) => [clamp(x, 560, 1180), clamp(y, 330, 650)];
@@ -54,6 +80,7 @@ export default class CoorsFieldScene {
     this.ownSounds = true;
     this.img = loadImage('bb-player.png');
     this.tracker = new Tracker(this.W, this.H);
+    this.hands = new Hands();
     this.fw = new Fireworks3D();
     this.calls = new Callouts();
     this.pings = []; // rings where a cup was set down
@@ -240,13 +267,27 @@ export default class CoorsFieldScene {
   }
 
   // ------------------------------------------------------------------ hitting
-  doSwing(vx, vy, speed, tap) {
+  // The hit a hand hovering near the plate is lining up: direction from where the hand is
+  // (a hand behind the plate pushes the ball out the other way), power from how long it waited.
+  aimOf(h) {
+    // sideways offset of the hand from the centre-field line steers the hit to the other side
+    const c = (FOUL[0] + FOUL[1]) / 2, half = (FOUL[1] - FOUL[0]) / 2;
+    const side = (h.x - HOME[0]) * -Math.sin(c) + (h.y - HOME[1]) * Math.cos(c);
+    const ang = c - clamp(side / 240, -1, 1) * (half - 0.03);
+    const power = clamp(h.hoverTime / 2.2, 0, 1);
+    return { ang, ft: 190 + power * 290, power };
+  }
+
+  doSwing(vx, vy, speed, tap, aim = null) {
     if (this.time - this.lastSwing < 0.9) return;
     this.lastSwing = this.time;
     this.idle = 0;
     let ang, ft;
     const span = FOUL[1] - FOUL[0];
-    if (tap) {
+    if (aim) {
+      ang = aim.ang + rand(-0.05, 0.05);
+      ft = aim.ft + rand(-25, 25);
+    } else if (tap) {
       ang = rand(FOUL[0] - 0.05, FOUL[1] + 0.05);
       ft = rand(190, 455);
     } else {
@@ -487,6 +528,30 @@ export default class CoorsFieldScene {
     const W = this.W, H = this.H;
     const m = this.app.music;
     this.tracker.update(dt, field.touches);
+    this.hands.update(dt, field, W, H);
+
+    // hover at the plate = step in and aim; touch = swing along the aim line
+    for (const h of this.hands.list) {
+      const dHome = Math.hypot(h.x - HOME[0], h.y - HOME[1]);
+      h.atPlate = dHome < 300;
+      h.inStands = !h.atPlate && !pointInPoly(FIELD_POLY, h.x, h.y) && !inMenuZone(h.x, h.y, H);
+      if (h.atPlate && h.state === 'hover') {
+        h.aim = this.aimOf(h);
+        if (!this.pitch && this.nextPitch > 0.8) this.nextPitch = 0.8; // the pitcher gets set
+      }
+      if (h.tapped && h.atPlate) {
+        this.doSwing(0, 0, 0, true, h.aim || this.aimOf(h));
+        for (const tr of this.tracker.tracks) if (Math.hypot(tr.x - h.x, tr.y - h.y) < 150) tr.used = true;
+        h.aim = null;
+      }
+      // fans under a hovering hand get up and cheer
+      if (h.inStands && h.hover > 0.6 && Math.random() < dt * 6) {
+        for (let k = 0; k < 4; k++) {
+          const i = Math.floor(Math.random() * this.fanN);
+          if (this.fanOn[i] && this.fanPop[i] < 0 && Math.hypot(this.fanX[i] - h.x, this.fanY[i] - h.y) < 140) this.fanPop[i] = 0.25;
+        }
+      }
+    }
 
     // swings: a fast swipe through the plate, or a tap on it
     for (const tr of this.tracker.tracks) {
@@ -849,7 +914,71 @@ export default class CoorsFieldScene {
       ctx.stroke();
       ctx.restore();
     }
+    this.renderHands(ctx);
     this.calls.render(ctx);
+  }
+
+  renderHands(ctx) {
+    const t = this.time, ready = this.time - this.lastSwing > 0.9;
+    for (const h of [...this.hands.list, ...this.hands.fading]) {
+      const a = h.hover;
+      if (a < 0.03) continue;
+      if (h.inStands) {
+        // spotlight on the seats
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = a * (0.45 + 0.1 * Math.sin(t * 5));
+        ctx.drawImage(glowSprite('225,205,255', 128), h.x - 150, h.y - 150, 300, 300);
+        ctx.restore();
+        continue;
+      }
+      if (!h.atPlate) continue;
+      const aim = h.aim || this.aimOf(h);
+      ctx.save();
+      // strike zone glow at the plate
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = a * (0.5 + 0.3 * Math.sin(t * 8));
+      ctx.strokeStyle = 'rgb(230,210,255)';
+      ctx.lineWidth = 4;
+      ctx.translate(HOME[0] + 22, HOME[1] - 10);
+      ctx.rotate(-0.73);
+      ctx.strokeRect(-26, -34, 52, 68);
+      ctx.restore();
+      if (ready) {
+        // aim line: dotted arc from the plate to where the ball should come down, power fills it
+        const D = aim.ft * PXFT, ex = HOME[0] + Math.cos(aim.ang) * D, ey = HOME[1] + Math.sin(aim.ang) * D;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const n = 22;
+        for (let i = 1; i <= n; i++) {
+          const k = i / n, x = HOME[0] + (ex - HOME[0]) * k, y = HOME[1] + (ey - HOME[1]) * k;
+          const z = Math.sin(k * Math.PI) * aim.ft * 0.9;
+          const p = proj(x, y, z), lit = ((k - t * 0.9) % 1 + 1) % 1 < 0.15;
+          ctx.globalAlpha = a * (lit ? 0.95 : 0.45);
+          const r = (lit ? 18 : 12) * p.s;
+          ctx.drawImage(glowSprite('210,180,255', 32), p.x - r, p.y - r, r * 2, r * 2);
+        }
+        // landing target
+        ctx.strokeStyle = `rgba(220,200,255,${a * 0.8})`;
+        ctx.lineWidth = 4;
+        ctx.setLineDash([10, 8]);
+        ctx.lineDashOffset = -t * 30;
+        ctx.beginPath(); ctx.arc(ex, ey, 34 + aim.power * 20, 0, 6.283); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+        const label = aim.ft > 405 ? `${Math.round(aim.ft)} FT · GONE?` : `${Math.round(aim.ft)} FT`;
+        const [lx, ly] = spot(HOME[0] + (ex - HOME[0]) * 0.55, HOME[1] + (ey - HOME[1]) * 0.55);
+        textAt(ctx, label, lx, ly, h.edgeRot ?? h.rot, { px: 28, weight: 900, color: '#efe4ff', halo: 0.8 });
+      }
+      // the bat in your hand, pointing at the plate, waggling
+      const ba = Math.atan2(HOME[1] - h.y, HOME[0] - h.x) + Math.sin(t * 5) * 0.12;
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.translate(h.x, h.y);
+      ctx.rotate(ba);
+      ctx.drawImage(batSprite(), -30, -16);
+      ctx.restore();
+    }
   }
 
   renderLiveFans(ctx) {

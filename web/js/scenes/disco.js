@@ -8,12 +8,16 @@
 // BUILD: tap a tile to pin a note on it. A playhead sweeps the floor (one column per half beat) and
 // every pinned tile it crosses flashes, ripples and plays its note (rows = a pentatonic scale), so
 // guests compose a loop together on the floor. Tap a pinned tile again to clear it.
+// HOVER: the mirror ball finds your hand (a spot and a swirl of light specks), and the tile under
+// your fingertips shows a ghost of the note a tap would pin (its colour, a breathing frame) or, on a
+// pinned tile, a ghost cross for "tap to clear".
 // Cups become spotlights sweeping coloured beams across the tiles.
 // Drop: an 8-beat strobe of alternating colour checkers (never white, at most ~3 changes a second).
 
 import { clamp, rand, glowSprite } from '../fx.js';
 import { sfx } from '../sfx.js';
 import { TouchTracker, BeatClock, haloTextBoth, canvas, TAU } from './colorado-common.js';
+import { Hands } from './hands.js';
 
 const COLS = 16, ROWS = 8;
 const X0 = 70, X1 = 1850, Y0 = 96, Y1 = 886;
@@ -65,6 +69,7 @@ export default class DiscoScene {
     this.sparkle = new Float32Array(COLS * ROWS);
     this.handTile = new Map();
     this.titleT = 0;
+    this.hands = new Hands();
   }
 
   tileAt(x, y) {
@@ -80,6 +85,7 @@ export default class DiscoScene {
   update(dt, field) {
     const { W, H } = this;
     this.time += dt;
+    this.hands.update(dt, field, W, H);
     const beat = this.clock.update(dt, this.app.music);
     const music = beat.music;
     this.rot += dt * (0.35 + beat.bass * 0.6 + (this.strobe > 0 ? 0.8 : 0));
@@ -130,9 +136,9 @@ export default class DiscoScene {
       this.lightC[i] = ci;
     }
     for (const id of this.handTile.keys()) if (!seen.has(id)) this.handTile.delete(id);
-    for (const h of field.hovers) {
-      const tile = this.tileAt(h.x * W, h.y * H);
-      if (tile) { const i = tile[1] * COLS + tile[0]; this.light[i] = Math.max(this.light[i], 0.45); this.lightC[i] = this.set[1]; }
+    for (const h of this.hands.list) {
+      h.tile = h.state === 'hover' ? this.tileAt(h.x, h.y) : null;
+      if (h.tile) { const [c, r] = h.tile, i = r * COLS + c; this.light[i] = Math.max(this.light[i], 0.4 * h.hover); this.lightC[i] = this.set[(c + r) % 3]; }
     }
     // cups: spotlights light the tiles under their sweeping spot
     for (const cup of this.app.cups.cups) {
@@ -296,6 +302,7 @@ export default class DiscoScene {
     }
     ctx.restore();
 
+    this.renderHands(ctx, cx, cy);
     this.renderBall(ctx, cx, cy, 78 * (1 + beat.bass * 0.04));
 
     // title + hint while the floor has no notes yet
@@ -304,6 +311,58 @@ export default class DiscoScene {
       const a = 0.65 + 0.3 * Math.sin(this.time * 2);
       haloTextBoth(ctx, 'APRÈS DISCO', W / 2, H / 2, 210, { font: 'italic 900 60px Georgia, serif', color: '#ff7ad9', halo: 'rgba(20,0,30,0.85)', width: 14, alpha: a });
       haloTextBoth(ctx, 'TAP THE TILES TO MAKE A BEAT', W / 2, H / 2, 290, { font: 'bold 36px system-ui, sans-serif', color: '#9ff3ff', halo: 'rgba(0,0,20,0.85)', width: 12, alpha: a });
+    }
+  }
+
+  renderHands(ctx, cx, cy) {
+    const t = this.time;
+    for (const h of this.hands.list.concat(this.hands.fading)) {
+      const a = h.hover;
+      if (a < 0.03) continue;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      // a shaft from the mirror ball and a spot with orbiting specks
+      const ang = Math.atan2(h.y - cy, h.x - cx), len = Math.hypot(h.x - cx, h.y - cy);
+      ctx.translate(cx, cy);
+      ctx.rotate(ang);
+      const grd = ctx.createLinearGradient(0, 0, len, 0);
+      grd.addColorStop(0, 'rgba(255,240,255,0)'); grd.addColorStop(1, `rgba(255,240,255,${0.16 * a})`);
+      ctx.fillStyle = grd;
+      ctx.beginPath(); ctx.moveTo(60, -8); ctx.lineTo(len, -70); ctx.lineTo(len, 70); ctx.lineTo(60, 8); ctx.closePath(); ctx.fill();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = a * 0.45;
+      ctx.drawImage(glowSprite('255,235,255', 64), h.x - 120, h.y - 120, 240, 240);
+      for (let k = 0; k < 10; k++) {
+        const q = t * (1.2 + (k % 3) * 0.4) + k * 0.628, r = 70 + (k % 4) * 22;
+        const col = PAL[this.set[k % 3]].join(',');
+        ctx.globalAlpha = a * (0.55 + 0.45 * Math.sin(t * 6 + k));
+        ctx.drawImage(glowSprite(k % 2 ? '255,255,255' : col, 32), h.x + Math.cos(q) * r - 10, h.y + Math.sin(q) * r * 0.8 - 10, 20, 20);
+      }
+      ctx.restore();
+      if (!h.tile) continue;
+      // ghost of what a tap does on this tile
+      const [c, r] = h.tile, i = r * COLS + c;
+      const x = X0 + (c + 0.5) * PW, y = Y0 + (r + 0.5) * PH;
+      ctx.save();
+      ctx.globalAlpha = a * (0.6 + 0.3 * Math.sin(t * 7));
+      ctx.lineWidth = 4;
+      ctx.setLineDash([9, 7]);
+      ctx.lineDashOffset = -t * 30;
+      if (this.pinned[i] >= 0) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+        const d = PH * 0.22;
+        ctx.setLineDash([]);
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(x - d, y - d); ctx.lineTo(x + d, y + d); ctx.moveTo(x + d, y - d); ctx.lineTo(x - d, y + d); ctx.stroke();
+      } else {
+        const col = PAL[this.set[(c + r) % 3]].join(',');
+        const s = 1 + 0.08 * Math.sin(t * 7);
+        ctx.strokeStyle = `rgb(${col})`;
+        ctx.strokeRect(x - PW * 0.25 * s, y - PH * 0.25 * s, PW * 0.5 * s, PH * 0.5 * s);
+        ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+        ctx.strokeRect(x - PW * 0.4, y - PH * 0.4, PW * 0.8, PH * 0.8);
+      }
+      ctx.restore();
     }
   }
 

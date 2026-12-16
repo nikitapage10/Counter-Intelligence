@@ -2,10 +2,18 @@
 // The island is covered in fresh snow. Hands and fingers plow trails through it (revealing the
 // photo of a frosty flagstone patio and a hidden holiday message underneath), snow drifts pile up around drinks, penguins waddle
 // about leaving footprints, and new snow slowly falls and fills everything back in.
+// Hands: HOVER = falling flakes swirl into a snowball that grows in your hand, and the penguins
+// get curious and waddle over to look up at you. TOUCH = the snowball is thrown (it arcs out
+// ahead of you and splats into a pile, penguins hop), and the hand plows through the snow.
 
 import { sfx } from '../sfx.js';
 import { drawCharacter, sprites } from './winter-common.js';
 import { Snowfall, Sparkles, clamp, rand, smoothstep, makeNoise, glowSprite } from '../fx.js';
+import { Hands } from './hands.js';
+import { sphereSprite, shadowSprite } from './xmas-common.js';
+
+const rotOf = (h) => h.edgeRot ?? h.rot;
+const BALL_AHEAD = 80; // the snowball sits just ahead of the fingertips
 
 const CELL = 4; // snow simulation cell size in canvas px
 const CORNER_LIGHTS = [[119, 37, 0], [1862, 44, 2], [37, 875, 4], [1862, 956, 1]]; // bulbs in bg-snowfield.jpg
@@ -51,6 +59,8 @@ export default class SnowScene {
     this.glints = Array.from({ length: 160 }, () => ({ x: Math.random() * this.W, y: Math.random() * this.H, ph: Math.random() * 6.28, sp: rand(1.5, 4) }));
     this.time = 0;
     this._objTimer = 0;
+    this.hands = new Hands();
+    this.throws = [];
     this.reset();
   }
 
@@ -187,8 +197,82 @@ export default class SnowScene {
     const repel = field.hovers.concat(field.touches).map((b) => ({ x: b.x * this.W, y: b.y * this.H, r: 170 }));
     this.fall.update(dt, this.time, repel, (x, y) => this.addSnow(x, y, 0.03, 1));
 
+    // hands: hover packs a snowball, touch throws it
+    this.hands.update(dt, field, this.W, this.H);
+    for (const h of this.hands.list) {
+      if (h.state === 'hover') h.ball = Math.min(1, (h.ball || 0) + dt / 2.2);
+      if (h.tapped && (h.ball || 0) > 0.15) this.throwBall(h);
+      if (h.state === 'touch') h.ball = 0;
+    }
+    for (const b of this.throws) {
+      b.t += dt;
+      const k = Math.min(1, b.t / b.dur);
+      b.x = b.x0 + (b.x1 - b.x0) * k; b.y = b.y0 + (b.y1 - b.y0) * k;
+      b.z = 60 * (1 - k) + Math.sin(k * Math.PI) * 140;
+      b.spin += dt * 8;
+      if (k >= 1 && !b.done) {
+        b.done = true;
+        this.addSnow(b.x1, b.y1, 0.5 + b.size * 0.9, Math.round(5 + b.size * 6));
+        this.fx.burst(b.x1, b.y1, { count: Math.round(20 + b.size * 30), color: '240,248,255', speed: 260 + b.size * 200, size: 16, life: 0.7 });
+        this.fx.ring(b.x1, b.y1, { color: '225,240,255', radius: 120 + b.size * 120, life: 0.5, width: 5 });
+        sfx.play('pop', { x: b.x1 / this.W, vol: 0.35 + b.size * 0.2, pitch: 0.55 });
+        sfx.play('whoosh', { x: b.x1 / this.W, vol: 0.2, pitch: 1.6 });
+        for (const p of this.penguins) if (Math.hypot(p.x - b.x1, p.y - b.y1) < 260) p.startle(b.x1, b.y1);
+      }
+    }
+    this.throws = this.throws.filter((b) => !b.done);
+
     for (const p of this.penguins) p.update(dt, field);
     this.fx.update(dt);
+  }
+
+  ballPos(h) {
+    const r = rotOf(h);
+    return [h.x + Math.sin(r) * BALL_AHEAD, h.y - Math.cos(r) * BALL_AHEAD];
+  }
+
+  throwBall(h) {
+    const r = rotOf(h), [x0, y0] = this.ballPos(h), d = 240 + h.ball * 160;
+    this.throws.push({ x0, y0, x1: x0 + Math.sin(r) * d, y1: y0 - Math.cos(r) * d, x: x0, y: y0, z: 60, t: 0, dur: 0.45 + h.ball * 0.15, size: h.ball, spin: 0 });
+    sfx.play('whoosh', { x: x0 / this.W, vol: 0.3, pitch: 1.2 });
+    h.ball = 0;
+  }
+
+  renderHands(ctx) {
+    const spr = sphereSprite([238, 246, 255], 96, 0.75);
+    // snowballs in flight
+    for (const b of this.throws) {
+      const R = 12 + b.size * 22, sh = R * 2.4;
+      ctx.globalAlpha = 0.45;
+      ctx.drawImage(shadowSprite(), b.x - sh / 2 + b.z * 0.2, b.y - sh / 4 + b.z * 0.25, sh, sh / 2);
+      ctx.globalAlpha = 1;
+      const s = R * 2 * (1 + b.z / 900);
+      ctx.drawImage(spr, b.x - s / 2, b.y - s / 2, s, s);
+    }
+    // snowballs being packed in hovering hands: flakes spiral in, the ball grows
+    for (const h of [...this.hands.list, ...this.hands.fading]) {
+      const a = h.hover, k = h.ball || 0;
+      if (a < 0.03 || k <= 0) continue;
+      const [x, y] = this.ballPos(h), R = 8 + k * 22;
+      ctx.save();
+      ctx.globalAlpha = a * 0.35;
+      ctx.drawImage(shadowSprite(), x - R * 1.4 + 10, y - R * 0.6 + 14, R * 2.8, R * 1.4);
+      ctx.globalAlpha = a * 0.9;
+      for (let i = 0; i < 9; i++) {
+        const ph = (this.time * 0.9 + i / 9) % 1, ang = i * 2.1 + this.time * 3;
+        const rr = R + (1 - ph) * 90;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(x + Math.cos(ang + ph * 4) * rr, y + Math.sin(ang + ph * 4) * rr, 2 + ph * 2, 0, 6.283); ctx.fill();
+      }
+      ctx.globalAlpha = a;
+      ctx.drawImage(spr, x - R, y - R, R * 2, R * 2);
+      if (k >= 1) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = a * (0.3 + 0.2 * Math.sin(this.time * 6));
+        ctx.drawImage(glowSprite('200,230,255', 64), x - R * 2, y - R * 2, R * 4, R * 4);
+      }
+      ctx.restore();
+    }
   }
 
   addSnow(px, py, amount, radius) {
@@ -283,6 +367,7 @@ export default class SnowScene {
 
     for (const p of this.penguins) p.render(ctx);
     this.fall.render(ctx);
+    this.renderHands(ctx);
     this.fx.render(ctx);
   }
 }
@@ -320,14 +405,17 @@ class Penguin {
     const W = s.W, H = s.H;
     this.timer -= dt;
 
-    // React to hands
-    let fleeX = 0, fleeY = 0, near = Infinity;
-    for (const t of field.touches.concat(field.hovers)) {
-      const dx = this.x - t.x * W, dy = this.y - t.y * H;
+    // React to hands: run from a hand on the snow, waddle over to look at one held above it
+    let fleeX = 0, fleeY = 0, near = Infinity, curious = null, cd = 680;
+    for (const h of s.hands.list) {
+      const dx = this.x - h.x, dy = this.y - h.y;
       const d = Math.hypot(dx, dy);
-      if (d < near) near = d;
-      if (d < 260) { fleeX += dx / (d + 1); fleeY += dy / (d + 1); }
+      if (h.state === 'touch') {
+        if (d < near) near = d;
+        if (d < 260) { fleeX += dx / (d + 1); fleeY += dy / (d + 1); }
+      } else if (d < cd && h.hover > 0.5) { cd = d; curious = h; }
     }
+    this.looking = false;
     const touchedNow = field.touches.some((t) => Math.hypot(this.x - t.x * W, this.y - t.y * H) < 45 * this.scale);
     if (touchedNow && this.mode !== 'spin') {
       this.mode = 'spin';
@@ -346,6 +434,13 @@ class Penguin {
       this.heading = turnToward(this.heading, want, dt * 5);
       if (near < 140 && this.mode !== 'slide') { this.mode = 'slide'; this.timer = rand(1, 1.6); }
       targetSpeed = this.mode === 'slide' ? 210 : 95;
+    } else if (curious && this.mode !== 'hop') {
+      // come closer, stop a little way off and look up at the hand
+      const stop = (this.parent ? 120 : 150) + (this.i7 ?? (this.i7 = rand(0, 60)));
+      this.heading = turnToward(this.heading, Math.atan2(curious.y - this.y, curious.x - this.x), dt * 4);
+      targetSpeed = cd > stop ? Math.min(85, (cd - stop) * 1.5) : 0;
+      this.looking = cd <= stop + 20;
+      if (this.mode === 'idle' || this.mode === 'slide') this.mode = 'walk';
     } else if (this.mode === 'idle') {
       targetSpeed = 0;
       if (this.timer <= 0) { this.mode = 'walk'; this.timer = rand(3, 7); }
@@ -400,7 +495,7 @@ class Penguin {
   render(ctx) {
     const k = this.scale;
     const sliding = this.mode === 'slide' && this.speed > 40;
-    const hop = this.mode === 'hop' ? Math.abs(Math.sin(this.timer * 18)) * 8 : 0;
+    const hop = this.mode === 'hop' ? Math.abs(Math.sin(this.timer * 18)) * 8 : this.looking ? Math.abs(Math.sin(this.s.time * 7 + this.phase)) * 4 : 0;
     const img = this.s.sprites[this.parent ? 'penguin-chick' : 'penguin'];
     const moving = this.speed > 5 && !sliding;
     const heading = this.heading + (this.mode === 'spin' ? this.spin : 0);
