@@ -289,7 +289,8 @@ export class Net {
     const name = clean(p && p.name, 24) || 'Guest';
     if (att && /^image\//.test(att.type || '') && typeof att.url === 'string' && att.url.startsWith(this.server + '/file/')) {
       if (att.size > MAX_PHOTO_BYTES) return;
-      this._ingest({ id: ev.id, type: 'photo', name, url: att.url, expires: (att.expires || 0) * 1000, t: this._localT(ev) });
+      const caption = clean(p && p.text, 100); // optional caption written on the polaroid
+      this._ingest({ id: ev.id, type: 'photo', name, ...(caption ? { text: caption } : {}), url: att.url, expires: (att.expires || 0) * 1000, t: this._localT(ev) });
       return;
     }
     if (att) return; // some other file

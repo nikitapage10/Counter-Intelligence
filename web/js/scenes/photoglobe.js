@@ -1,10 +1,10 @@
-// PARTY PHOTOS
-// Photos guests send from their phones (docs/guest.html over the internet: app.net) become
-// polaroids circling the table on two slow carousels that turn opposite ways, each photo slowly
-// spinning, bobbing and tilting, so everyone round the island sees every photo come past. No
-// slideshow: a NEW photo arrives with a flash-bulb pop, shows big in the middle for a few seconds
-// (sender's name handwritten on the strip), then flies out to join the rings. Touch a polaroid (hold
-// briefly) to lift it up big for a moment.
+// MEMORY LANE (was Party Photos + Guest Wall)
+// Photos and notes guests send from their phones (docs/guest.html over the internet: app.net) become
+// polaroids and handwritten note cards circling the table on two slow carousels that turn opposite ways, each photo slowly
+// spinning and bobbing, so everyone round the island sees every photo come past. Each photo appears
+// several times (fewer copies as more photos arrive) so the table is always full. Nothing enlarges by
+// itself: a hand hovering over a polaroid makes it grow, a tap expands it big in the middle (sender's
+// name on the strip), and tapping it again closes it. New photos pop in at the edge with a flash.
 // QR cards in two corners invite guests to send photos. Up to 40 polaroids stay on the table.
 
 import { Sparkles, glowSprite, textBothSides, clamp, rand, groove } from '../fx.js';
@@ -12,12 +12,52 @@ import { sfx } from '../sfx.js';
 import { drawQrCards, qrCardRects, HAND_FONT, TEXT_FONT, fitBlock } from './guestwall.js';
 
 const MAX_ON_TABLE = 40;
-const HOLD = 4.5; // seconds a new / touched photo stays big in the middle
+const HOLD = 9; // seconds a tapped photo stays expanded (tap it again to close)
 const MOVE = 0.9; // glide in / out time
 const BIG = 500; // featured photo square size (px)
 
 const isReady = (img) => !!(img && img.complete && img.naturalWidth > 0);
-const photoItems = (net) => (net && Array.isArray(net.photos) ? net.photos.filter((p) => p && !p.hidden) : []);
+const isNote = (item) => item && item.type === 'message';
+const itemReady = (item) => isNote(item) || isReady(item.img);
+// photos and guest notes together, oldest first
+const photoItems = (net) => {
+  if (!net) return [];
+  const ph = Array.isArray(net.photos) ? net.photos : [], ms = Array.isArray(net.messages) ? net.messages : [];
+  return ph.concat(ms.map((m) => (m.type ? m : { ...m, type: 'message' }))).filter((p) => p && !p.hidden).sort((a, b) => (a.t || 0) - (b.t || 0));
+};
+// Notes and captions: a clean italic serif (the handwriting fonts differ a lot between machines).
+const NOTE_FONT = 'Georgia, "Times New Roman", serif';
+const NOTE_PAPERS = [['#fff6dc', '#f3dfa8', '#b07a1c'], ['#fdeef0', '#f2c9d2', '#a2455b'], ['#eef5ff', '#c9dcf5', '#3d5f92'], ['#f4f0ff', '#d9cff5', '#5d4b9a']];
+
+// A handwritten note card the same size as a polaroid: tinted paper, a strip of gold tape, the message
+// in a handwriting font, and the sender's name at the bottom.
+function makeNote(text, name, size, seed = 0) {
+  const m = Math.round(size * 0.06), strip = Math.round(size * 0.27);
+  const w = size + m * 2, h = size + m + strip;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  const P = NOTE_PAPERS[Math.abs(seed) % NOTE_PAPERS.length];
+  const paper = g.createLinearGradient(0, 0, w, h);
+  paper.addColorStop(0, P[0]); paper.addColorStop(1, P[1]);
+  g.fillStyle = paper; g.fillRect(0, 0, w, h);
+  // faint ruled lines
+  g.strokeStyle = 'rgba(80,90,130,0.12)'; g.lineWidth = Math.max(1, size / 220);
+  for (let y = m + size * 0.2; y < h - strip * 0.6; y += size * 0.12) { g.beginPath(); g.moveTo(m, y); g.lineTo(w - m, y); g.stroke(); }
+  // gold tape
+  g.save(); g.translate(w / 2, m * 0.6); g.rotate(-0.05);
+  g.fillStyle = 'rgba(232,190,90,0.75)'; g.fillRect(-size * 0.2, -m * 0.7, size * 0.4, m * 1.6); g.restore();
+  // the message
+  g.fillStyle = P[2]; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const b = fitBlock(g, `\u201c${text}\u201d`, size * 0.86, size * 0.86, { max: Math.round(size * 0.15), min: Math.round(size * 0.075), weight: 'italic 700', family: NOTE_FONT, lh: 1.2 });
+  g.font = b.font;
+  const y0 = m + size / 2 - ((b.lines.length - 1) * b.lh) / 2 + size * 0.03;
+  b.lines.forEach((l, i) => g.fillText(l, w / 2, y0 + i * b.lh));
+  g.font = `italic 700 ${Math.round(strip * 0.4)}px Georgia, serif`;
+  g.fillStyle = 'rgba(40,40,60,0.8)';
+  g.fillText('\u2014 ' + (name || 'A guest'), w / 2, h - strip * 0.45);
+  return c;
+}
 
 // Cover-crop an image into a square canvas.
 function coverSquare(img, size) {
@@ -32,8 +72,8 @@ function coverSquare(img, size) {
 }
 
 // A polaroid: white card, square photo (or a frosty blank for placeholders), name on the strip.
-function makePolaroid(photo, name, size, { frost = false } = {}) {
-  const m = Math.round(size * 0.06), strip = Math.round(size * 0.27);
+function makePolaroid(photo, name, size, { frost = false, caption = '' } = {}) {
+  const m = Math.round(size * 0.06), strip = Math.round(size * (caption ? 0.44 : 0.27));
   const w = size + m * 2, h = size + m + strip;
   const c = document.createElement('canvas');
   c.width = w;
@@ -87,7 +127,22 @@ function makePolaroid(photo, name, size, { frost = false } = {}) {
     g.lineWidth = 1.5;
     g.strokeRect(m, m, size, size);
   }
-  if (name) {
+  if (caption) {
+    // a written caption on the strip, signed underneath
+    g.save();
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.translate(w / 2, size + m + strip * 0.4);
+    g.rotate(-0.02);
+    const cb = fitBlock(g, caption, size * 0.94, strip * 0.56, { max: Math.round(size * 0.085), min: Math.round(size * 0.05), weight: 'italic 700', family: NOTE_FONT, lh: 1.15 });
+    g.font = cb.font;
+    g.fillStyle = '#1d2a52';
+    cb.lines.forEach((l, i) => g.fillText(l, 0, (i - (cb.lines.length - 1) / 2) * cb.lh));
+    g.font = `italic 600 ${Math.round(size * 0.055)}px ${NOTE_FONT}`;
+    g.fillStyle = 'rgba(29,42,82,0.75)';
+    g.fillText('\u2014 ' + (name || 'A guest'), 0, strip * 0.4);
+    g.restore();
+  } else if (name) {
     g.save();
     g.translate(w / 2, size + m + strip * 0.52);
     g.rotate(-0.025);
@@ -104,7 +159,7 @@ function makePolaroid(photo, name, size, { frost = false } = {}) {
 
 export default class PhotoGlobeScene {
   static id = 'photoglobe';
-  static title = 'Party Photos';
+  static title = 'Memory Lane';
   static kind = 'ambient';
   static backdrop = { image: 'bg-gifts.jpg', fx: 'still', dim: 0.55, snow: 0.12, veil: 0.3, atmos: [0.16, 0.09, 0.04], vignette: 0.55, edgeFrost: 0.2 };
 
@@ -172,20 +227,24 @@ export default class PhotoGlobeScene {
     };
     this.cards.push(card);
     // keep the table to MAX_ON_TABLE: drop the least recently featured older photo
-    if (this.cards.length > MAX_ON_TABLE) {
-      const newest = new Set(this.cards.slice(-8).map((c) => c.id));
-      const victims = this.cards.filter((c) => !newest.has(c.id) && (!this.feat || this.feat.card !== c) && !this.returning.some((r) => r.back === c));
+    const base = this.cards.filter((c) => !c.dup);
+    if (base.length > MAX_ON_TABLE) {
+      const newest = new Set(base.slice(-8).map((c) => c.id));
+      const victims = base.filter((c) => !newest.has(c.id) && (!this.feat || this.feat.card.id !== c.id));
       victims.sort((a, b) => (this.lastFeat.get(a.id) ?? a.born) - (this.lastFeat.get(b.id) ?? b.born));
-      if (victims[0]) this.cards.splice(this.cards.indexOf(victims[0]), 1);
+      if (victims[0]) { const id = victims[0].id; this.cards = this.cards.filter((c) => c.id !== id); }
     }
     return card;
   }
 
   _art(card, size) {
     if (!card.art || Math.abs(card.size - size) > 30) {
-      if (!isReady(card.item.img)) return null;
-      card.photo = card.photo || coverSquare(card.item.img, 360);
-      card.art = makePolaroid(card.photo, card.item.name || 'A guest', Math.round(size));
+      if (!itemReady(card.item)) return null;
+      if (isNote(card.item)) card.art = makeNote(card.item.text || '', card.item.name, Math.round(size), (card.copy || 0) + String(card.id).length);
+      else {
+        card.photo = card.photo || coverSquare(card.item.img, 360);
+        card.art = makePolaroid(card.photo, card.item.name || 'A guest', Math.round(size), { caption: card.item.text || '' });
+      }
       card.size = size;
     }
     return card.art;
@@ -193,8 +252,8 @@ export default class PhotoGlobeScene {
 
   _bigArt(card) {
     if (!card.big) {
-      if (!isReady(card.item.img)) return null;
-      card.big = makePolaroid(coverSquare(card.item.img, BIG), card.item.name || 'A guest', BIG);
+      if (!itemReady(card.item)) return null;
+      card.big = isNote(card.item) ? makeNote(card.item.text || '', card.item.name, BIG, String(card.id).length) : makePolaroid(coverSquare(card.item.img, BIG), card.item.name || 'A guest', BIG, { caption: card.item.text || '' });
     }
     return card.big;
   }
@@ -228,34 +287,46 @@ export default class PhotoGlobeScene {
     for (let i = 0; i < this.queue.length && built < 2; i++) {
       const q = this.queue[i];
       if (!ids.has(q.item.id)) { this.queue.splice(i--, 1); continue; }
-      if (!isReady(q.item.img)) continue;
+      if (!itemReady(q.item)) continue;
       this.queue.splice(i--, 1);
       built++;
       const card = this._addCard(q.item, q.fresh);
       if (q.fresh) this._arrive(card);
     }
+    this._dupes();
+  }
+
+  // Copies of each photo so the rings stay full: about 18 cards in all, at most 4 of one photo, 40 total.
+  _dupes() {
+    const base = this.cards.filter((c) => !c.dup);
+    const n = base.length;
+    const copies = n ? clamp(Math.ceil(18 / n), 1, Math.max(1, Math.min(4, Math.floor(40 / n)))) : 0;
+    const ids = new Set(base.map((c) => c.id));
+    const before = this.cards.length;
+    this.cards = this.cards.filter((c) => !c.dup || (ids.has(c.id) && c.copy < copies));
+    let changed = this.cards.length !== before;
+    for (const b of base) for (let k = 1; k < copies; k++) {
+      if (this.cards.some((c) => c.id === b.id && c.copy === k)) continue;
+      const p = this._spawnPos();
+      this.cards.push({ item: b.item, id: b.id, dup: true, copy: k, born: b.born, x: p.x, y: p.y, vx: 0, vy: 0, rot: rand(0, 6.28), ph: rand(0, 6.28), art: null, size: 0, appear: 0, dwell: 0, hov: 0 });
+      changed = true;
+    }
+    if (changed) {
+      // copies of one photo end up spread round the rings, not side by side
+      this.cards.sort((a, b) => (a.copy || 0) - (b.copy || 0) || a.born - b.born);
+      if (this.feat && !this.cards.includes(this.feat.card)) this.feat = null;
+      this.returning = this.returning.filter((r) => this.cards.includes(r.back));
+    }
   }
 
   _arrive(card) {
-    // several photos at once shouldn't turn into a slideshow: only one shows big every ~25 s;
-    // the rest pop in at the edge with a flash and fly straight into the rings
-    if (this.time - (this.lastBig ?? -1e9) < 25 || this.queue.some((q) => q.fresh)) {
-      const side = Math.random() < 0.5 ? 0 : 1;
-      card.x = rand(400, this.W - 400); card.y = side ? -120 : this.H + 120; card.vx = 0; card.vy = 0;
-      this.flash = Math.max(this.flash, 0.5);
-      sfx.play('pop', { x: card.x / this.W, vol: 0.6, pitch: 1.6 });
-      this.fx.burst(card.x, side ? 40 : this.H - 40, { count: 30, color: '255,250,230', speed: 360, life: 0.9, size: 26 });
-      return;
-    }
-    this.lastBig = this.time;
-    this.flash = 1;
-    sfx.play('pop', { x: 0.5, vol: 0.9, pitch: 1.6 });
-    sfx.play('sparkle', { x: 0.5, vol: 0.7 });
-    // starts small at the edge it will face, then glides in as the featured photo
-    const side = this.side;
-    const from = { x: this.W / 2 + rand(-300, 300), y: side === 0 ? this.H + 80 : -80, rot: side === 0 ? 0 : Math.PI, s: 0.2 };
-    this._feature(card, from);
-    this.fx.burst(from.x, side === 0 ? this.H - 40 : 40, { count: 50, color: '255,250,230', speed: 420, life: 1, size: 30 });
+    // pops in at a long edge with a flash and flies into the rings (nothing enlarges by itself)
+    const side = Math.random() < 0.5 ? 0 : 1;
+    card.x = rand(400, this.W - 400); card.y = side ? -120 : this.H + 120; card.vx = 0; card.vy = 0;
+    this.flash = Math.max(this.flash, 0.6);
+    sfx.play('pop', { x: card.x / this.W, vol: 0.7, pitch: 1.6 });
+    sfx.play('sparkle', { x: card.x / this.W, vol: 0.5 });
+    this.fx.burst(card.x, side ? 40 : this.H - 40, { count: 36, color: '255,250,230', speed: 380, life: 0.9, size: 26 });
   }
 
   _feature(card, from = null) {
@@ -322,9 +393,21 @@ export default class PhotoGlobeScene {
       if (this.returning[i].t >= MOVE) this.returning.splice(i, 1);
     }
 
-    // touches: hold on a polaroid briefly to feature it (and nudge it)
+    // touches: tap a polaroid to expand it; tap the expanded one to close it
     const touches = field.touches.map((t) => ({ x: t.x * W, y: t.y * H }));
     const half = size * 0.6;
+    if (this.feat && this.feat.t > 0.8 && this.touchCool <= 0 && touches.some((b) => Math.abs(b.x - W / 2) < BIG * 0.55 && Math.abs(b.y - H / 2) < BIG * 0.6)) {
+      this.returning.push({ ...this._featPose(), t: 0, back: this.feat.card });
+      this.feat = null;
+      this.touchCool = 0.8;
+      sfx.play('whoosh', { x: 0.5, vol: 0.4 });
+    }
+    // hover: a hand above a polaroid makes it grow (and slows its spin)
+    const hands = field.hovers.concat(field.touches).map((t) => ({ x: t.x * W, y: t.y * H }));
+    for (const c of this.cards) {
+      const near = hands.some((b) => (b.x - c.x) ** 2 + (b.y - c.y) ** 2 < (size * 0.65) ** 2);
+      c.hov = clamp((c.hov || 0) + (near ? dt * 4 : -dt * 2.5), 0, 1);
+    }
     for (const c of this.cards) {
       let hit = false;
       for (const b of touches) {
@@ -337,7 +420,7 @@ export default class PhotoGlobeScene {
         }
       }
       c.dwell = hit ? c.dwell + dt : Math.max(0, c.dwell - dt * 2);
-      if (c.dwell > 0.35 && this.touchCool <= 0 && (!this.feat || this.feat.card !== c)) {
+      if (c.dwell > 0.18 && this.touchCool <= 0 && (!this.feat || this.feat.card !== c)) {
         this.touchCool = 1.5;
         c.dwell = 0;
         sfx.play('pop', { x: c.x / W, vol: 0.7 });
@@ -416,7 +499,7 @@ export default class PhotoGlobeScene {
       c.y += c.vy * dt;
       // a slow full turn now and then, so both sides of the table get the right way up
       c.spin = c.spin || (Math.random() < 0.5 ? -1 : 1) * rand(0.12, 0.22);
-      c.rot += c.spin * dt;
+      c.rot += c.spin * dt * (1 - 0.85 * (c.hov || 0));
       if (c.appear !== undefined && c.appear < 1) c.appear = Math.min(1, c.appear + dt / 1.2);
     });
   }
@@ -447,14 +530,16 @@ export default class PhotoGlobeScene {
     // table polaroids (featured / returning ones are drawn later)
     const busy = new Set(this.returning.map((r) => r.back).filter(Boolean));
     if (this.feat) busy.add(this.feat.card);
-    for (const c of this.cards) {
+    const order = this.cards.slice().sort((a, b) => (a.hov || 0) - (b.hov || 0));
+    for (const c of order) {
       if (busy.has(c)) continue;
-      const art = this._art(c, size);
+      const art = this._art(c, size * 1.5); // drawn sharper than needed so a hovered card stays crisp
       if (!art) continue;
       const pulse = groove.on ? 1 + groove.bass * 0.05 * (0.5 + 0.5 * Math.sin(c.ph * 7)) : 1;
       const k = c.appear ?? 1;
-      const s = (size / c.size) * pulse * (0.6 + 0.4 * k);
-      this._drawCard(ctx, art, c.x, c.y, c.rot, s, k, c.dwell / 0.35);
+      const h = c.hov || 0, grow = 1 + 0.6 * h * h * (3 - 2 * h);
+      const s = (size / c.size) * pulse * (0.6 + 0.4 * k) * grow;
+      this._drawCard(ctx, art, c.x, c.y, c.rot, s, k, Math.max(c.dwell / 0.18, h * 0.6));
     }
 
     // cards gliding back to the table
@@ -508,7 +593,7 @@ export default class PhotoGlobeScene {
     }
 
     this.fx.render(ctx);
-    drawQrCards(ctx, this.app, 'Send your photos to the table', t);
+    drawQrCards(ctx, this.app, 'Send a photo or a note to the table', t);
 
     if (this.flash > 0) {
       ctx.save();

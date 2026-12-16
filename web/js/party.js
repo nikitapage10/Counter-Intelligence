@@ -84,14 +84,15 @@ export class Party {
     }
     if (kind === 'ambient' && !this.trans && this.sceneTime > 15 && this.idle > 8 && this.time - (this.lastGuestShow || -1e9) > 150) {
       const pick = (sid) => app.sceneList.findIndex((S) => S.id === sid);
-      const wall = pick('guestwall'), photos = pick('photoglobe');
+      const photos = pick('photoglobe');
       const p = app.guestPending || 0, ph = app.photoPending || 0;
       // late in the night the stats come up now and then (after 3 hours, every ~30 min)
       const stats = pick('partystats'), st = app.stats;
       if (stats >= 0 && st && st.d.partySec > 3 * 3600 && this.time - (this.lastStatsShow || -1e9) > 1800 && !st.empty) {
         this.lastStatsShow = this.time; this.lastGuestShow = this.time; this.lastAmbient = app.sceneIndex; app.setScene(stats); return;
       }
-      const target = ph >= 3 && photos >= 0 ? photos : p > 0 && wall >= 0 ? wall : ph > 0 && photos >= 0 && this.time - (this.lastGuestShow || -1e9) > 600 ? photos : -1;
+      // Memory Lane (photos + notes) comes up for a new note or a few new photos, or now and then for one photo
+      const target = photos < 0 ? -1 : p > 0 || ph >= 3 ? photos : ph > 0 && this.time - (this.lastGuestShow || -1e9) > 600 ? photos : -1;
       if (target >= 0) { this.lastGuestShow = this.time; this.lastAmbient = app.sceneIndex; app.setScene(target); return; }
     }
     // the last quarter hour of the year belongs to the Ball Drop (once; people can still pick something else)

@@ -27,7 +27,7 @@ import HeadsUpScene from './scenes/headsup.js';
 import BombScene from './scenes/bomb.js';
 import CupShuffleScene from './scenes/cupshuffle.js';
 import PictionaryScene from './scenes/pictionary.js';
-import GuestWallScene, { drawGuestTicker } from './scenes/guestwall.js';
+import { drawGuestTicker } from './scenes/guestwall.js'; // the Guest Wall scene is now part of Memory Lane
 import SnowScene from './scenes/snow.js';
 import PondScene from './scenes/pond.js';
 import VillageScene from './scenes/village.js';
@@ -79,7 +79,7 @@ const SCENES = [
   HotSpringsScene, FireworksScene, StargazeScene, ChampagneScene, BallDropScene, MidnightScene, DiscoScene,
   CoorsFieldScene, MileHighScene,
   CurlingScene, SlamScene, HotPotatoScene, HandTwisterScene, HeadsUpScene, BombScene, CupShuffleScene, PictionaryScene,
-  GuestWallScene, PhotoGlobeScene, PartyStatsScene,
+  PhotoGlobeScene, PartyStatsScene,
 ];
 
 class Events {
@@ -223,7 +223,7 @@ class App {
       case 'calm': this.party.toggleCalm(); break;
       case 'sound': this.toggleSound(); break;
       case 'welcome': this.toggleWelcome(); break;
-      case 'guestwall': go('guestwall'); break;
+      case 'guestwall': go('photoglobe'); break; // the wall is part of Memory Lane now
       case 'photos': go('photoglobe'); break;
       case 'stats': go('partystats'); break;
       case 'reset': this.scene.reset && this.scene.reset(); this.ui.toast('Reset'); break;
@@ -326,8 +326,7 @@ class App {
       try { this.net.update(dt); } catch (e) { /* the party goes on without phones */ }
       this.stats.update(dt);
       const sid = this.scene.constructor.id;
-      if (sid === 'guestwall') { this.guestPending = 0; this.guestTicker = 0; }
-      if (sid === 'photoglobe') this.photoPending = 0;
+      if (sid === 'photoglobe') { this.photoPending = 0; this.guestPending = 0; this.guestTicker = 0; }
       if (this.guestTicker > 0) this.guestTicker -= dt;
       const p = this.party;
       if (p.bench && p.bench.done && f.touches.length && p.time - p.bench.shownAt > 1.5) p.closeBench();

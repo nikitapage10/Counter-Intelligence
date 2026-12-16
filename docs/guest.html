@@ -130,6 +130,7 @@
       </label>
       <div id="preview">
         <img id="previewImg" alt="Your photo">
+        <input id="caption" type="text" maxlength="100" placeholder="Add a caption (optional) ✍️" style="margin-top:12px">
         <div class="row">
           <button class="btn alt" id="cancel" type="button">Cancel</button>
           <button id="upload" type="button">Send photo 🎉</button>
@@ -270,6 +271,7 @@
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = null;
     previewImg.removeAttribute('src');
+    var cap = document.getElementById('caption'); if (cap) cap.value = '';
     preview.style.display = 'none';
     $('pickLabel').style.display = '';
     fileEl.value = '';
@@ -300,7 +302,8 @@
     if (w > 0) { toast('One sec! Next photo in ' + w + ' s', 'err'); return; }
     busy = true; uploadBtn.disabled = true; uploadBtn.textContent = 'Sending…';
     bar.style.display = 'block'; barFill.style.width = '2%';
-    var meta = JSON.stringify({ type: 'photo', name: myName() });
+    var cap = ($('caption').value || '').trim().slice(0, 100);
+    var meta = JSON.stringify(cap ? { type: 'photo', name: myName(), text: cap } : { type: 'photo', name: myName() });
     var url = topicUrl + '?filename=photo.jpg&m=' + encodeURIComponent(meta);
     send('PUT', url, photoBlob, function (p) { barFill.style.width = Math.max(2, Math.round(p * 100)) + '%'; })
       .then(function (r) {

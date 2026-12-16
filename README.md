@@ -111,12 +111,13 @@ Wi-Fi or on mobile data. Nothing to install and no Wi-Fi setup, but the laptop n
 - **One-time setup (2 minutes):** on GitHub open the Counter-Intelligence repo → Settings → Pages →
   "Deploy from a branch" → branch `main`, folder `/docs` → Save. After a minute the phone pages are at
   https://nikitapage10.github.io/Counter-Intelligence/ . That's it.
-- **Guest Wall:** messages float up as lanterns; the QR code in the corners opens the guest page. In
-  party mode (autopilot on) new messages slide along the edge for a moment, and between games the wall
-  comes up by itself for about a minute. With no internet the corner says so and the table carries on;
-  posts sent meanwhile arrive when it's back (messages within 12 h, photos within 3 h).
-- **Party Photos:** photos land as polaroids (phones shrink them first, so they send fast). In party
-  mode it comes up by itself once a few new photos have arrived.
+- **Memory Lane** (guest notes + party photos in one scene): photos (with an optional caption written on
+  the polaroid strip) and notes (handwritten-style cards) circle the table on two slow carousels, each
+  appearing a few times so the table stays full. Nothing enlarges by itself: hover a hand over one to
+  make it grow, tap it to expand it, tap again to close. In party mode (autopilot on) new notes slide
+  along the edge for a moment, and between games Memory Lane comes up by itself for about a minute.
+  With no internet the corner says so; posts sent meanwhile arrive when it's back (notes within 12 h,
+  photos within 3 h).
 - **Party Stats:** the night in numbers: time partied, games played, cups sunk, table taps, most
   played scenes, champions, MVPs (named Pong shooters), best moments and the guest book. It comes up
   by itself after 3 hours of party mode (every ~30 min), or open it any time (Party tab → Stats, or
