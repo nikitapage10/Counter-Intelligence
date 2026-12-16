@@ -632,7 +632,7 @@ export class NyeScore {
     while (this.nextStep * STEP < sEnd) {
       const k = this.nextStep++, t = k * STEP + this.off;
       if (t < now - 0.03) continue;              // missed (shouldn't happen with the adaptive lookahead)
-      try { this._step(k, Math.max(t, now), now); } catch (e) { /* never let the score break the show */ if (this.opts.ac) throw e; }
+      try { this._step(k, Math.max(t, now), now); } catch (e) { /* never let the score break the show */ if (this.opts.ac) throw e; if (!this._warned) { this._warned = 1; console.warn('NyeScore:', e); } }
     }
     void ac;
   }
